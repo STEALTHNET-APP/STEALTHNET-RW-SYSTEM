@@ -1092,10 +1092,22 @@ async fn в_копии_считаются_живые_клиенты_действ
         &ops.caption_facts(&made),
         ops.services.settings().remna_offset(),
     );
-    let (caption, _) = BackupOps::caption(&made, None, &values, 0, 1);
+    let (caption, _) = BackupOps::caption(&made, None, &values, 0, 1, false);
     assert!(
         caption.contains("3 клиента, 4 подписки, 4 оплаты"),
         "{caption}"
+    );
+    assert!(!caption.contains(super::SITE_VIDEOS_NOTE));
+    assert!(!ops.site_videos().await);
+    let (with_videos, _) = BackupOps::caption(&made, None, &values, 1, 3, true);
+    assert!(
+        with_videos.ends_with(&format!(
+            "{}\nЧасть 2 из 3. Соберите части в один файл: <code>cat {}.part* &gt; {}</code>",
+            super::SITE_VIDEOS_NOTE,
+            made.name,
+            made.name
+        )),
+        "{with_videos}"
     );
     let copies = env.ops().copies().await.unwrap();
     assert_eq!(copies[0].counts, Some(counts));

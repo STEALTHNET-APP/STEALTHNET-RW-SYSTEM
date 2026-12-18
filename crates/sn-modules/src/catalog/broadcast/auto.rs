@@ -698,6 +698,7 @@ async fn cleaned(
     let (delay, percent) = check_when(draft.trigger, draft.amount, draft.unit, draft.percent)?;
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
+    super::disk::check_channel(db, draft.image_id, false).await?;
     check_poster(db, draft.poster_id, draft.image_id).await?;
     let content = RuleContent {
         trigger: draft.trigger,
@@ -981,7 +982,9 @@ pub async fn rules(ctx: &ModuleContext) -> Result<Vec<RuleItem>, BroadcastError>
 
 pub async fn rule(ctx: &ModuleContext, id: i64) -> Result<Rule, BroadcastError> {
     let mut conn = ctx.store.conn().await?;
-    view(&mut conn, id).await
+    let mut rule = view(&mut conn, id).await?;
+    super::disk::mark(ctx, &mut rule.image);
+    Ok(rule)
 }
 
 fn details(content: &RuleContent, enabled: bool) -> serde_json::Value {

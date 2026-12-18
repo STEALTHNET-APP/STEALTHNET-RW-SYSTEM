@@ -22,6 +22,8 @@ VERIFY_TIMEOUT=${SN_VERIFY_TIMEOUT:-90}
 VERIFY_PAUSE=${SN_VERIFY_PAUSE:-2}
 BACKUPS_DIR="$DEPLOY/backups"
 PANEL_BACKUPS="$BACKUPS_DIR/panel"
+MEDIA_DIR="$DEPLOY/media"
+PANEL_MEDIA="$MEDIA_DIR/panel"
 APP_BACKUPS=/var/lib/stealthnet/backups
 IPC_DIR="$UPDATER_STATE/ipc"
 STATUS_DIR="$IPC_DIR/status"
@@ -1073,6 +1075,7 @@ install() {
     prepare_helper
     write_compose_files
     prepare_backups
+    prepare_media
     OLD_IMAGE=$(env_value SN_IMAGE)
     RUNNING_APP=$(compose ps -q app 2>/dev/null || true)
     prepare_image
@@ -3243,6 +3246,14 @@ prepare_backups() {
     fi
     if [ "$(env_value SN_BACKUP_HOST_DIR)" != "$PANEL_BACKUPS" ]; then
         set_env SN_BACKUP_HOST_DIR "$PANEL_BACKUPS"
+    fi
+}
+
+prepare_media() {
+    mkdir -p "$PANEL_MEDIA" 2>/dev/null || true
+    chmod 700 "$MEDIA_DIR" "$PANEL_MEDIA" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ]; then
+        chown "$APP_UID:$APP_UID" "$PANEL_MEDIA" 2>/dev/null || true
     fi
 }
 

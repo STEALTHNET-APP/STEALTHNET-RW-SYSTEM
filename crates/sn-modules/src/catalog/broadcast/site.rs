@@ -565,6 +565,9 @@ pub struct Clip {
     pub width: i32,
     pub height: i32,
     pub duration: i32,
+    pub missing: bool,
+    #[serde(skip)]
+    pub disk: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -621,6 +624,7 @@ struct Row {
     media_height: Option<i32>,
     media_duration: Option<i32>,
     media_telegram: Option<bool>,
+    media_disk: Option<String>,
     poster_key: Option<Uuid>,
     site_video: bool,
     code: Option<String>,
@@ -744,6 +748,8 @@ impl Row {
                     width,
                     height,
                     duration: self.media_duration.unwrap_or(0),
+                    missing: false,
+                    disk: self.media_disk.clone(),
                 }),
             ),
             _ => (None, None),
@@ -844,7 +850,7 @@ impl Reader {
             "{entries} SELECT e.id, e.at, COALESCE(b.text, n.text) AS text, \
                  COALESCE(b.buttons, '[]'::jsonb) AS buttons, b.rule_locale, i.kind AS media_kind, \
                  i.public_key AS media_key, i.width AS media_width, i.height AS media_height, \
-                 i.duration AS media_duration, i.in_telegram AS media_telegram, \
+                 i.duration AS media_duration, i.in_telegram AS media_telegram, i.disk_name AS media_disk, \
                  COALESCE(v.key, i.poster_key) AS poster_key, COALESCE(b.site_video, false) AS site_video, \
                  p.code, \
                  COALESCE(p.valid_until, d.ends_at) AS valid_until, k.percent, k.amount_minor, k.currency, \
@@ -921,7 +927,19 @@ pub async fn news(ctx: &ModuleContext, client: ClientId) -> StoreResult<Option<N
         return Ok(None);
     };
     let offset = ctx.core.core_settings().remna_offset();
-    Ok(Some(reader.news(&mut conn, offset).await?))
+    let mut news = reader.news(&mut conn, offset).await?;
+    if let Some(card) = news.card.as_mut() {
+        mark_clip(ctx, card);
+    }
+    Ok(Some(news))
+}
+
+fn mark_clip(ctx: &ModuleContext, item: &mut Item) {
+    if let Some(clip) = item.video.as_mut()
+        && let Some(name) = clip.disk.as_deref()
+    {
+        clip.missing = super::disk::located(ctx, name).is_none_or(|path| !path.is_file());
+    }
 }
 
 fn cursor(raw: &str) -> Option<(DateTime<Utc>, i64)> {
@@ -962,11 +980,15 @@ pub async fn feed(
         .map(|row| format!("{}.{}", row.at.timestamp_micros(), row.id));
     let links = Links::load(&mut conn).await?;
     let offset = ctx.core.core_settings().remna_offset();
+    let mut items: Vec<Item> = rows
+        .into_iter()
+        .map(|row| row.item(&links, offset, reader.now))
+        .collect::<StoreResult<_>>()?;
+    for item in &mut items {
+        mark_clip(ctx, item);
+    }
     Ok(Some(Feed {
-        items: rows
-            .into_iter()
-            .map(|row| row.item(&links, offset, reader.now))
-            .collect::<StoreResult<_>>()?,
+        items,
         next,
         now: reader.now,
     }))

@@ -15,6 +15,9 @@ mod auto_tariff;
 mod auto_tariff_tests;
 #[cfg(test)]
 mod auto_tests;
+pub mod disk;
+#[cfg(test)]
+mod disk_tests;
 mod engine;
 #[cfg(test)]
 mod extra_devices_tests;
@@ -847,18 +850,18 @@ pub fn check_video(bytes: &[u8]) -> Result<VideoInfo, BroadcastError> {
             VIDEO_MAX_BYTES / 1_000_000
         )));
     }
-    video::inspect(bytes).map_err(|problem| {
-        bad(match problem {
-            VideoProblem::NotMp4 => "Нужно видео MP4: этот файл не открылся как MP4".into(),
-            VideoProblem::QuickTime => {
-                "Это ролик MOV, а видео с проигрывателем Telegram показывает из MP4. Сохраните ролик в MP4 и загрузите снова".into()
-            }
-            VideoProblem::Damaged => {
-                "MP4 не открылся: файл повреждён или загружен не до конца".into()
-            }
-            VideoProblem::NoPicture => "В файле нет изображения, только звук".into(),
-        })
-    })
+    video::inspect(bytes).map_err(|problem| bad(video_problem(problem)))
+}
+
+pub fn video_problem(problem: VideoProblem) -> String {
+    match problem {
+        VideoProblem::NotMp4 => "Нужно видео MP4: этот файл не открылся как MP4".into(),
+        VideoProblem::QuickTime => {
+            "Это ролик MOV, а видео с проигрывателем Telegram показывает из MP4. Сохраните ролик в MP4 и загрузите снова".into()
+        }
+        VideoProblem::Damaged => "MP4 не открылся: файл повреждён или загружен не до конца".into(),
+        VideoProblem::NoPicture => "В файле нет изображения, только звук".into(),
+    }
 }
 
 pub async fn media_of(
@@ -895,6 +898,7 @@ pub const SITE_TELEGRAM_VIDEO: &str =
 async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastError> {
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
+    disk::check_channel(db, draft.image_id, draft.channel == Channel::Site).await?;
     if draft.channel == Channel::Site
         && media == Some(MediaKind::Video)
         && let Some(id) = draft.image_id
@@ -1015,7 +1019,9 @@ fn not_draft(status: Status) -> BroadcastError {
 
 pub async fn view(ctx: &ModuleContext, id: i64) -> Result<Broadcast, BroadcastError> {
     let mut conn = ctx.store.conn().await?;
-    Ok(store::view(&mut conn, id).await?)
+    let mut broadcast = store::view(&mut conn, id).await?;
+    disk::mark(ctx, &mut broadcast.image);
+    Ok(broadcast)
 }
 
 pub async fn list(
@@ -1756,11 +1762,17 @@ impl Wanted {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaSource {
+    Db(i64),
+    Disk(std::path::PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaPart {
     Whole {
         content_type: String,
         kind: MediaKind,
-        id: i64,
+        source: MediaSource,
         total: u64,
     },
     Part {
@@ -1781,37 +1793,97 @@ pub async fn media_part(
     wanted: Option<Wanted>,
 ) -> Result<MediaPart, BroadcastError> {
     let mut conn = ctx.store.conn().await?;
+    let file = match disk::on_disk(&mut conn, id).await? {
+        Some((name, size)) => Some((
+            disk::located(ctx, &name)
+                .filter(|path| path.is_file())
+                .ok_or(StoreError::NotFound("файл ролика на диске панели"))?,
+            size,
+        )),
+        None => None,
+    };
     let Some(wanted) = wanted else {
         let image = store::image(&mut conn, id, false).await?;
         if image.in_telegram {
             return Err(StoreError::NotFound("файл видео: он хранится в Telegram").into());
         }
-        let stored = store::image_size(&mut conn, id).await?;
+        let (source, total) = match file {
+            Some((path, size)) => (MediaSource::Disk(path), size),
+            None => (
+                MediaSource::Db(id),
+                u64::try_from(store::image_size(&mut conn, id).await?.size).unwrap_or(0),
+            ),
+        };
         return Ok(MediaPart::Whole {
             kind: image.kind(),
             content_type: image.content_type,
-            id,
-            total: u64::try_from(stored.size).unwrap_or(0),
+            source,
+            total,
         });
     };
-    let stored = store::image_size(&mut conn, id).await?;
-    let total = u64::try_from(stored.size).unwrap_or(0);
+    let (content_type, total) = match &file {
+        Some((_, size)) => (video::MP4_TYPE.to_string(), *size),
+        None => {
+            let stored = store::image_size(&mut conn, id).await?;
+            (stored.content_type, u64::try_from(stored.size).unwrap_or(0))
+        }
+    };
     let Some((start, end)) = wanted.bounds(total) else {
         return Ok(MediaPart::Outside { total });
     };
-    let bytes = store::image_slice(
-        &mut conn,
-        id,
-        i64::try_from(start).unwrap_or(i64::MAX),
-        i64::try_from(end - start + 1).unwrap_or(i64::MAX),
-    )
-    .await?;
+    let bytes = match &file {
+        Some((path, _)) => read_range(path, start, end - start + 1).await?,
+        None => {
+            store::image_slice(
+                &mut conn,
+                id,
+                i64::try_from(start).unwrap_or(i64::MAX),
+                i64::try_from(end - start + 1).unwrap_or(i64::MAX),
+            )
+            .await?
+        }
+    };
     Ok(MediaPart::Part {
-        content_type: stored.content_type,
+        content_type,
         start,
         end,
         total,
         bytes,
+    })
+}
+
+async fn read_range(
+    path: &std::path::Path,
+    start: u64,
+    length: u64,
+) -> Result<Vec<u8>, StoreError> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let lost = |_| StoreError::NotFound("файл ролика на диске панели");
+    let mut file = tokio::fs::File::open(path).await.map_err(lost)?;
+    file.seek(std::io::SeekFrom::Start(start))
+        .await
+        .map_err(lost)?;
+    let mut bytes = vec![0u8; usize::try_from(length).unwrap_or(0)];
+    file.read_exact(&mut bytes).await.map_err(lost)?;
+    Ok(bytes)
+}
+
+pub fn disk_chunks(
+    path: std::path::PathBuf,
+    total: u64,
+    step: u64,
+) -> impl futures_util::Stream<Item = Result<Vec<u8>, StoreError>> + Send + 'static {
+    let step = step.max(1);
+    futures_util::stream::try_unfold(0u64, move |offset| {
+        let path = path.clone();
+        async move {
+            if offset >= total {
+                return Ok(None);
+            }
+            let length = step.min(total - offset);
+            let bytes = read_range(&path, offset, length).await?;
+            Ok(Some((bytes, offset + length)))
+        }
     })
 }
 
@@ -1921,6 +1993,7 @@ pub struct Options {
     pub limits: Limits,
     pub auto: auto::AutoOptions,
     pub site: site::Setting,
+    pub disk: disk::DiskState,
 }
 
 pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
@@ -1974,6 +2047,7 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
         limits: LIMITS,
         auto: auto::options(&mut conn).await?,
         site: site::setting(&mut conn).await?,
+        disk: disk::state(ctx),
     })
 }
 
@@ -2144,7 +2218,9 @@ pub async fn cleanup(ctx: &ModuleContext) -> Result<u64, ModuleError> {
     site::prune(&mut conn).await?;
     notices::prune(&mut conn).await?;
     lists::prune(&mut conn, ORPHAN_AFTER_HOURS).await?;
-    Ok(store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?)
+    let images = store::prune_images(&mut conn, ORPHAN_AFTER_HOURS).await?;
+    drop(conn);
+    Ok(images + disk::prune(ctx).await?)
 }
 
 pub async fn forget_stale_templates(ctx: &ModuleContext) -> Result<u64, ModuleError> {

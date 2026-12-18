@@ -20,7 +20,7 @@ const CARD: Show = Show {
     until: None,
 };
 
-fn site_draft(text: &str, image: i64) -> Draft {
+pub(super) fn site_draft(text: &str, image: i64) -> Draft {
     Draft {
         channel: Channel::Site,
         site: Some(CARD),
@@ -29,17 +29,21 @@ fn site_draft(text: &str, image: i64) -> Draft {
     }
 }
 
-async fn publish(ctx: &ModuleContext, body: &Draft) -> Broadcast {
+pub(super) async fn publish(ctx: &ModuleContext, body: &Draft) -> Broadcast {
     let made = create(ctx, body, None).await.unwrap();
     start(ctx, made.id, None, None).await.unwrap()
 }
 
-async fn key_of(store: &Store, id: i64) -> Uuid {
+pub(super) async fn key_of(store: &Store, id: i64) -> Uuid {
     let mut conn = store.conn().await.unwrap();
     store::image_key(&mut conn, id).await.unwrap()
 }
 
-async fn fetch(ctx: &ModuleContext, uri: &str, range: Option<&str>) -> axum::response::Response {
+pub(super) async fn fetch(
+    ctx: &ModuleContext,
+    uri: &str,
+    range: Option<&str>,
+) -> axum::response::Response {
     let mut request = Request::builder().method("GET").uri(uri);
     if let Some(range) = range {
         request = request.header(header::RANGE, range);
@@ -50,7 +54,7 @@ async fn fetch(ctx: &ModuleContext, uri: &str, range: Option<&str>) -> axum::res
         .unwrap()
 }
 
-fn head(response: &axum::response::Response, name: header::HeaderName) -> &str {
+pub(super) fn head(response: &axum::response::Response, name: header::HeaderName) -> &str {
     response
         .headers()
         .get(name)
@@ -58,7 +62,7 @@ fn head(response: &axum::response::Response, name: header::HeaderName) -> &str {
         .unwrap_or_default()
 }
 
-async fn body(response: axum::response::Response) -> Vec<u8> {
+pub(super) async fn body(response: axum::response::Response) -> Vec<u8> {
     to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap()

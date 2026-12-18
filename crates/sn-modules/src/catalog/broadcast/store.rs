@@ -35,6 +35,10 @@ pub struct ImageMeta {
     pub telegram: bool,
     pub poster: bool,
     pub bots: Vec<i64>,
+    pub disk: bool,
+    pub missing: bool,
+    #[serde(skip)]
+    pub disk_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -478,6 +482,7 @@ struct MetaRow {
     telegram: bool,
     poster: bool,
     bots: Vec<i64>,
+    disk_name: Option<String>,
 }
 
 fn meta_of(row: MetaRow) -> ImageMeta {
@@ -492,12 +497,15 @@ fn meta_of(row: MetaRow) -> ImageMeta {
         telegram: row.telegram,
         poster: row.poster,
         bots: row.bots,
+        disk: row.disk_name.is_some(),
+        missing: false,
+        disk_name: row.disk_name,
     }
 }
 
 const META_COLUMNS: &str = "i.id, i.kind, i.content_type, i.width, i.height, \
-                            COALESCE(i.telegram_size, octet_length(i.bytes))::bigint AS size, i.duration, \
-                            i.in_telegram AS telegram, i.poster IS NOT NULL AS poster, \
+                            COALESCE(i.telegram_size, i.disk_size, octet_length(i.bytes))::bigint AS size, i.duration, \
+                            i.in_telegram AS telegram, i.poster IS NOT NULL AS poster, i.disk_name, \
                             ARRAY(SELECT f.bot_id FROM broadcast_video_files f WHERE f.image_id = i.id ORDER BY f.bot_id) AS bots";
 
 pub async fn image_meta(db: &mut impl Db, id: i64) -> StoreResult<Option<ImageMeta>> {

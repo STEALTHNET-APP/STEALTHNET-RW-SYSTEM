@@ -67,6 +67,13 @@ function NewsClip({ video, card }: { video: NewsVideo; card?: boolean }) {
   const [poster, setPoster] = useState(video.poster);
   const frame = { aspectRatio: `${video.width} / ${video.height}` };
   const className = card ? 'cb-clip card' : 'cb-clip';
+  if (video.missing) {
+    return (
+      <span className={`${className} gone`} style={frame} role="img" aria-label={t('Видео недоступно')}>
+        <span className="cb-clip-gone">{t('Видео недоступно')}</span>
+      </span>
+    );
+  }
   if (playing) {
     return <video className={`${className} on`} style={frame} src={video.url} poster={poster ?? undefined} controls autoPlay playsInline aria-label={t('Видео')} />;
   }

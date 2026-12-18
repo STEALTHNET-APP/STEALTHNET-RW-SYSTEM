@@ -807,6 +807,8 @@ run "$SHELL_BIN" "$R/install.sh" backup > "$WORK/out.txt" 2>&1 </dev/null
 run SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.test "$SHELL_BIN" "$R/install.sh" > "$WORK/out.txt" 2>&1 </dev/null
 [ -d "$R/deploy/backups/panel" ] && [ "$(ls -ld "$R/deploy/backups/panel" | cut -c1-10)" = "drwx------" ] && check ok "папка копий панели создана только для владельца" || check no "папка копий: $(ls -ld "$R/deploy/backups/panel" 2>&1)"
 grep -q "^SN_BACKUP_HOST_DIR=$R/deploy/backups/panel\$" "$R/deploy/.env" && check ok "путь к папке копий записан для админки" || check no "путь к копиям: $(grep SN_BACKUP_HOST_DIR "$R/deploy/.env")"
+[ -d "$R/deploy/media/panel" ] && [ "$(ls -ld "$R/deploy/media/panel" | cut -c1-10)" = "drwx------" ] && check ok "папка роликов сайта создана только для владельца" || check no "папка роликов: $(ls -ld "$R/deploy/media/panel" 2>&1)"
+grep -q '^      - ./media/panel:/var/lib/stealthnet/media$' "$R/deploy/docker-compose.yml" && grep -q '^      SN_MEDIA_DIR: /var/lib/stealthnet/media$' "$R/deploy/docker-compose.yml" && check ok "папка роликов подключена к панели" || check no "в docker-compose.yml нет папки роликов"
 : > "$S/calls.log"
 run "$SHELL_BIN" "$R/install.sh" backup > "$WORK/backup.txt" 2>&1 </dev/null
 code=$?

@@ -20,6 +20,9 @@ type Props = {
 function Clip({ image }: { image: Image }) {
   const [playing, setPlaying] = useState(false);
   const src = imageUrl(image.id);
+  if (image.missing) {
+    return <span className="bt-preview-img bt-clip-blank" style={{ aspectRatio: `${image.width} / ${image.height}` }} title="Файл ролика пропал с диска панели" />;
+  }
   if (image.telegram) {
     return (
       <span className="bt-clip still" title="Ролик хранится в Telegram: посмотреть его можно в чате с ботом">

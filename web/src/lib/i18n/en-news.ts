@@ -7,6 +7,7 @@ export const NEWS: Record<string, string> = {
   'Открыть картинку': 'Open the picture',
   'Видео': 'Video',
   'Смотреть видео, {time}': 'Watch the video, {time}',
+  'Видео недоступно': 'Video unavailable',
   'Загружаем уведомления…': 'Loading notifications…',
   'Уведомления не загрузились': 'Couldn\'t load notifications',
   'Уведомлений пока нет. Здесь появятся новости и сообщения о подписке.': 'No notifications yet. News and messages about your subscription will appear here.',

@@ -6,4 +6,5 @@ deploy/proxy-snippet.txt
 .DS_Store
 /.claude/
 deploy/backups/
+deploy/media/
 deploy/.update/

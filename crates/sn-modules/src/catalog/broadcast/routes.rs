@@ -6,9 +6,9 @@ use super::telegram_video::{self, Asked, RequestView};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
     EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MEDIA_PART_BYTES, MailView, MediaKind,
-    MediaPart, Options, Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo, TemplateDraft,
-    TemplateItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
-    auto_tariff,
+    MediaPart, MediaSource, Options, Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo,
+    TemplateDraft, TemplateItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView,
+    VIDEO_MAX_BYTES, Wanted, auto_tariff,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
@@ -76,6 +76,15 @@ pub fn admin(ctx: ModuleContext) -> Router {
             "/images",
             post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
+        .route("/uploads", post(upload_begin))
+        .route(
+            "/uploads/{key}",
+            get(upload_status)
+                .put(upload_put)
+                .delete(upload_cancel)
+                .layer(DefaultBodyLimit::max(UPLOAD_PART_LIMIT)),
+        )
+        .route("/uploads/{key}/finish", post(upload_finish))
         .route("/images/{id}", get(image))
         .route("/images/{id}/poster", get(poster).post(poster_set))
         .route("/video", post(video_ask))
@@ -732,18 +741,23 @@ fn media_response(
         MediaPart::Whole {
             content_type,
             kind,
-            id,
+            source,
             total,
         } => (
             StatusCode::OK,
             content_type,
             None,
-            Body::from_stream(super::media_chunks(
-                ctx.store.clone(),
-                id,
-                total,
-                MEDIA_PART_BYTES,
-            )),
+            match source {
+                MediaSource::Db(id) => Body::from_stream(super::media_chunks(
+                    ctx.store.clone(),
+                    id,
+                    total,
+                    MEDIA_PART_BYTES,
+                )),
+                MediaSource::Disk(path) => {
+                    Body::from_stream(super::disk_chunks(path, total, MEDIA_PART_BYTES))
+                }
+            },
             Some(total),
             kind == MediaKind::Video,
         ),
@@ -801,6 +815,65 @@ fn media_response(
 struct PosterAt {
     #[serde(default)]
     at: Option<u32>,
+}
+
+const UPLOAD_PART_LIMIT: usize = super::disk::UPLOAD_PART as usize + 1024;
+
+async fn upload_begin(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Json(ask): Json<super::disk::UploadAsk>,
+) -> Result<Json<super::disk::Upload>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        super::disk::begin(&ctx, &ask, Some(admin.0.admin_id)).await?,
+    ))
+}
+
+async fn upload_status(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(key): Path<Uuid>,
+) -> Result<Json<super::disk::Upload>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(super::disk::status(&ctx, key).await?))
+}
+
+#[derive(Debug, Deserialize)]
+struct UploadAt {
+    at: u64,
+}
+
+async fn upload_put(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(key): Path<Uuid>,
+    Query(query): Query<UploadAt>,
+    body: Bytes,
+) -> Result<Json<super::disk::Upload>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(super::disk::put(&ctx, key, query.at, &body).await?))
+}
+
+async fn upload_cancel(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(key): Path<Uuid>,
+) -> Result<StatusCode, WebError> {
+    admin.require(Permission::Broadcast)?;
+    super::disk::cancel(&ctx, key).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn upload_finish(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(key): Path<Uuid>,
+) -> Result<Json<ImageMeta>, WebError> {
+    admin.require(Permission::Broadcast)?;
+    Ok(Json(
+        super::disk::finish(&ctx, key, Some(admin.0.admin_id)).await?,
+    ))
 }
 
 async fn poster_set(

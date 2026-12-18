@@ -496,6 +496,12 @@ pub struct RemnaDevices {
     pub next: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaRoot {
+    pub path: std::path::PathBuf,
+    pub need_mount: bool,
+}
+
 #[async_trait]
 pub trait CoreApi: Send + Sync {
     async fn change_balance(&self, change: BalanceChange) -> Result<Money, ModuleError>;
@@ -932,6 +938,10 @@ pub trait CoreApi: Send + Sync {
     }
 
     fn agent_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn media_dir(&self) -> Option<MediaRoot> {
         None
     }
 

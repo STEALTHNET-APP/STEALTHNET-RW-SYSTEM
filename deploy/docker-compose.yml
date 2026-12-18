@@ -36,8 +36,10 @@ services:
       DATABASE_URL: postgres://stealthnet:${POSTGRES_PASSWORD}@postgres:5432/stealthnet
       SN_BIND: 0.0.0.0:8080
       SN_BACKUP_DIR: /var/lib/stealthnet/backups
+      SN_MEDIA_DIR: /var/lib/stealthnet/media
     volumes:
       - ./backups/panel:/var/lib/stealthnet/backups
+      - ./media/panel:/var/lib/stealthnet/media
     ports:
       - "127.0.0.1:${SN_HTTP_PORT:-8080}:8080"
 

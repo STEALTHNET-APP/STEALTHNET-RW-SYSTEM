@@ -34,6 +34,7 @@ pub struct Config {
     pub backup_dir: Option<std::path::PathBuf>,
     pub backup_host_dir: Option<String>,
     pub agent_dir: Option<std::path::PathBuf>,
+    pub media_dir: Option<std::path::PathBuf>,
     pub warnings: Vec<String>,
 }
 
@@ -243,6 +244,7 @@ impl Config {
             backup_dir: text(vars, "SN_BACKUP_DIR").map(std::path::PathBuf::from),
             backup_host_dir: text(vars, "SN_BACKUP_HOST_DIR"),
             agent_dir: text(vars, "SN_AGENT_DIR").map(std::path::PathBuf::from),
+            media_dir: text(vars, "SN_MEDIA_DIR").map(std::path::PathBuf::from),
             warnings,
         })
     }
@@ -329,6 +331,7 @@ mod tests {
         assert_eq!(config.telegram_api, "https://api.telegram.org");
         assert!(config.backup_dir.is_none());
         assert!(config.agent_dir.is_none());
+        assert!(config.media_dir.is_none());
         assert!(!config.env.ext_modules_loopback);
     }
 
@@ -383,6 +386,19 @@ mod tests {
         assert_eq!(
             config.backup_host_dir.as_deref(),
             Some("/opt/stealthnet/deploy/backups/panel")
+        );
+    }
+
+    #[test]
+    fn папка_с_роликами_задаётся_переменной() {
+        let config = Config::from_vars(&vars(&[
+            ("DATABASE_URL", "postgres://sn@db/sn"),
+            ("SN_MEDIA_DIR", "/var/lib/stealthnet/media"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            config.media_dir.as_deref(),
+            Some(std::path::Path::new("/var/lib/stealthnet/media"))
         );
     }
 

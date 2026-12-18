@@ -1,7 +1,8 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { uploadWithProgress } from '../../lib/api';
+import { api, uploadWithProgress } from '../../lib/api';
 import { Icon } from '../../lib/icons';
-import { ACCEPT_ANY, ACCEPT_PHOTO, clock, fileProblem, fileSize, kindOf, wholeMb, type MediaKind } from './files';
+import { uploadInParts, type PartIo, type UploadState } from './chunked';
+import { ACCEPT_ANY, ACCEPT_PHOTO, bigOnDisk, clock, fileProblem, fileSize, kindOf, wholeMb, type MediaKind } from './files';
 import { BASE, count, coverUrl, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type Channel, type Image, type Options, type Poster } from './model';
 import { Cover } from './Cover';
 import { RemotePanel, useRemoteVideo, type RemoteVideo } from './TelegramVideo';
@@ -21,7 +22,36 @@ type Props = {
   onSite?: boolean;
 };
 
-type Sending = { kind: MediaKind; loaded: number; total: number };
+type Sending = { kind: MediaKind; loaded: number; total: number; waiting?: boolean; parts?: boolean };
+
+function stopped(): DOMException {
+  return new DOMException('aborted', 'AbortError');
+}
+
+function partIo(picked: File, signal: AbortSignal): PartIo<Image> {
+  return {
+    begin: () => api<UploadState>(`${BASE}/uploads`, { method: 'POST', body: { name: picked.name, size: picked.size, modified: picked.lastModified }, signal }),
+    status: (key) => api<UploadState>(`${BASE}/uploads/${key}`, { signal }),
+    put: (key, at, part, onSent) => uploadWithProgress<UploadState>(`${BASE}/uploads/${key}?at=${at}`, part, (progress) => onSent(progress.loaded), signal, 'PUT'),
+    finish: (key) => api<Image>(`${BASE}/uploads/${key}/finish`, { method: 'POST', signal }),
+    wait: (ms) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(stopped());
+          return;
+        }
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(stopped());
+          },
+          { once: true },
+        );
+      }),
+  };
+}
 
 function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => void }) {
   const share = sending.total > 0 ? Math.min(100, Math.round((sending.loaded / sending.total) * 100)) : 0;
@@ -29,7 +59,9 @@ function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => vo
     <div className="bc-sending" role="status">
       <span className="bc-sending-line">
         <span>
-          {sending.kind === 'video' ? 'Загружаем видео' : 'Загружаем картинку'}: {fileSize(sending.loaded)} из {fileSize(sending.total)}
+          {sending.waiting
+            ? `Связь прервалась, продолжим с ${fileSize(sending.loaded)} из ${fileSize(sending.total)}, как только она вернётся`
+            : `${sending.kind === 'video' ? 'Загружаем видео' : 'Загружаем картинку'}: ${fileSize(sending.loaded)} из ${fileSize(sending.total)}`}
         </span>
         <button type="button" className="bc-link" onClick={onCancel}>
           Отменить
@@ -38,6 +70,7 @@ function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => vo
       <span className="bc-bar wide" role="progressbar" aria-label="Загрузка файла" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}>
         <span style={{ width: `${share}%` }} />
       </span>
+      {sending.parts ? <span className="cap">Если страница закроется, выберите тот же файл снова: загрузка продолжится с того же места.</span> : null}
     </div>
   );
 }
@@ -45,7 +78,7 @@ function Uploading({ sending, onCancel }: { sending: Sending; onCancel: () => vo
 function describe(image: Image): string {
   const size = image.size > 0 ? fileSize(image.size) : null;
   const parts = isVideo(image)
-    ? [`${image.width} × ${image.height}`, image.telegram ? null : 'MP4', size, image.telegram ? 'хранится в Telegram' : null]
+    ? [`${image.width} × ${image.height}`, image.telegram ? null : 'MP4', size, image.telegram ? 'хранится в Telegram' : image.disk ? 'хранится на диске панели' : null]
     : [image.content_type === 'image/png' ? 'PNG' : 'JPEG', size];
   return parts.filter((part) => part !== null).join(', ');
 }
@@ -59,7 +92,7 @@ function Attached({ image, poster, busy, onReplace, onRemove }: AttachedProps) {
     <div className="bc-image">
       {video ? (
         <span className="bc-thumb bc-frame">
-          {image.poster ? (
+          {image.missing ? null : image.poster ? (
             <img src={posterUrl(image.id)} alt="Обложка видео" />
           ) : poster && !image.telegram ? (
             <img src={coverUrl(poster)} alt="Обложка видео" />
@@ -74,6 +107,7 @@ function Attached({ image, poster, busy, onReplace, onRemove }: AttachedProps) {
       <span className="bc-image-info">
         <span>{video ? `Видео ${clock(image.duration)}` : `${image.width} × ${image.height}`}</span>
         <span className="cap">{describe(image)}</span>
+        {image.missing ? <span className="err">Файл ролика пропал с диска панели: загрузите ролик заново</span> : null}
       </span>
       <button type="button" className="btn-line hov" onClick={onReplace} disabled={busy !== null}>
         Заменить
@@ -169,7 +203,9 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
     if (!picked || busy !== null) {
       return;
     }
-    const refusal = fileProblem(picked, limits, videos, site);
+    const disk = options.disk;
+    const refusal = fileProblem(picked, limits, videos, site, disk);
+    const parts = disk !== undefined && bigOnDisk(picked, limits, site, disk);
     const kind = kindOf(picked);
     if (refusal !== null || (kind !== 'photo' && kind !== 'video')) {
       setProblem(refusal ?? 'Нужна картинка JPEG или PNG или видео MP4');
@@ -179,14 +215,19 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
     control.current = abort;
     setBusy('upload');
     setProblem(null);
-    setSending({ kind, loaded: 0, total: picked.size });
+    setSending({ kind, loaded: 0, total: picked.size, parts });
     try {
-      const uploaded = await uploadWithProgress<Image>(
-        `${BASE}/images`,
-        picked,
-        (progress) => setSending({ kind, loaded: progress.loaded, total: progress.total || picked.size }),
-        abort.signal,
-      );
+      const uploaded =
+        parts && disk
+          ? await uploadInParts<Image>(picked, disk.part, partIo(picked, abort.signal), (progress) =>
+              setSending({ kind, loaded: progress.loaded, total: progress.total, waiting: progress.waiting, parts }),
+            )
+          : await uploadWithProgress<Image>(
+              `${BASE}/images`,
+              picked,
+              (progress) => setSending({ kind, loaded: progress.loaded, total: progress.total || picked.size }),
+              abort.signal,
+            );
       if (remote.open) {
         remote.cancel();
       }
@@ -254,7 +295,7 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
         </h2>
         {site ? (
           <span className="muted">
-            Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, лучше всего 1280 × 640. Видео MP4 до {wholeMb(limits.video_bytes)}: клиенты
+            Необязательно. Картинка JPEG или PNG до {wholeMb(limits.image_bytes)}, лучше всего 1280 × 640. Видео MP4 до {options.disk?.ready ? '2\u00a0ГБ' : wholeMb(limits.video_bytes)}: клиенты
             смотрят его с сервера панели, каждый просмотр — трафик.
           </span>
         ) : (
@@ -284,7 +325,7 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
               {problem ?? remote.problem}
             </span>
           ) : null}
-          {image && isVideo(image) && !image.telegram && !sending && (site || onSite) ? <Cover key={image.id} image={image} poster={poster} busy={busy} onChange={(next) => onPoster?.(next)} /> : null}
+          {image && isVideo(image) && !image.telegram && !image.missing && !sending && (site || onSite) ? <Cover key={image.id} image={image} poster={poster} busy={busy} onChange={(next) => onPoster?.(next)} /> : null}
           <ChannelNote channel={channel} video={isVideo(image) || sending?.kind === 'video'} telegram={image?.telegram === true} onSite={onSite} />
         </div>
       </div>

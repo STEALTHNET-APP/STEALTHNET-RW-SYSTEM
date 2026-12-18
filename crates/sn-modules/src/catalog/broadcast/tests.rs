@@ -155,10 +155,15 @@ struct Core {
     mail: Option<Arc<dyn MailSender>>,
     held: Arc<AtomicBool>,
     each_variant: bool,
+    media: Option<crate::context::MediaRoot>,
 }
 
 #[async_trait]
 impl CoreApi for Core {
+    fn media_dir(&self) -> Option<crate::context::MediaRoot> {
+        self.media.clone()
+    }
+
     async fn change_balance(&self, _change: BalanceChange) -> Result<Money, ModuleError> {
         Err(ModuleError::NotImplemented("change_balance"))
     }
@@ -216,6 +221,23 @@ pub(super) fn context_with(
     held_context(store, sender, mail, Arc::new(AtomicBool::new(false)))
 }
 
+pub(super) fn disk_context(
+    store: &Store,
+    media: Option<crate::context::MediaRoot>,
+) -> ModuleContext {
+    ModuleContext {
+        store: store.clone(),
+        core: Arc::new(Core {
+            sender: None,
+            mail: None,
+            held: Arc::new(AtomicBool::new(false)),
+            each_variant: false,
+            media,
+        }),
+        currency: Currency::Usd,
+    }
+}
+
 pub(super) fn held_context(
     store: &Store,
     sender: Option<Arc<FakeSender>>,
@@ -229,6 +251,7 @@ pub(super) fn held_context(
             mail: mail.map(|m| m as Arc<dyn MailSender>),
             held,
             each_variant: false,
+            media: None,
         }),
         currency: Currency::Usd,
     }
@@ -242,6 +265,7 @@ pub(super) fn variants_context(store: &Store, sender: Arc<FakeSender>) -> Module
             mail: None,
             held: Arc::new(AtomicBool::new(false)),
             each_variant: true,
+            media: None,
         }),
         currency: Currency::Usd,
     }
@@ -3399,7 +3423,7 @@ async fn видео_хранится_отдаётся_частями_и_не_о�
         MediaPart::Whole {
             content_type: "video/mp4".into(),
             kind: MediaKind::Video,
-            id: video.id,
+            source: MediaSource::Db(video.id),
             total,
         }
     );

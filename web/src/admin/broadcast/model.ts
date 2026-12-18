@@ -83,6 +83,8 @@ export type Image = {
   telegram: boolean;
   poster: boolean;
   bots: number[];
+  disk?: boolean;
+  missing?: boolean;
 };
 
 export type Poster = { id: number; key: string; at: number | null };
@@ -250,7 +252,10 @@ export type Options = {
   limits: Limits;
   auto: AutoOptions;
   site: SiteSetting;
+  disk?: DiskState;
 };
+
+export type DiskState = { ready: boolean; max: number; part: number; small: number; hint: string | null };
 
 export const AUTO_ROOT = `${ROOT}/auto`;
 

@@ -736,6 +736,13 @@ impl CoreApi for Services {
         Services::agent_dir(self)
     }
 
+    fn media_dir(&self) -> Option<sn_modules::context::MediaRoot> {
+        Services::media_dir(self).map(|path| sn_modules::context::MediaRoot {
+            path,
+            need_mount: crate::server_load::in_container(),
+        })
+    }
+
     async fn live_ips(&self) -> Result<LiveIps, ModuleError> {
         Services::live_ips(self).read().await.map_err(remna_error)
     }

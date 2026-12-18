@@ -24,7 +24,13 @@ export function wholeMb(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} МБ`;
 }
 
-export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean, site = false): string | null {
+export type DiskLimits = { ready: boolean; max: number; hint: string | null };
+
+export function bigOnDisk(file: Pick<Picked, 'size' | 'type' | 'name'>, limits: MediaLimits, site: boolean, disk?: DiskLimits): boolean {
+  return site && kindOf(file) === 'video' && file.size > limits.video_bytes && disk?.ready === true && file.size <= disk.max;
+}
+
+export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean, site = false, disk?: DiskLimits): string | null {
   const kind = kindOf(file);
   if (kind === 'mov') {
     return site
@@ -38,10 +44,17 @@ export function fileProblem(file: Picked, limits: MediaLimits, bot: boolean, sit
     return `Картинка больше ${wholeMb(limits.image_bytes)}: Telegram не примет её как фото`;
   }
   if (kind === 'video' && file.size > limits.video_bytes && site) {
-    return `Видео больше ${wholeMb(limits.video_bytes)}: сожмите ролик и загрузите снова`;
+    if (disk?.ready && file.size > disk.max) {
+      return `Ролик больше ${Math.round(disk.max / 2 ** 30)} ГБ: сожмите его и загрузите снова`;
+    }
+    if (disk?.ready) {
+      return null;
+    }
+    return disk?.hint ?? `Видео больше ${wholeMb(limits.video_bytes)}: сожмите ролик и загрузите снова`;
   }
   if (kind === 'video' && file.size > limits.video_bytes) {
-    return `Видео больше ${wholeMb(limits.video_bytes)}: файлом бот столько не отправит. Нажмите «Видео через Telegram» и пришлите ролик боту, так можно до 2 ГБ`;
+    const onSite = disk?.ready ? ' Ролик до 2 ГБ с компьютера можно показать в рассылке «Только на сайте»' : '';
+    return `Видео больше ${wholeMb(limits.video_bytes)}: файлом бот столько не отправит. Нажмите «Видео через Telegram» и пришлите ролик боту, так можно до 2 ГБ.${onSite}`;
   }
   return null;
 }

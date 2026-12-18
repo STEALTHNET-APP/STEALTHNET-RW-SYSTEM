@@ -150,10 +150,10 @@ export async function upload<T>(path: string, file: Blob): Promise<T> {
 
 export type Progress = { loaded: number; total: number };
 
-export function uploadWithProgress<T>(path: string, file: Blob, onProgress: (progress: Progress) => void, signal?: AbortSignal): Promise<T> {
+export function uploadWithProgress<T>(path: string, file: Blob, onProgress: (progress: Progress) => void, signal?: AbortSignal, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
   checkPath(path);
   if (answer) {
-    return answer(path, { method: 'POST' }) as Promise<T>;
+    return answer(path, method === 'POST' ? { method } : { method, body: file }) as Promise<T>;
   }
   return new Promise<T>((resolve, reject) => {
     const request = new XMLHttpRequest();
@@ -162,7 +162,7 @@ export function uploadWithProgress<T>(path: string, file: Blob, onProgress: (pro
       aborted();
       return;
     }
-    request.open('POST', path);
+    request.open(method, path);
     request.withCredentials = true;
     for (const [name, value] of Object.entries(clientHeaders(path, { accept: 'application/json', 'content-type': file.type || 'application/octet-stream' }))) {
       request.setRequestHeader(name, value);

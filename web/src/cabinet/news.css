@@ -320,6 +320,17 @@
   cursor: auto;
 }
 
+.cb-clip.gone {
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+
+.cb-clip-gone {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 14px;
+}
+
 .cb-clip.card {
   max-height: 220px;
   max-height: min(220px, 32dvh);

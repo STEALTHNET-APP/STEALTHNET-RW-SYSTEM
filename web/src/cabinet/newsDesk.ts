@@ -20,7 +20,7 @@ export type NewsItem = {
 
 export type NewsNotice = { kind: string; icon: IconName };
 
-export type NewsVideo = { url: string; poster: string | null; width: number; height: number; duration: number };
+export type NewsVideo = { url: string; poster: string | null; width: number; height: number; duration: number; missing?: boolean };
 
 export function clockOf(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));

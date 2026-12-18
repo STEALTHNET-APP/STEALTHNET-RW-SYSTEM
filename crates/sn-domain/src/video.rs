@@ -49,7 +49,86 @@ pub fn inspect(bytes: &[u8]) -> Result<VideoInfo, VideoProblem> {
     if boxes.broken || !media {
         return Err(VideoProblem::Damaged);
     }
-    let moov = moov.ok_or(VideoProblem::Damaged)?;
+    describe(moov.ok_or(VideoProblem::Damaged)?, media_first)
+}
+
+fn damaged<E>(_: E) -> VideoProblem {
+    VideoProblem::Damaged
+}
+
+pub const MOOV_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub fn inspect_file<R: std::io::Read + std::io::Seek>(
+    file: &mut R,
+    total: u64,
+) -> Result<VideoInfo, VideoProblem> {
+    use std::io::SeekFrom;
+    let mut at = 0u64;
+    let mut moov: Option<Vec<u8>> = None;
+    let mut media_first = false;
+    let mut media = false;
+    let mut index = 0usize;
+    if total < 8 {
+        return Err(VideoProblem::NotMp4);
+    }
+    while at < total {
+        if index >= BOX_LIMIT {
+            return Err(VideoProblem::Damaged);
+        }
+        let room = usize::try_from((total - at).min(16)).unwrap_or(16);
+        let mut head = [0u8; 16];
+        file.seek(SeekFrom::Start(at)).map_err(damaged)?;
+        file.read_exact(&mut head[..room]).map_err(damaged)?;
+        let head = &head[..room];
+        if index == 0 && head.get(4..8) != Some(b"ftyp".as_slice()) {
+            return Err(VideoProblem::NotMp4);
+        }
+        let size = be32(head, 0).ok_or(VideoProblem::Damaged)?;
+        let kind: [u8; 4] = head
+            .get(4..8)
+            .and_then(|kind| kind.try_into().ok())
+            .ok_or(VideoProblem::Damaged)?;
+        let (start, end) = match size {
+            0 => (8, total - at),
+            1 => (16, be64(head, 8).ok_or(VideoProblem::Damaged)?),
+            size => (8, u64::from(size)),
+        };
+        if start > end || end > total - at {
+            return Err(VideoProblem::Damaged);
+        }
+        if index == 0 && end - start >= 4 {
+            let mut brand = [0u8; 4];
+            file.seek(SeekFrom::Start(at + start)).map_err(damaged)?;
+            file.read_exact(&mut brand).map_err(damaged)?;
+            if &brand == b"qt  " {
+                return Err(VideoProblem::QuickTime);
+            }
+        }
+        match &kind {
+            b"moov" if moov.is_none() => {
+                let length = end - start;
+                if length > MOOV_LIMIT {
+                    return Err(VideoProblem::Damaged);
+                }
+                let mut payload = vec![0u8; usize::try_from(length).map_err(damaged)?];
+                file.seek(SeekFrom::Start(at + start)).map_err(damaged)?;
+                file.read_exact(&mut payload).map_err(damaged)?;
+                moov = Some(payload);
+                media_first = media;
+            }
+            b"mdat" => media = true,
+            _ => {}
+        }
+        at += end;
+        index += 1;
+    }
+    if !media {
+        return Err(VideoProblem::Damaged);
+    }
+    describe(&moov.ok_or(VideoProblem::Damaged)?, media_first)
+}
+
+fn describe(moov: &[u8], media_first: bool) -> Result<VideoInfo, VideoProblem> {
     let (width, height) = Boxes::new(moov)
         .take(BOX_LIMIT)
         .filter(|(kind, _)| kind == b"trak")
@@ -357,5 +436,39 @@ mod tests {
         bytes[at..at + 8].fill(0);
         let info = inspect(&bytes).unwrap();
         assert_eq!((info.width, info.height), (854, 480));
+    }
+
+    fn from_file(bytes: &[u8]) -> Result<VideoInfo, VideoProblem> {
+        inspect_file(
+            &mut std::io::Cursor::new(bytes),
+            u64::try_from(bytes.len()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn файл_на_диске_разбирается_так_же_как_ролик_в_памяти() {
+        for bytes in [
+            mp4(1280, 720, 34, true),
+            mp4(640, 360, 3, false),
+            turned(720, 1280, 9),
+            sound_only(4),
+            quicktime(640, 480, 2),
+            b"not a video at all".to_vec(),
+            Vec::new(),
+        ] {
+            assert_eq!(from_file(&bytes), inspect(&bytes));
+        }
+        let whole = mp4(1280, 720, 34, false);
+        for cut in [9, 40, whole.len() / 2, whole.len() - 1] {
+            assert_eq!(
+                from_file(&whole[..cut]),
+                Err(VideoProblem::Damaged),
+                "{cut}"
+            );
+        }
+        let mut big = whole.clone();
+        let moov = big.windows(4).position(|w| w == b"moov").unwrap() - 4;
+        big[moov..moov + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(from_file(&big), Err(VideoProblem::Damaged));
     }
 }

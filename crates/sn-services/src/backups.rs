@@ -52,6 +52,8 @@ const DRAIN: std::time::Duration = std::time::Duration::from_secs(30);
 const UPLOAD_TTL_HOURS: i64 = 24;
 const STALE_RUN_HOURS: i64 = 6;
 const TELEGRAM_TRIES: u32 = 3;
+pub const SITE_VIDEOS_NOTE: &str =
+    "Ролики сайта — в папке deploy/media/panel, при переезде скопируйте её";
 const REMNA_PAGE: u32 = 500;
 const LIST_MAX: usize = 200;
 const LOCK_CLASS: i32 = 0x5B4B_0001;
@@ -2196,8 +2198,9 @@ impl<'a> BackupOps<'a> {
         values: &caption::Values,
         part: u64,
         parts: u64,
+        videos: bool,
     ) -> (String, bool) {
-        let tail = (parts > 1).then(|| {
+        let split = (parts > 1).then(|| {
             format!(
                 "Часть {} из {parts}. Соберите части в один файл: <code>cat {}.part* &gt; {}</code>",
                 part + 1,
@@ -2205,7 +2208,24 @@ impl<'a> BackupOps<'a> {
                 escape_html(&made.name)
             )
         });
+        let tail = match (videos.then_some(SITE_VIDEOS_NOTE), split) {
+            (Some(note), Some(split)) => Some(format!("{note}\n{split}")),
+            (Some(note), None) => Some(note.to_string()),
+            (None, split) => split,
+        };
         caption::render(template, values, tail.as_deref())
+    }
+
+    async fn site_videos(&self) -> bool {
+        let Ok(mut conn) = self.services.store().conn().await else {
+            return false;
+        };
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM broadcast_images WHERE disk_name IS NOT NULL)",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap_or(false)
     }
 
     async fn send_telegram(
@@ -2224,6 +2244,7 @@ impl<'a> BackupOps<'a> {
             self.services.settings().remna_offset(),
         );
         let mut template = template;
+        let videos = self.site_videos().await;
         for part in 0..parts {
             let offset = part * part_size;
             let len = part_size.min(made.size.saturating_sub(offset));
@@ -2240,7 +2261,8 @@ impl<'a> BackupOps<'a> {
             .map_err(internal)?
             .map_err(|e| ServiceError::Internal(format!("файл копии не читается: {e}")))?;
             let name = telegram::part_name(&made.name, part, parts);
-            let (mut caption, mut custom) = Self::caption(made, template, &values, part, parts);
+            let (mut caption, mut custom) =
+                Self::caption(made, template, &values, part, parts, videos);
             let mut tries = 0;
             loop {
                 tries += 1;
@@ -2255,7 +2277,7 @@ impl<'a> BackupOps<'a> {
                             "Telegram не принял свою подпись к резервной копии, отправлена стандартная"
                         );
                         template = None;
-                        (caption, custom) = Self::caption(made, None, &values, part, parts);
+                        (caption, custom) = Self::caption(made, None, &values, part, parts, videos);
                         tries -= 1;
                     }
                     Err(err)
