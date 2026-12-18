@@ -617,3 +617,119 @@ async fn новый_архив_сразу_на_сайте_а_удаление_в
     );
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn предпросмотр_архива_изолирован_и_не_меняет_главную() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let (status, view) = upload(&h, &owner, site_zip(OWN_INDEX)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["showing"], false);
+    let version = view["archive"]["version"].as_str().unwrap().to_string();
+    let root = format!("/api/public/own-site/{version}/");
+
+    let (status, headers, body) = text(&state, &format!("{root}?utm_source=vk&ref=ABC123")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("own main") && !body.contains("<script>"),
+        "{body}"
+    );
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals; frame-ancestors 'self'"
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert!(cookies(&headers).is_empty());
+
+    let (status, headers, body) = text(&state, &format!("{root}css/site.css")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "body{color:red}");
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let (status, _, body) = text(&state, &format!("{root}prices")).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "<p>prices</p>"));
+    let (status, headers, _) = text(&state, &format!("{root}blog?x=1")).await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers[header::LOCATION], format!("{root}blog/?x=1"));
+    let (status, headers, _) = text(&state, &format!("/api/public/own-site/{version}")).await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers[header::LOCATION], root.as_str());
+    let (status, headers, body) = text(&state, &format!("{root}nope")).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::NOT_FOUND, "<p>own missing</p>")
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    let (status, _, body) = text(&state, &format!("{root}cabinet/")).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::NOT_FOUND, "<p>own missing</p>")
+    );
+    let (status, _, _) = text(&state, &format!("{root}.env")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = text(&state, &format!("{root}css%2Fsite.css")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, headers, body) = text(&state, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("STEALTHNET") && !body.contains("own main"),
+        "{body}"
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    let (_, view) = h.get(VIEW, &owner).await;
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["showing"], false);
+
+    let (status, headers, body) = text(&state, "/api/public/own-site/0000000000000000/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("Предпросмотр устарел"), "{body}");
+    assert!(!body.contains(&version));
+    for path in [
+        "/",
+        "/api/public/site",
+        "/robots.txt",
+        "/prices",
+        "/css/site.css",
+    ] {
+        let (_, headers, body) = text(&state, path).await;
+        assert!(!body.contains(&version), "{path}");
+        assert!(
+            headers
+                .values()
+                .all(|v| !v.to_str().unwrap_or_default().contains(&version)),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next(),
+        Some(
+            "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+        )
+    );
+    upload(
+        &h,
+        &owner,
+        site_zip("<!doctype html><html><head></head><body>second version</body></html>"),
+    )
+    .await;
+    let (status, _, body) = text(&state, &root).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("Предпросмотр устарел"), "{body}");
+    let (_, view) = h.get(VIEW, &owner).await;
+    let next = view["archive"]["version"].as_str().unwrap();
+    let (status, _, body) = text(&state, &format!("/api/public/own-site/{next}/")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("second version"), "{body}");
+    h.send(Method::DELETE, ARCHIVE, Some(&owner), None).await;
+    let (status, _, _) = text(&state, &format!("/api/public/own-site/{next}/")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    h.db.cleanup().await;
+}

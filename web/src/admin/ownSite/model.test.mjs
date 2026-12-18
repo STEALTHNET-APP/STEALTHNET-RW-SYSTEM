@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveProblem, archiveUrl, fileSize, mainPage } from './model.ts';
+import { archiveProblem, archiveUrl, fileSize, mainPage, previewSource, sitePreviewUrl } from './model.ts';
 
 const limits = { archive_bytes: 20 * 1024 * 1024, site_bytes: 20 * 1024 * 1024, files: 1000 };
 const archive = { version: 'v1', name: 'site.zip', files: 3, bytes: 10, uploaded_at: '2026-12-08T10:00:00Z', skipped: [], skipped_total: 0 };
@@ -29,4 +29,18 @@ test('архив проверяется до отправки', () => {
 
 test('имя архива уходит в адрес закодированным', () => {
   assert.equal(archiveUrl('мой сайт&v=2.zip'), '/api/admin/settings/own-site/archive?name=%D0%BC%D0%BE%D0%B9%20%D1%81%D0%B0%D0%B9%D1%82%26v%3D2.zip');
+});
+
+test('предпросмотр своего сайта открывается по версии архива', () => {
+  assert.equal(sitePreviewUrl('0a1b2c3d4e5f6789'), '/api/public/own-site/0a1b2c3d4e5f6789/');
+  assert.equal(sitePreviewUrl('a/b?c'), '/api/public/own-site/a%2Fb%3Fc/');
+});
+
+test('в превью то, что на главной, пока не выбрано другое', () => {
+  assert.equal(previewSource('own', null, true), 'own');
+  assert.equal(previewSource('landing', null, true), 'landing');
+  assert.equal(previewSource('cabinet', null, true), 'landing');
+  assert.equal(previewSource('landing', 'own', true), 'own');
+  assert.equal(previewSource('own', 'landing', true), 'landing');
+  assert.equal(previewSource('own', 'own', false), 'landing');
 });

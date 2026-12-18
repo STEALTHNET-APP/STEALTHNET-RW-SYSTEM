@@ -3,10 +3,12 @@ use crate::extract::{client_ip, cookie};
 use crate::routes::module_pages::SANDBOX;
 use crate::state::AppState;
 use crate::web::{UNSEARCHABLE, preview_bot, robots_header};
+use axum::Router;
 use axum::body::Bytes;
-use axum::extract::Query;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use sn_domain::module::ModuleId;
 use sn_domain::own_site::{self, Found, INDEX};
 use sn_modules::catalog::referral::clean_code;
@@ -28,6 +30,83 @@ const REFERRER: &str = "strict-origin-when-cross-origin";
 const ENTRY_MARK: &str = "-tg";
 const TELEGRAM_ENTRY: &str = "<script>(function(){var h=location.hash;if(/[#&?]tgWebAppData=/.test(h))location.replace('/app'+location.search+h)})()</script>";
 const ROBOT_WORDS: [&str; 5] = ["bot", "crawl", "spider", "preview", "headless"];
+pub const PREVIEW_PREFIX: &str = "/api/public/own-site/";
+const PREVIEW_GONE: &str =
+    "Предпросмотр устарел: архив заменён или удалён. Обновите страницу настроек";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/public/own-site/{version}", get(preview))
+        .route("/api/public/own-site/{version}/", get(preview))
+        .route("/api/public/own-site/{version}/{*rest}", get(preview))
+}
+
+async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> Response {
+    let rest = uri.path().strip_prefix(PREVIEW_PREFIX).unwrap_or_default();
+    let (version, path) = match rest.split_once('/') {
+        Some((version, path)) => (version, format!("/{path}")),
+        None => {
+            return in_preview(slash(&format!("{PREVIEW_PREFIX}{rest}/"), uri.query()));
+        }
+    };
+    let files = match state.services.own_site().files().await {
+        Ok(Some(files)) if files.version == version => files,
+        Ok(_) => return gone(),
+        Err(err) => {
+            tracing::warn!(error = %err, "файлы своего сайта для предпросмотра не загрузились");
+            return gone();
+        }
+    };
+    let Some(decoded) = own_site::decode_path(&path) else {
+        return in_preview(StatusCode::NOT_FOUND.into_response());
+    };
+    let response = match own_site::lookup(&decoded, |key| files.has(key)) {
+        Some(Found::Slash(target)) => {
+            slash(&format!("{PREVIEW_PREFIX}{version}{target}"), uri.query())
+        }
+        Some(Found::File(key)) => match files.get(&key) {
+            Some(file) => deliver(&state, &asked, &file, StatusCode::OK, false),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        None => match files.get(NOT_FOUND_PAGE) {
+            Some(page) => deliver(&state, &asked, &page, StatusCode::NOT_FOUND, false),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+    };
+    in_preview(response)
+}
+
+fn gone() -> Response {
+    in_preview(
+        (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            PREVIEW_GONE,
+        )
+            .into_response(),
+    )
+}
+
+fn in_preview(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SANDBOX),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    robots_header(headers, UNSEARCHABLE);
+    response
+}
 
 pub struct Ask<'r> {
     pub uri: &'r Uri,

@@ -24,6 +24,8 @@ export type OwnSiteView = {
 
 export type MainPage = 'landing' | 'own' | 'cabinet';
 
+export type PreviewSource = 'landing' | 'own';
+
 const NBSP = ' ';
 const KB = 1024;
 const MB = 1024 * 1024;
@@ -65,4 +67,15 @@ export function archiveProblem(file: { name: string; size: number }, limits: Own
 
 export function archiveUrl(name: string): string {
   return `/api/admin/settings/own-site/archive?name=${encodeURIComponent(name)}`;
+}
+
+export function sitePreviewUrl(version: string): string {
+  return `/api/public/own-site/${encodeURIComponent(version)}/`;
+}
+
+export function previewSource(page: MainPage, picked: PreviewSource | null, hasArchive: boolean): PreviewSource {
+  if (!hasArchive) {
+    return 'landing';
+  }
+  return picked ?? (page === 'own' ? 'own' : 'landing');
 }

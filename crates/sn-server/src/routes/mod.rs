@@ -76,7 +76,8 @@ pub fn request_span(request: &Request<Body>) -> tracing::Span {
     )
 }
 
-const SECRET_PATHS: [&str; 7] = [
+const SECRET_PATHS: [&str; 8] = [
+    crate::own_site::PREVIEW_PREFIX,
     sn_services::bot_webhook::PATH_PREFIX,
     "/verify/",
     "/api/webhooks/pay/overpay/",
@@ -166,6 +167,7 @@ pub fn router(state: AppState) -> Router {
         .merge(webhooks::routes())
         .merge(module_inbound::routes())
         .merge(support_files::public_routes())
+        .merge(crate::own_site::routes())
         .merge(crate::security::routes())
         .nest(
             "/api/admin",
@@ -244,6 +246,10 @@ mod tests {
                 "/api/public/support-files/…",
             ),
             ("/verify/0123456789abcdef0123456789abcdef", "/verify/…"),
+            (
+                "/api/public/own-site/0a1b2c3d4e5f6789/css/site.css",
+                "/api/public/own-site/…",
+            ),
             (
                 "/api/public/m/broadcast/unsubscribe/0b9d77aa1c2d4e3f",
                 "/api/public/m/broadcast/unsubscribe/…",

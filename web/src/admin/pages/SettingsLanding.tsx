@@ -65,7 +65,7 @@ import { Switch } from '../ui';
 import { PreviewFail, usePreviewFrame } from '../previewFrame';
 import { CssEditor } from '../css/CssEditor';
 import { MainPageCard, MainPagePicker, useOwnSite } from '../ownSite/OwnSite';
-import { mainPage, type MainPage, type OwnSiteView } from '../ownSite/model';
+import { mainPage, previewSource, sitePreviewUrl, type MainPage, type OwnSiteView, type PreviewSource } from '../ownSite/model';
 import { cssOut, joinStyles, linesOf, placeProblems, readTexts, sameCss, type CssTexts } from '../css/cssText';
 import { useCssCheck } from '../css/useCssCheck';
 import { CSS_PLACES, type CssPlace } from './landingCss';
@@ -100,6 +100,7 @@ type Row = BlockKind | 'css';
 
 const CSS_PATH = '/api/admin/settings/landing/css';
 const PREVIEW_PATH = '/admin/landing-preview';
+const SITE_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 const KIND_SET = new Set<string>(DEFAULT_ORDER);
 
 function pinned(kind: BlockKind): boolean {
@@ -430,6 +431,35 @@ function PreviewFrame({ blocks, css, device, theme, lang, focus, height, onPick 
   );
 }
 
+type SiteProps = {
+  version: string;
+  device: Device;
+  height: number;
+};
+
+function SitePreview({ version, device, height }: SiteProps) {
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const { width } = useSize(box);
+  const virtual = device === 'desktop' ? 1280 : 390;
+  const scale = width > 0 ? Math.min(1, width / virtual) : 0;
+  return (
+    <div ref={setBox} className={`lde-frame ${device}`} style={{ height }}>
+      {scale > 0 ? (
+        <div className="lde-frame-in" style={{ width: Math.floor(virtual * scale), height }}>
+          <iframe
+            key={version}
+            src={sitePreviewUrl(version)}
+            sandbox={SITE_SANDBOX}
+            referrerPolicy="no-referrer"
+            title="Превью своего сайта"
+            style={{ width: virtual, height: Math.ceil(height / scale), transform: `scale(${scale})` }}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function LangSegs({ lang, onLang }: { lang: Lang; onLang: (lang: Lang) => void }) {
   return (
     <span className="segs" role="group" aria-label="Язык текстов">
@@ -447,33 +477,49 @@ type ToolsProps = {
   theme: PreviewTheme;
   lang: Lang;
   english: boolean;
+  source: PreviewSource | null;
   onDevice: (device: Device) => void;
   onTheme: (theme: PreviewTheme) => void;
   onLang: (lang: Lang) => void;
+  onSource: (source: PreviewSource) => void;
 };
 
-function PreviewTools({ device, theme, lang, english, onDevice, onTheme, onLang }: ToolsProps) {
+function PreviewTools({ device, theme, lang, english, source, onDevice, onTheme, onLang, onSource }: ToolsProps) {
   return (
     <div className="lde-pv-tools">
-      <div role="group" aria-label="Превью на устройстве" className="segs">
-        <button type="button" aria-pressed={device === 'desktop'} onClick={() => onDevice('desktop')}>
-          Компьютер
-        </button>
-        <button type="button" aria-pressed={device === 'phone'} onClick={() => onDevice('phone')}>
-          Телефон
-        </button>
-      </div>
       <div className="lde-pv-end">
-        <div role="group" aria-label="Тема превью" className="segs">
-          <button type="button" aria-pressed={theme === 'light'} onClick={() => onTheme('light')}>
-            Светлая
+        {source ? (
+          <div role="group" aria-label="Что показать в превью" className="segs">
+            <button type="button" aria-pressed={source === 'landing'} onClick={() => onSource('landing')}>
+              Лендинг
+            </button>
+            <button type="button" aria-pressed={source === 'own'} onClick={() => onSource('own')}>
+              Свой сайт
+            </button>
+          </div>
+        ) : null}
+        <div role="group" aria-label="Превью на устройстве" className="segs">
+          <button type="button" aria-pressed={device === 'desktop'} onClick={() => onDevice('desktop')}>
+            Компьютер
           </button>
-          <button type="button" aria-pressed={theme === 'dark'} onClick={() => onTheme('dark')}>
-            Тёмная
+          <button type="button" aria-pressed={device === 'phone'} onClick={() => onDevice('phone')}>
+            Телефон
           </button>
         </div>
-        {english ? <LangSegs lang={lang} onLang={onLang} /> : null}
       </div>
+      {source === 'own' ? null : (
+        <div className="lde-pv-end">
+          <div role="group" aria-label="Тема превью" className="segs">
+            <button type="button" aria-pressed={theme === 'light'} onClick={() => onTheme('light')}>
+              Светлая
+            </button>
+            <button type="button" aria-pressed={theme === 'dark'} onClick={() => onTheme('dark')}>
+              Тёмная
+            </button>
+          </div>
+          {english ? <LangSegs lang={lang} onLang={onLang} /> : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -1074,6 +1120,20 @@ export function SettingsLanding() {
   const ownSite = useOwnSite();
   const [wanted, setWanted] = useState<MainPage | null>(null);
   const page = mainPage(module?.active ?? true, ownSite.view);
+  const siteVersion = ownSite.view?.archive?.version ?? null;
+  const [picked, setPicked] = useState<PreviewSource | null>(null);
+  const seenVersion = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!ownSite.view) {
+      return;
+    }
+    const before = seenVersion.current;
+    seenVersion.current = siteVersion;
+    if (before !== undefined && siteVersion && siteVersion !== before) {
+      setPicked('own');
+    }
+  }, [ownSite.view, siteVersion]);
+  const source = previewSource(page, picked, siteVersion !== null);
   const showOwn = async (view: OwnSiteView) => {
     setWanted(null);
     if (view.enabled || (await ownSite.turn(true))) {
@@ -1081,6 +1141,7 @@ export function SettingsLanding() {
     }
   };
   const pickPage = async (next: MainPage) => {
+    setPicked(null);
     ownSite.setError(null);
     setEnableError(null);
     const view = ownSite.view;
@@ -1237,6 +1298,7 @@ export function SettingsLanding() {
       }
       setOpen((current) => (current === kind ? null : kind));
       setFocus((current) => ({ kind, n: (current?.n ?? 0) + 1 }));
+      setPicked('landing');
     },
     [],
   );
@@ -1562,8 +1624,12 @@ export function SettingsLanding() {
           {list}
           {wide ? (
             <div className="card lde-pv">
-              <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} onDevice={setDevice} onTheme={setTheme} onLang={setLang} />
-              <PreviewFrame blocks={draft} css={previewCss} device={device} theme={theme} lang={shownLang} focus={focus} height={previewHeight} onPick={onPick} />
+              <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} source={siteVersion ? source : null} onDevice={setDevice} onTheme={setTheme} onLang={setLang} onSource={setPicked} />
+              {source === 'own' && siteVersion ? (
+                <SitePreview version={siteVersion} device={device} height={previewHeight} />
+              ) : (
+                <PreviewFrame blocks={draft} css={previewCss} device={device} theme={theme} lang={shownLang} focus={focus} height={previewHeight} onPick={onPick} />
+              )}
             </div>
           ) : null}
         </div>
@@ -1614,10 +1680,12 @@ export function SettingsLanding() {
             <button type="button" className="lde-icon hov" aria-label="Закрыть превью" onClick={() => setSheet(false)} autoFocus>
               <Icon name="close" size={20} />
             </button>
-            <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} onDevice={setDevice} onTheme={setTheme} onLang={setLang} />
+            <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} source={siteVersion ? source : null} onDevice={setDevice} onTheme={setTheme} onLang={setLang} onSource={setPicked} />
           </div>
           <div className="lde-sheet-body" ref={setSheetBody}>
-            {sheetSize.height > 0 ? (
+            {sheetSize.height > 0 && source === 'own' && siteVersion ? (
+              <SitePreview version={siteVersion} device={device} height={sheetSize.height} />
+            ) : sheetSize.height > 0 ? (
               <PreviewFrame
                 blocks={draft}
                 css={previewCss}
