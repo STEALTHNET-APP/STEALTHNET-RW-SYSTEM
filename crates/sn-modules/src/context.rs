@@ -88,6 +88,9 @@ pub struct SubscriptionGrant {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GrantCurrent {
     pub subscription_id: SubscriptionId,
+    /// Position among all non-ended subscriptions, before filtering by category.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<usize>,
     pub tariff: Option<String>,
     pub kind: SubscriptionKind,
     pub expire_at: Option<DateTime<Utc>>,

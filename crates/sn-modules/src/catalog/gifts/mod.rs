@@ -68,6 +68,10 @@ pub struct GiftSettings {
     pub tariffs: Vec<TariffId>,
     pub code_days: u32,
     pub client_cancel: bool,
+    #[serde(default)]
+    pub show_subscription_details: bool,
+    #[serde(default)]
+    pub separate_redeem: bool,
 }
 
 impl Default for GiftSettings {
@@ -76,6 +80,8 @@ impl Default for GiftSettings {
             tariffs: Vec::new(),
             code_days: DEFAULT_CODE_DAYS,
             client_cancel: false,
+            show_subscription_details: false,
+            separate_redeem: false,
         }
     }
 }
@@ -106,10 +112,28 @@ impl GiftSettings {
         } else if config.get("code_days").is_some_and(|v| !v.is_null()) {
             return Err(format!("срок действия кода — от 0 до {MAX_CODE_DAYS} дней"));
         }
-        match config.get("client_cancel") {
-            None | Some(serde_json::Value::Null) => {}
-            Some(serde_json::Value::Bool(on)) => settings.client_cancel = *on,
-            Some(_) => return Err("отмена подарка клиентом — да или нет".into()),
+        for (key, flag, message) in [
+            (
+                "client_cancel",
+                &mut settings.client_cancel,
+                "отмена подарка клиентом",
+            ),
+            (
+                "show_subscription_details",
+                &mut settings.show_subscription_details,
+                "номер и дата окончания подписки",
+            ),
+            (
+                "separate_redeem",
+                &mut settings.separate_redeem,
+                "отдельный экран активации",
+            ),
+        ] {
+            match config.get(key) {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Bool(on)) => *flag = *on,
+                Some(_) => return Err(format!("{message} — да или нет")),
+            }
         }
         Ok(settings)
     }
@@ -119,6 +143,8 @@ impl GiftSettings {
             "tariffs": self.tariffs,
             "code_days": self.code_days,
             "client_cancel": self.client_cancel,
+            "show_subscription_details": self.show_subscription_details,
+            "separate_redeem": self.separate_redeem,
         })
     }
 
@@ -775,7 +801,7 @@ pub async fn preview(
     let Some(code) = normalize_code(raw_code) else {
         return rejected(GiftRejection::NotFound);
     };
-    let gift = {
+    let (gift, show_details) = {
         let mut conn = ctx.store.conn().await?;
         let now = db_now(&mut conn).await?;
         let Some(gift) = store::by_code(&mut conn, &code, now).await? else {
@@ -794,14 +820,19 @@ pub async fn preview(
         if pending {
             return rejected(GiftRejection::RefundPending);
         }
-        gift
+        (gift, settings(&mut conn).await?.show_subscription_details)
     };
-    let preview = ctx
+    let mut preview = ctx
         .core
         .grant_preview(&grant_request(&gift, client_id, target))
         .await?;
     if let Some(refusal) = preview.refusal {
         return rejected(GiftRejection::Grant(refusal));
+    }
+    if !show_details {
+        for choice in &mut preview.choices {
+            choice.number = None;
+        }
     }
     Ok(RedeemPreview {
         gift: GiftCard::of(&gift, client_id),
@@ -913,6 +944,8 @@ pub struct SettingsView {
     pub tariffs: Vec<TariffId>,
     pub code_days: u32,
     pub client_cancel: bool,
+    pub show_subscription_details: bool,
+    pub separate_redeem: bool,
     pub balance_spendable: bool,
     pub available: Vec<SettingsTariff>,
 }
@@ -937,6 +970,8 @@ pub async fn settings_view(ctx: &ModuleContext) -> Result<SettingsView, ModuleEr
         tariffs: settings.tariffs,
         code_days: settings.code_days,
         client_cancel: settings.client_cancel,
+        show_subscription_details: settings.show_subscription_details,
+        separate_redeem: settings.separate_redeem,
         balance_spendable: ctx.core.balance_spendable(),
         available,
     })
@@ -949,6 +984,8 @@ pub struct SettingsUpdate {
     pub code_days: u32,
     #[serde(default)]
     pub client_cancel: Option<bool>,
+    pub show_subscription_details: Option<bool>,
+    pub separate_redeem: Option<bool>,
 }
 
 pub async fn save_settings(
@@ -977,17 +1014,15 @@ pub async fn save_settings(
             Err(err) => return Err(err.into()),
         }
     }
+    let previous = GiftSettings::parse(&config).map_err(ModuleError::Invalid)?;
     let settings = GiftSettings {
         tariffs,
         code_days: update.code_days,
-        client_cancel: match update.client_cancel {
-            Some(on) => on,
-            None => {
-                GiftSettings::parse(&config)
-                    .map_err(ModuleError::Invalid)?
-                    .client_cancel
-            }
-        },
+        client_cancel: update.client_cancel.unwrap_or(previous.client_cancel),
+        show_subscription_details: update
+            .show_subscription_details
+            .unwrap_or(previous.show_subscription_details),
+        separate_redeem: update.separate_redeem.unwrap_or(previous.separate_redeem),
     };
     if let serde_json::Value::Object(map) = settings.to_value() {
         for (key, value) in map {

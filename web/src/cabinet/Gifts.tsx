@@ -10,7 +10,7 @@ import { Card, useCabinet } from './CabinetApp';
 import { CancelGift } from './CancelGift';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
-import { codeDaysText, failText, firstTarget, giftItem, giftState, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
+import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
 import { stars, type CheckoutMethod, type QuoteLineView } from './model';
 import { waitTitle } from './payments';
 import { usePayWait, type PayWait } from './usePayWait';
@@ -170,7 +170,7 @@ function MineCard({ mine, error, onCanceled, onStale }: MineProps) {
 }
 
 function RedeemCard({ code, onClose, onDone }: { code: string; onClose: () => void; onDone: () => void }) {
-  const { reload } = useCabinet();
+  const { reload, site } = useCabinet();
   const [preview, setPreview] = useState<RedeemPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<GiftTarget>('auto');
@@ -252,8 +252,8 @@ function RedeemCard({ code, onClose, onDone }: { code: string; onClose: () => vo
                 <button key={c.subscription_id} type="button" role="radio" aria-checked={target === c.subscription_id} className="cb-method cb-target" onClick={() => setTarget(c.subscription_id)}>
                   <span className="cb-radio" aria-hidden="true" />
                   <span className="cb-method-text">
-                    <strong>{t('Продлить «{name}»', { name: c.tariff ?? t('подписку') })}</strong>
-                    <span className="cb-target-note muted">{t('Срок добавится к этой подписке')}</span>
+                    <strong>{t('Продлить «{name}»', { name: giftName(c, site.appearance.subscription_names) })}</strong>
+                    <span className="cb-target-note muted">{giftUntil(c)}</span>
                   </span>
                 </button>
               ))}

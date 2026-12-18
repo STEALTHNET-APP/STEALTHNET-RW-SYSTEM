@@ -39,7 +39,14 @@ export type Counts = { active: number; redeemed: number; expired: number; cancel
 
 export type SettingsTariff = { id: number; name: string; on_sale: boolean; giftable: boolean };
 
-export type GiftSettings = { tariffs: number[]; code_days: number; client_cancel: boolean; balance_spendable: boolean; available: SettingsTariff[] };
+export type GiftSettingsInput = {
+  tariffs: number[];
+  code_days: number;
+  client_cancel: boolean;
+  show_subscription_details: boolean;
+  separate_redeem: boolean;
+};
+export type GiftSettings = GiftSettingsInput & { balance_spendable: boolean; available: SettingsTariff[] };
 
 export type Filter = 'all' | GiftStatus;
 

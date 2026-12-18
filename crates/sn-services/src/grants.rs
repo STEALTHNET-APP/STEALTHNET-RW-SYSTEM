@@ -91,6 +91,7 @@ async fn describe(
     };
     Ok(GrantCurrent {
         subscription_id: subscription.id,
+        number: None,
         tariff,
         kind: subscription.kind,
         expire_at: subscription.mirror.expire_at,
@@ -287,9 +288,14 @@ async fn decide(
     };
     let mut choices = Vec::new();
     if multi && !custom {
-        for subscription in live.iter().filter(|s| s.kind != SubscriptionKind::Trial) {
-            if category_of(db, subscription).await? == Some(snapshot.category_id) {
-                choices.push(describe(db, subscription, now).await?);
+        // by_client orders by id. Number before filtering so a gift uses the same numbers as the menu.
+        for (index, subscription) in live.iter().enumerate() {
+            if subscription.kind != SubscriptionKind::Trial
+                && category_of(db, subscription).await? == Some(snapshot.category_id)
+            {
+                let mut choice = describe(db, subscription, now).await?;
+                choice.number = (live.len() > 1).then_some(index + 1);
+                choices.push(choice);
             }
         }
     }

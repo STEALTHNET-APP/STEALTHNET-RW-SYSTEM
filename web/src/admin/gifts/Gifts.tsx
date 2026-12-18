@@ -35,6 +35,8 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
   const [picked, setPicked] = useState<number[]>([]);
   const [days, setDays] = useState('');
   const [cancel, setCancel] = useState(false);
+  const [details, setDetails] = useState(false);
+  const [separate, setSeparate] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,6 +47,8 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
     setPicked(data.view.tariffs);
     setDays(String(data.view.code_days));
     setCancel(data.view.client_cancel);
+    setDetails(data.view.show_subscription_details ?? false);
+    setSeparate(data.view.separate_redeem ?? false);
   }, [data.view]);
 
   if (!data.view) {
@@ -71,7 +75,13 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
       return;
     }
     setFieldError(null);
-    const ok = await data.save(mode === 'all' ? [] : picked, value, cancel);
+    const ok = await data.save({
+      tariffs: mode === 'all' ? [] : picked,
+      code_days: value,
+      client_cancel: cancel,
+      show_subscription_details: details,
+      separate_redeem: separate,
+    });
     if (ok) {
       onDone(value === 0 ? 'Настройки сохранены: код подарка действует без срока.' : `Настройки сохранены: новые коды действуют ${term(value)}.`);
     }
@@ -123,6 +133,20 @@ function Settings({ phone, onDone }: { phone?: boolean; onDone: (text: string) =
             Оплата с баланса выключена, поэтому кнопка у клиентов не появится: вернувшиеся деньги негде было бы потратить.
           </p>
         ) : null}
+      </div>
+      <div className="gf-cancel">
+        <label className="gf-check">
+          <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} />
+          <span>Показывать номер и дату окончания подписки</span>
+        </label>
+        <p className="cap">В боте, кабинете и мини-приложении получатель сможет отличить подписки одного тарифа. Номера совпадают с общим списком подписок.</p>
+      </div>
+      <div className="gf-cancel">
+        <label className="gf-check">
+          <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+          <span>Скрывать покупку подарка при активации кода</span>
+        </label>
+        <p className="cap">Только в мини-приложении. Пока клиент вводит код или выбирает подписку, он не видит тарифы и кнопку оплаты. Покупка остаётся в разделе «Подарки».</p>
       </div>
       {fieldError || data.error ? (
         <p className="err" role="alert">

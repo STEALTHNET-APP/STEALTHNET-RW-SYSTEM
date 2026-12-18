@@ -130,6 +130,8 @@ async fn save_settings(
 struct OffersView {
     offers: Vec<GiftOffer>,
     code_days: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    separate_redeem: bool,
     featured: Option<Term>,
 }
 
@@ -144,6 +146,7 @@ async fn offers(
     Ok(Json(OffersView {
         offers: super::offers(&mut conn, currency, ctx.core.now(), core.remna_offset()).await?,
         code_days: settings.code_days,
+        separate_redeem: settings.separate_redeem,
         featured: core.landing.featured(),
     }))
 }

@@ -1,6 +1,7 @@
 import { ApiError } from '../lib/api';
 import { count, dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import type { SubscriptionNames } from '../lib/types';
 import type { Term } from '../lib/offers';
 import type { PeriodOffer } from './model';
 
@@ -11,7 +12,7 @@ export type GiftOffer = {
   periods: PeriodOffer[];
 };
 
-export type GiftOffers = { offers: GiftOffer[]; code_days: number; featured?: Term | null };
+export type GiftOffers = { offers: GiftOffer[]; code_days: number; separate_redeem?: boolean; featured?: Term | null };
 
 export type GiftStatus = 'active' | 'redeemed' | 'expired' | 'canceled';
 
@@ -32,7 +33,26 @@ export type MyGift = {
 
 export type GiftCanceled = { amount: Money | null; pending: boolean };
 
-export type GrantCurrent = { subscription_id: number; tariff: string | null; kind: string; expire_at: string | null; active: boolean };
+export type GrantCurrent = { subscription_id: number; number?: number; tariff: string | null; kind: string; expire_at: string | null; active: boolean };
+
+export function giftName(c: GrantCurrent, names?: SubscriptionNames): string {
+  if (!c.number) {
+    return c.tariff ?? t('подписку');
+  }
+  const name = c.tariff ?? t('Подписка');
+  if (names === 'number') {
+    return t('Подписка №{n}', { n: c.number });
+  }
+  return `${name} · ${c.number}`;
+}
+
+export function giftUntil(c: GrantCurrent): string {
+  if (!c.number || !c.expire_at) {
+    return t('Срок добавится к этой подписке');
+  }
+  const date = dateLong(c.expire_at, true);
+  return c.active ? t('Активна до {date}', { date }) : t('Истекла {date}', { date });
+}
 
 export type RedeemPreview = {
   gift: { code: string; tariff: string; days: number; term: string; expires_at: string | null; own: boolean };

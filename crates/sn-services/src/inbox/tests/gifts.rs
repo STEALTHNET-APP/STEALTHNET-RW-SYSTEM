@@ -32,6 +32,8 @@ async fn allow(kit: &Kit, client_cancel: Option<bool>) {
             tariffs: Vec::new(),
             code_days: 90,
             client_cancel,
+            show_subscription_details: None,
+            separate_redeem: None,
         },
         Some(admin),
     )
