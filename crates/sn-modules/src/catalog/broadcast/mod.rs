@@ -1757,7 +1757,8 @@ pub enum MediaPart {
     Whole {
         content_type: String,
         kind: MediaKind,
-        bytes: Vec<u8>,
+        id: i64,
+        total: u64,
     },
     Part {
         content_type: String,
@@ -1778,14 +1779,16 @@ pub async fn media_part(
 ) -> Result<MediaPart, BroadcastError> {
     let mut conn = ctx.store.conn().await?;
     let Some(wanted) = wanted else {
-        let image = store::image(&mut conn, id, true).await?;
+        let image = store::image(&mut conn, id, false).await?;
         if image.in_telegram {
             return Err(StoreError::NotFound("файл видео: он хранится в Telegram").into());
         }
+        let stored = store::image_size(&mut conn, id).await?;
         return Ok(MediaPart::Whole {
             kind: image.kind(),
             content_type: image.content_type,
-            bytes: image.bytes,
+            id,
+            total: u64::try_from(stored.size).unwrap_or(0),
         });
     };
     let stored = store::image_size(&mut conn, id).await?;
@@ -1806,6 +1809,37 @@ pub async fn media_part(
         end,
         total,
         bytes,
+    })
+}
+
+pub fn media_chunks(
+    db: sn_store::Store,
+    id: i64,
+    total: u64,
+    step: u64,
+) -> impl futures_util::Stream<Item = Result<Vec<u8>, StoreError>> + Send + 'static {
+    let step = step.max(1);
+    futures_util::stream::try_unfold(0u64, move |offset| {
+        let db = db.clone();
+        async move {
+            if offset >= total {
+                return Ok(None);
+            }
+            let length = step.min(total - offset);
+            let mut conn = db.conn().await?;
+            let bytes = store::image_slice(
+                &mut conn,
+                id,
+                i64::try_from(offset).unwrap_or(i64::MAX),
+                i64::try_from(length).unwrap_or(i64::MAX),
+            )
+            .await?;
+            if bytes.is_empty() {
+                return Err(StoreError::NotFound("вложение рассылки"));
+            }
+            let next = offset + u64::try_from(bytes.len()).unwrap_or(length);
+            Ok(Some((bytes, next)))
+        }
     })
 }
 

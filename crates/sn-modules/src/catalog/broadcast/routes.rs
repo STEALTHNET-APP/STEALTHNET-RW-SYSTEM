@@ -5,13 +5,14 @@ use super::sales::{self, Buyers, OnceSales, RuleSales, Source};
 use super::telegram_video::{self, Asked, RequestView};
 use super::{
     Audience, AutoReach, Broadcast, BroadcastError, ButtonSpec, Channel, Draft, EarlierQuery,
-    EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MailView, MediaKind, MediaPart, Options,
-    Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo, TemplateDraft, TemplateItem,
-    TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted, auto_tariff,
+    EarlierReach, IMAGE_MAX_BYTES, ImageMeta, ListItem, MEDIA_PART_BYTES, MailView, MediaKind,
+    MediaPart, Options, Reach, ReachQuery, Rule, RuleDraft, RuleItem, RulePromo, TemplateDraft,
+    TemplateItem, TestReport, TestTarget, Unsubscribe, UnsubscribeView, VIDEO_MAX_BYTES, Wanted,
+    auto_tariff,
 };
 use crate::catalog::web::{Admin, WebError};
 use crate::context::{ModuleContext, RateLimit};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -713,23 +714,36 @@ async fn image(
     admin.require(Permission::Broadcast)?;
     let part = super::media_part(&ctx, id, wanted(&headers)).await?;
     Ok(media_response(
+        &ctx,
         part,
         "private, max-age=86400, immutable",
         false,
     ))
 }
 
-fn media_response(part: MediaPart, cache: &'static str, nosniff: bool) -> Response {
-    let (status, content_type, range, bytes, video) = match part {
+fn media_response(
+    ctx: &ModuleContext,
+    part: MediaPart,
+    cache: &'static str,
+    nosniff: bool,
+) -> Response {
+    let (status, content_type, range, body, length, video) = match part {
         MediaPart::Whole {
             content_type,
             kind,
-            bytes,
+            id,
+            total,
         } => (
             StatusCode::OK,
             content_type,
             None,
-            bytes,
+            Body::from_stream(super::media_chunks(
+                ctx.store.clone(),
+                id,
+                total,
+                MEDIA_PART_BYTES,
+            )),
+            Some(total),
             kind == MediaKind::Video,
         ),
         MediaPart::Part {
@@ -742,7 +756,8 @@ fn media_response(part: MediaPart, cache: &'static str, nosniff: bool) -> Respon
             StatusCode::PARTIAL_CONTENT,
             content_type,
             Some(format!("bytes {start}-{end}/{total}")),
-            bytes,
+            Body::from(bytes),
+            None,
             true,
         ),
         MediaPart::Outside { total } => {
@@ -753,10 +768,13 @@ fn media_response(part: MediaPart, cache: &'static str, nosniff: bool) -> Respon
             return response;
         }
     };
-    let mut response = (status, bytes).into_response();
+    let mut response = (status, body).into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&content_type) {
         headers.insert(header::CONTENT_TYPE, value);
+    }
+    if let Some(length) = length {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     }
     if let Some(range) = range.and_then(|range| HeaderValue::from_str(&range).ok()) {
         headers.insert(header::CONTENT_RANGE, range);
@@ -1014,7 +1032,7 @@ async fn public_video(
             "Видео не найдено",
         ));
     };
-    Ok(media_response(part, PUBLIC_CACHE, true))
+    Ok(media_response(&ctx, part, PUBLIC_CACHE, true))
 }
 
 async fn public_poster(

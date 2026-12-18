@@ -162,6 +162,13 @@ async fn видео_с_компьютера_выходит_на_сайт_с_об
     assert_eq!(body(part).await, bytes[10..20].to_vec());
     let whole = fetch(&ctx, &format!("/videos/{key}"), None).await;
     assert_eq!(whole.status(), StatusCode::OK);
+    assert_eq!(head(&whole, header::CONTENT_TYPE), "video/mp4");
+    assert_eq!(head(&whole, header::ACCEPT_RANGES), "bytes");
+    assert_eq!(
+        head(&whole, header::CONTENT_LENGTH),
+        bytes.len().to_string()
+    );
+    assert_eq!(head(&whole, header::CACHE_CONTROL), FOREVER);
     assert_eq!(body(whole).await, bytes);
     assert_eq!(
         fetch(&ctx, &format!("/videos/{key}"), Some("bytes=99999999-"))

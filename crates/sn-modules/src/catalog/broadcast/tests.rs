@@ -5,6 +5,7 @@ use crate::registry::ModuleRegistry;
 use crate::sender::Media;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use futures_util::TryStreamExt;
 use sn_domain::access::{AdminPrincipal, AdminRole};
 use sn_domain::client::{IdentityKind, NewIdentity};
 use sn_domain::jobs::JobPayload;
@@ -3398,9 +3399,22 @@ async fn видео_хранится_отдаётся_частями_и_не_о�
         MediaPart::Whole {
             content_type: "video/mp4".into(),
             kind: MediaKind::Video,
-            bytes: bytes.clone(),
+            id: video.id,
+            total,
         }
     );
+    let pieces: Vec<Vec<u8>> = media_chunks(db.store.clone(), video.id, total, 1000)
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(pieces.len(), usize::try_from(total.div_ceil(1000)).unwrap());
+    assert!(pieces.iter().all(|piece| piece.len() <= 1000));
+    assert_eq!(pieces.concat(), bytes);
+    let whole: Vec<Vec<u8>> = media_chunks(db.store.clone(), video.id, total, MEDIA_PART_BYTES)
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(whole.concat(), bytes);
     let mut conn = db.store.conn().await.unwrap();
     let video_key = store::image_key(&mut conn, video.id).await.unwrap();
     let photo_key = store::image_key(&mut conn, photo.id).await.unwrap();
