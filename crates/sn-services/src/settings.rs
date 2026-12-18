@@ -2685,6 +2685,12 @@ impl<'a> SettingsOps<'a> {
                 "списывать не раньше чем за 7 дней",
             ));
         }
+        if settings.notice_hours_before > 168 {
+            return Err(field_error(
+                "notice_hours_before",
+                "предупреждать не раньше чем за 168 часов",
+            ));
+        }
         if settings.retry_days > 14 {
             return Err(field_error("retry_days", "повторять не дольше 14 дней"));
         }

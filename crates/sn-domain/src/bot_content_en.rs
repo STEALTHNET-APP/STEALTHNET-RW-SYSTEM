@@ -776,8 +776,14 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.subscription_grace_exhausted" => {
             "You've used all the traffic for the grace period, so the VPN is off. Renew the subscription to get full access back. The grace days you used count toward the new term."
         }
+        "notify.autorenew_success" => {
+            "Your {tariff} subscription was renewed until {date}. We charged {amount} from your balance. Remaining balance: {balance}."
+        }
+        "notify.autorenew_success_card" => {
+            "Your {tariff} subscription was renewed until {date}. We charged {amount} to your card."
+        }
         "notify.autorenew_upcoming" => {
-            "On {date} we'll charge {amount} to renew your subscription. If your balance is short, top it up in advance."
+            "On {date} we'll try to charge {amount} to renew your subscription."
         }
         "notify.autorenew_upcoming_plain" => {
             "We'll renew your subscription soon. If your balance is short, top it up in advance."

@@ -248,6 +248,72 @@ pub(crate) fn notifications(jobs: &[JobPayload], name: &str) -> usize {
 }
 
 #[tokio::test]
+async fn предупреждение_отсчитывается_от_списания_и_не_создаёт_заказ() {
+    let Some(kit) = kit().await else { return };
+    let client_id = client(&kit.services, 8210).await;
+    let sub = due_subscription(&kit, client_id, Days::hours(47), SubscriptionStatus::Active).await;
+    let expiry = sub.mirror.expire_at.unwrap();
+    let now = kit.services.now();
+    let before = balance(&kit.services, client_id).await;
+    jobs(&kit.services).await;
+    let auto = kit.services.autorenew();
+    assert_eq!(kit.services.settings().autorenew.notice_hours_before, 0);
+    auto.run_due(now).await.unwrap();
+    assert_eq!(
+        notifications(&jobs(&kit.services).await, "autorenew_upcoming"),
+        0
+    );
+    let admin = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let mut config = kit.services.settings().autorenew;
+    config.notice_hours_before = 169;
+    let ops = kit.services.settings_ops();
+    assert!(ops.update_autorenew(&config, admin).await.is_err());
+    config.notice_hours_before = 24;
+    ops.update_autorenew(&config, admin).await.unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+    let start = expiry - Days::hours(48);
+    auto.run_due(start - Days::seconds(1)).await.unwrap();
+    assert_eq!(
+        notifications(&jobs(&kit.services).await, "autorenew_upcoming"),
+        0
+    );
+    let (a, b) = tokio::join!(auto.run_due(start), auto.run_due(start));
+    assert_eq!(a.unwrap().due + b.unwrap().due, 0);
+    let sent = notices(&jobs(&kit.services).await, "autorenew_upcoming");
+    assert_eq!(sent.len(), 1);
+    let (to, params) = &sent[0];
+    assert_eq!(*to, client_id);
+    assert_eq!(params["tariff"], "Стандарт");
+    assert_eq!(params["amount"]["minor"], 699);
+    assert_eq!(params["balance"]["minor"], before);
+    assert_eq!(params["date"], serde_json::json!(expiry - Days::hours(24)));
+    assert!(auto.notice_current(client_id, params).await.unwrap());
+    auto.run_due(now).await.unwrap();
+    assert_eq!(
+        notifications(&jobs(&kit.services).await, "autorenew_upcoming"),
+        0
+    );
+    assert_eq!(attempts(&kit, &sub).await, 0);
+    assert!(renewals(&kit, &sub).await.is_empty());
+    assert_eq!(balance(&kit.services, client_id).await, before);
+    let new_end = expiry + Days::days(30);
+    expire_in(&kit, &sub, new_end, SubscriptionStatus::Active).await;
+    assert!(!auto.notice_current(client_id, params).await.unwrap());
+    auto.run_due(new_end - Days::hours(47)).await.unwrap();
+    assert_eq!(
+        notifications(&jobs(&kit.services).await, "autorenew_upcoming"),
+        1
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn автопродление_списывает_с_баланса_один_раз_за_период() {
     let Some(kit) = kit().await else { return };
     let client_id = client(&kit.services, 301).await;
@@ -309,6 +375,15 @@ async fn автопродление_списывает_с_баланса_оди�
         expire + Days::days(90)
     );
     assert_eq!(autorenew.run_due(now).await.unwrap().due, 0);
+    let sent = notices(&jobs(&kit.services).await, "order.fulfilled");
+    assert_eq!(sent.len(), 1);
+    let (to, params) = &sent[0];
+    assert_eq!(*to, client_id);
+    assert_eq!(params["autorenew"], true);
+    assert_eq!(params["from_balance"], true);
+    assert_eq!(params["tariff"], "Стандарт");
+    assert_eq!(params["amount"]["minor"], 699);
+    assert_eq!(params["balance"]["minor"], before - 699);
     assert_eq!(balance(&kit.services, client_id).await, before - 699);
     kit.db.cleanup().await;
 }
@@ -342,6 +417,12 @@ async fn без_полной_суммы_списания_нет_только_н�
     assert!(renewals(&kit, &subscription).await.is_empty());
     let queued = jobs(&kit.services).await;
     assert_eq!(notifications(&queued, "autorenew.reminder"), 1);
+    let sent = notices(&queued, "autorenew.reminder");
+    let params = &sent[0].1;
+    assert_eq!(params["tariff"], "Стандарт");
+    assert_eq!(params["balance"]["minor"], 300);
+    assert_eq!(params["missing"]["minor"], 399);
+    assert_eq!(params["amount"]["minor"], 699);
     kit.db.cleanup().await;
 }
 
@@ -453,6 +534,14 @@ async fn сохранённая_карта_списывается_полной_�
     assert_eq!(payments[0].provider.as_str(), TEST_PAY);
     assert_eq!(payments[0].status, PaymentStatus::Paid);
     assert_eq!(payments[0].method.as_deref(), Some(AUTORENEW_METHOD));
+    jobs(&kit.services).await;
+    kit.services.fulfillment().run(order.id).await.unwrap();
+    let sent = notices(&jobs(&kit.services).await, "order.fulfilled");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["autorenew"], true);
+    assert_eq!(sent[0].1["from_balance"], false);
+    assert_eq!(sent[0].1["balance"]["minor"], 100);
+    assert_eq!(sent[0].1["amount"]["minor"], 699);
     kit.db.cleanup().await;
 }
 
@@ -1401,6 +1490,45 @@ async fn заказ_на_проверке_с_неприменённым_план
         0,
         "своё списание на ручной проверке держит следующее"
     );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn при_выключенном_балансе_заранее_предупреждаем_только_если_есть_чем_платить() {
+    let Some(kit) = kit().await else { return };
+    let admin = kit
+        .services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    let mut config = kit.services.settings().autorenew;
+    config.notice_hours_before = 24;
+    kit.services
+        .settings_ops()
+        .update_autorenew(&config, admin)
+        .await
+        .unwrap();
+    crate::checkout::balance_off_tests::balance_off(&kit).await;
+    kit.services.set_remna(Some(kit.remna.clone()));
+    let client_id = client(&kit.services, 8211).await;
+    let sub = due_subscription(&kit, client_id, Days::hours(40), SubscriptionStatus::Active).await;
+    drain_to(&kit, client_id, 100).await;
+    let auto = kit.services.autorenew();
+    let now = kit.services.now();
+    auto.run_due(now).await.unwrap();
+    assert_eq!(
+        notifications(&jobs(&kit.services).await, "autorenew_upcoming"),
+        0
+    );
+    save_card(&kit, client_id).await;
+    auto.run_due(now).await.unwrap();
+    let queued = notices(&jobs(&kit.services).await, "autorenew_upcoming");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].1["balance_off"], true);
+    assert!(kit.pay.charges.lock().unwrap().is_empty());
+    assert_eq!(attempts(&kit, &sub).await, 0);
     kit.db.cleanup().await;
 }
 

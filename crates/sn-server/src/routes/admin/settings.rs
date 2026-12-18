@@ -136,7 +136,11 @@ async fn write(
         "autorenew" => keep_absent(
             &mut body,
             &json(&ops.autorenew())?,
-            &["grace_traffic_bytes", "grace_traffic_notify"],
+            &[
+                "grace_traffic_bytes",
+                "grace_traffic_notify",
+                "notice_hours_before",
+            ],
         ),
         "client_access" => keep_absent(
             &mut body,

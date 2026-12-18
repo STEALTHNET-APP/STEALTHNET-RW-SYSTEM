@@ -717,11 +717,32 @@ impl<'c> SubscriptionsRepo<'c> {
         after: Option<DueCursor>,
         limit: i64,
     ) -> StoreResult<Vec<Subscription>> {
+        self.autorenew_window(until, since, after, limit, false)
+            .await
+    }
+
+    pub async fn autorenew_window(
+        &mut self,
+        until: DateTime<Utc>,
+        since: DateTime<Utc>,
+        after: Option<DueCursor>,
+        limit: i64,
+        upcoming: bool,
+    ) -> StoreResult<Vec<Subscription>> {
         let filter = "ended_at IS NULL AND autorenew_enabled AND expire_at IS NOT NULL \
                       AND expire_at <= $1 AND expire_at > $2 \
                       AND NOT EXISTS (SELECT 1 FROM provider_subscriptions ps \
                       WHERE ps.subscription_id = subscriptions.id \
                       AND ps.status IN ('active', 'cancelling'))";
+        // Skip whole pages of processed cycles without locking each subscription on every tick.
+        let unseen = if upcoming {
+            " AND NOT EXISTS (SELECT 1 FROM notifications_sent n \
+               WHERE n.client_id = subscriptions.client_id AND n.kind = 'autorenew_upcoming' \
+               AND n.cycle_key = subscriptions.id::text || ':' || floor(extract(epoch FROM subscriptions.expire_at))::bigint::text)"
+        } else {
+            ""
+        };
+        let filter = format!("{filter}{unseen}");
         let rows: Vec<SubscriptionRow> = match after {
             Some(cursor) => sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM subscriptions WHERE {filter} AND (expire_at, id) > ($3, $4) \

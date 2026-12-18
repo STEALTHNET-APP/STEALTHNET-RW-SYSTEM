@@ -208,6 +208,7 @@ pub fn missing_required(
 #[serde(default)]
 pub struct AutoRenewSettings {
     pub charge_days_before: u32,
+    pub notice_hours_before: u32,
     pub retry_days: u32,
     pub enable_for_new: bool,
     pub use_saved_card: bool,
@@ -221,6 +222,7 @@ impl Default for AutoRenewSettings {
     fn default() -> Self {
         AutoRenewSettings {
             charge_days_before: 1,
+            notice_hours_before: 0,
             retry_days: 3,
             enable_for_new: true,
             use_saved_card: true,

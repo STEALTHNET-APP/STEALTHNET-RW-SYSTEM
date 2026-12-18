@@ -465,13 +465,35 @@ pub fn render(
             },
             Some(("notify.btn.subscription", "subs")),
         ),
-        templates::SUBSCRIPTION_RENEWED => (
-            match &date {
-                Some(date) => t("notify.subscription_renewed", &[("date", Text(date))]),
-                None => t("notify.subscription_renewed_plain", &[]),
-            },
-            Some(("notify.btn.subscription", "subs")),
-        ),
+        templates::SUBSCRIPTION_RENEWED => {
+            let body = if params["autorenew"] == true
+                && let (Some(date), Some(amount), Some(tariff), Some(balance), Some(from_balance)) = (
+                    &date,
+                    &amount,
+                    param(params, "tariff"),
+                    param(params, "balance"),
+                    params["from_balance"].as_bool(),
+                ) {
+                t(
+                    if from_balance {
+                        "notify.autorenew_success"
+                    } else {
+                        "notify.autorenew_success_card"
+                    },
+                    &[
+                        ("date", Text(date)),
+                        ("amount", Html(amount)),
+                        ("tariff", Html(&tariff)),
+                        ("balance", Html(&balance)),
+                    ],
+                )
+            } else if let Some(date) = &date {
+                t("notify.subscription_renewed", &[("date", Text(date))])
+            } else {
+                t("notify.subscription_renewed_plain", &[])
+            };
+            (body, Some(("notify.btn.subscription", "subs")))
+        }
         templates::SUBSCRIPTION_EXPIRING => (
             match &date {
                 Some(date) => t("notify.subscription_expiring", &[("date", Text(date))]),
@@ -508,11 +530,23 @@ pub fn render(
             match (&date, &amount) {
                 (Some(date), Some(amount)) => t(
                     "notify.autorenew_upcoming",
-                    &[("date", Text(date)), ("amount", Html(amount))],
+                    &[
+                        ("date", Text(date)),
+                        ("amount", Html(amount)),
+                        ("tariff", Html(&param(params, "tariff").unwrap_or_default())),
+                        (
+                            "balance",
+                            Html(&param(params, "balance").unwrap_or_default()),
+                        ),
+                    ],
                 ),
                 _ => t("notify.autorenew_upcoming_plain", &[]),
             },
-            Some(("notify.btn.balance", "bal")),
+            if params["balance_off"] == true {
+                Some(("notify.btn.subscription", "subs"))
+            } else {
+                Some(("notify.btn.balance", "bal"))
+            },
         ),
         templates::AUTORENEW_FAILED if params["balance_off"].as_bool() == Some(true) => (
             match &date {
@@ -523,7 +557,18 @@ pub fn render(
         ),
         templates::AUTORENEW_FAILED => (
             match param(params, "missing") {
-                Some(missing) => t("notify.autorenew_failed", &[("missing", Html(&missing))]),
+                Some(missing) => t(
+                    "notify.autorenew_failed",
+                    &[
+                        ("missing", Html(&missing)),
+                        ("tariff", Html(&param(params, "tariff").unwrap_or_default())),
+                        ("amount", Html(amount.as_deref().unwrap_or_default())),
+                        (
+                            "balance",
+                            Html(&param(params, "balance").unwrap_or_default()),
+                        ),
+                    ],
+                ),
                 None => t("notify.autorenew_failed_plain", &[]),
             },
             Some(("notify.btn.balance", "bal")),
@@ -1090,6 +1135,13 @@ impl NotifyHandler {
             Err(err) => return retry(err.to_string()),
         };
         drop(conn);
+        if template == templates::AUTORENEW_UPCOMING && params.get("subscription_id").is_some() {
+            match services.autorenew().notice_current(client_id, params).await {
+                Ok(true) if !client.is_blocked() => {}
+                Ok(_) => return JobResult::Done,
+                Err(err) => return retry(err.to_string()),
+            }
+        }
         let locale = services.locale_of(client.locale);
         recipient::scope(
             Recipient::of(&identities),
