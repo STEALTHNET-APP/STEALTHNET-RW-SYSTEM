@@ -150,3 +150,15 @@ test('перевод с основного баланса на рефераль�
   assert.equal(row.note, 'owner@example.com: «Бонусы из старой панели»');
   assert.equal(flat(row.sum), '800 ₽');
 });
+
+test('награда модуля называет личную скидку и промокод', () => {
+  const reward = (details) =>
+    historyLine(
+      { type: 'audit', at: '2026-12-18T15:53:00Z', action: 'ext_module.reward', actor_kind: 'system', actor_id: null, actor_email: null, module: 'Бонус-игра', entity_kind: 'client', entity_id: 7, details },
+      0,
+      who,
+    );
+  assert.equal(reward({ kind: 'discount', percent: 5, discount_id: 3 }).what, 'Личная скидка 5% на одну оплату');
+  assert.equal(reward({ kind: 'promo', percent: 5, code: 'WIN-AB12' }).what, 'Личный промокод WIN-AB12 на скидку 5%');
+  assert.equal(reward({ kind: 'days', days: 3 }).what, 'Награда от модуля');
+});

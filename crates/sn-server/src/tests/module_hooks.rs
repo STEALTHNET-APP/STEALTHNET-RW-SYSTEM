@@ -75,14 +75,14 @@ pub(super) async fn spawn_game() -> (u16, Seen) {
 
 const RIGHTS: [&str; 3] = ["clients_read", "clients_write", "marketing"];
 
-fn manifest(port: u16) -> Value {
+fn manifest_with(port: u16, rights: &[&str]) -> Value {
     json!({
         "format": 1,
         "id": "game",
         "name": "Бонус-игра",
         "version": "1.0.0",
         "author": "STEALTHNET",
-        "permissions": RIGHTS,
+        "permissions": rights,
         "page": { "path": "/", "title": "Бонус-игра", "permission": "marketing" },
         "client_card": { "path": "/card", "title": "Бонус-игра" },
         "bot": { "button": "🎮 Игра", "path": "/bot/screen" },
@@ -115,10 +115,14 @@ fn issued_key(dir: &Path) -> String {
 }
 
 pub(super) async fn install_game(h: &Http, owner: &str, port: u16) -> Installed {
+    install_game_with(h, owner, port, &RIGHTS).await
+}
+
+async fn install_game_with(h: &Http, owner: &str, port: u16, rights: &[&str]) -> Installed {
     let dir = helper_dir(Some(ready()));
     configure(h, Some(&dir.0), None, Some("127.0.0.1"));
     let work = temp("sn-modules-game");
-    let bytes = build(&work.0, &manifest(port), b"image");
+    let bytes = build(&work.0, &manifest_with(port, rights), b"image");
     let upload = upload(h, owner, &bytes).await;
     let (status, body) = h
         .write(
@@ -127,7 +131,7 @@ pub(super) async fn install_game(h: &Http, owner: &str, port: u16) -> Installed 
             owner,
             json!({
                 "password": PASSWORD,
-                "permissions": RIGHTS,
+                "permissions": rights,
                 "events": [],
                 "trust_unsigned": true
             }),
@@ -499,6 +503,126 @@ async fn модуль_выдаёт_дни_устройства_и_личный_�
     let (status, body) = reward(&h, &owner, days).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"]["code"], "ext_modules.not_module");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn модуль_выдаёт_личную_скидку_на_аккаунт_один_раз() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (port, _) = spawn_game().await;
+    let rights = ["clients_read", "clients_write", "marketing", "discounts"];
+    let installed = install_game_with(&h, &owner, port, &rights).await;
+    let key = installed.key.clone();
+    let client = h.client(5_093_118_424).await;
+    let win = json!({
+        "reference": "win:d1",
+        "client_id": client.0,
+        "reward": { "kind": "discount", "percent": 7, "valid_days": 30 },
+        "label": "Разовая скидка 7%"
+    });
+    let (status, first) = reward(&h, &key, win.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["status"], "applied");
+    let id = first["discount_id"].as_i64().unwrap();
+    assert!(first["valid_until"].is_string(), "{first}");
+    assert!(first.get("code").is_none_or(Value::is_null), "{first}");
+    let (status, again) = reward(&h, &key, win.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["status"], "duplicate");
+    assert_eq!(again["discount_id"], id);
+    let (status, view) = h
+        .get(
+            &format!("/api/admin/clients/{}/discounts", client.0),
+            &owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let items: Vec<&Value> = view["discounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == id)
+        .collect();
+    assert_eq!(items.len(), 1, "{view}");
+    assert_eq!(items[0]["percent"], 7);
+    assert_eq!(items[0]["once"], true);
+    assert_eq!(items[0]["source"], "module");
+    assert_eq!(items[0]["reason"], "Модуль «Бонус-игра»: Разовая скидка 7%");
+    assert!(items[0]["ends_at"].is_string(), "{view}");
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM client_discounts WHERE client_id = $1")
+            .bind(client.0)
+            .fetch_one(h.services().store().conn().await.unwrap().conn())
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    let (status, state) = h
+        .get("/api/admin/ext-modules/me/rewards/win:d1", &key)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(state["granted"]["discount_id"], id);
+    sqlx::query(
+        "INSERT INTO ext_module_rewards (module_id, reference, client_id, request, status, created_at, updated_at) \
+         VALUES ('game', 'win:d3', $1, $2, 'applying', $3, $3)",
+    )
+    .bind(client.0)
+    .bind(json!({
+        "client_id": client.0,
+        "subscription_id": null,
+        "reward": { "kind": "discount", "percent": 5, "valid_days": 30 },
+        "label": null
+    }))
+    .bind(h.services().now() - Duration::minutes(10))
+    .execute(h.services().store().conn().await.unwrap().conn())
+    .await
+    .unwrap();
+    let stuck = json!({
+        "reference": "win:d3",
+        "client_id": client.0,
+        "reward": { "kind": "discount", "percent": 5, "valid_days": 30 }
+    });
+    let (status, retried) = reward(&h, &key, stuck.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried["status"], "applied");
+    let again_id = retried["discount_id"].as_i64().unwrap();
+    let (status, twice) = reward(&h, &key, stuck).await;
+    assert_eq!(status, StatusCode::OK, "{twice}");
+    assert_eq!(twice["discount_id"], again_id);
+    for bad in [
+        json!({ "kind": "discount", "percent": 91, "valid_days": 30 }),
+        json!({ "kind": "discount", "percent": 5, "valid_days": 0 }),
+    ] {
+        let (status, body) = reward(
+            &h,
+            &key,
+            json!({ "reference": "win:dbad", "client_id": client.0, "reward": bad }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["code"], "reward.invalid");
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn без_права_на_личные_скидки_модуль_их_не_выдаёт() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (port, _) = spawn_game().await;
+    let installed = install_game(&h, &owner, port).await;
+    let client = h.client(5_093_118_425).await;
+    let (status, body) = reward(
+        &h,
+        &installed.key,
+        json!({
+            "reference": "win:d2",
+            "client_id": client.0,
+            "reward": { "kind": "discount", "percent": 5, "valid_days": 30 }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     h.db.cleanup().await;
 }
 

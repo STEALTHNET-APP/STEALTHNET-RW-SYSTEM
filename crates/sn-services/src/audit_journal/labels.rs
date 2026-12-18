@@ -1414,7 +1414,7 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a(
         "ext_module.reward",
-        "Внешний модуль выдал клиенту личный промокод",
+        "Внешний модуль выдал клиенту награду",
         Area::Marketing,
     ),
     a(

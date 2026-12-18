@@ -8,7 +8,7 @@ export type Discount = {
   once: boolean;
   tariff_ids: number[];
   ends_at: string | null;
-  source: 'admin' | 'auto' | 'import';
+  source: 'admin' | 'auto' | 'import' | 'module';
   reason: string | null;
   admin: string | null;
   created_at: string;
@@ -159,11 +159,14 @@ export function originText(discount: Discount, view: Pick<DiscountsView, 'offset
   if (discount.source === 'import') {
     return `Из прежней панели, ${at}`;
   }
+  if (discount.source === 'module') {
+    return `${discount.reason ?? 'От внешнего модуля'}, ${at}`;
+  }
   return discount.admin ? `${discount.admin}, ${at}` : at;
 }
 
 export function ownReason(discount: Discount): string | null {
-  return discount.source === 'auto' ? null : discount.reason;
+  return discount.source === 'auto' || discount.source === 'module' ? null : discount.reason;
 }
 
 export function contractsNote(contracts: string[]): string | null {

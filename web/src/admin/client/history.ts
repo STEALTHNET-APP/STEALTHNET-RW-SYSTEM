@@ -409,7 +409,12 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         case 'ext_module.reward': {
           const code = str(details.code);
           const percent = num(details.percent);
-          const what = code && percent ? `Личный промокод ${code} на скидку ${percent}%` : 'Награда от модуля';
+          const what =
+            details.kind === 'discount' && percent
+              ? `Личная скидка ${percent}% на одну оплату`
+              : code && percent
+                ? `Личный промокод ${code} на скидку ${percent}%`
+                : 'Награда от модуля';
           return { ...base, what, note: actor, sum: '' };
         }
         case 'subscription.autorenew_stopped': {

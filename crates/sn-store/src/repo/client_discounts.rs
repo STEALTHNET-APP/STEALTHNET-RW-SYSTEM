@@ -47,6 +47,7 @@ pub enum DiscountSource {
     Admin,
     Auto,
     Import,
+    Module,
 }
 
 impl DiscountSource {
@@ -55,6 +56,7 @@ impl DiscountSource {
             DiscountSource::Admin => "admin",
             DiscountSource::Auto => "auto",
             DiscountSource::Import => "import",
+            DiscountSource::Module => "module",
         }
     }
 
@@ -63,6 +65,7 @@ impl DiscountSource {
             "admin" => Ok(DiscountSource::Admin),
             "auto" => Ok(DiscountSource::Auto),
             "import" => Ok(DiscountSource::Import),
+            "module" => Ok(DiscountSource::Module),
             _ => Err(StoreError::Decode("личная скидка: поле source".into())),
         }
     }

@@ -110,6 +110,9 @@ test('строка скидки говорит об условиях, тариф
   assert.equal(ownReason(discount({ source: 'auto', reason: 'Давно не покупал' })), null);
   assert.equal(ownReason(discount({ reason: 'Сбой' })), 'Сбой');
   assert.equal(plain(originText(discount({ source: 'import', admin: null }), view)), 'Из прежней панели, 17 декабря');
+  assert.equal(plain(originText(discount({ source: 'module', admin: null, reason: 'Модуль «Лови сигнал»: Разовая скидка 5%' }), view)), 'Модуль «Лови сигнал»: Разовая скидка 5%, 17 декабря');
+  assert.equal(plain(originText(discount({ source: 'module', admin: null }), view)), 'От внешнего модуля, 17 декабря');
+  assert.equal(ownReason(discount({ source: 'module', reason: 'Модуль «Лови сигнал»' })), null);
 });
 
 test('состояние видно у занятой, использованной, отозванной и просроченной', () => {

@@ -7,10 +7,12 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sn_domain::access::{AdminPrincipal, Permission};
+use sn_domain::client_discount::ClientDiscountDraft;
 use sn_domain::ids::{ClientId, SubscriptionId};
+use sn_domain::promotion::{PERCENT_MAX, PERCENT_MIN};
 use sn_modules::catalog::prize;
 use sn_modules::catalog::promo::{self, PromoKind};
-use sn_store::Db;
+use sn_store::{Db, DiscountSource, LockSpace, NewClientDiscount};
 
 pub const REWARD_AUDIT: &str = "ext_module.reward";
 pub const REFERENCE_MAX: usize = 80;
@@ -18,6 +20,7 @@ pub const LABEL_MAX: usize = 100;
 pub const DAYS_MAX: u32 = 365;
 pub const DEVICES_MAX: u32 = 10;
 pub const PROMO_DAYS_MAX: u32 = 365;
+pub const DISCOUNT_DAYS_MAX: u32 = 365;
 const STALE_MINUTES: i64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +29,7 @@ pub enum Reward {
     Days { days: u32 },
     Devices { devices: u32 },
     Promo { percent: u8, valid_days: u32 },
+    Discount { percent: u8, valid_days: u32 },
 }
 
 impl Reward {
@@ -34,6 +38,7 @@ impl Reward {
             Reward::Days { .. } => "days",
             Reward::Devices { .. } => "devices",
             Reward::Promo { .. } => "promo",
+            Reward::Discount { .. } => "discount",
         }
     }
 
@@ -51,6 +56,19 @@ impl Reward {
             }
             Reward::Promo { valid_days, .. } if !(1..=PROMO_DAYS_MAX).contains(&valid_days) => {
                 fail(format!("промокод действует от 1 до {PROMO_DAYS_MAX} дней"))
+            }
+            Reward::Discount { percent, .. } if !(PERCENT_MIN..=PERCENT_MAX).contains(&percent) => {
+                fail(format!(
+                    "личная скидка — от {} до {} %",
+                    PERCENT_MIN, PERCENT_MAX
+                ))
+            }
+            Reward::Discount { valid_days, .. }
+                if !(1..=DISCOUNT_DAYS_MAX).contains(&valid_days) =>
+            {
+                fail(format!(
+                    "личная скидка действует от 1 до {DISCOUNT_DAYS_MAX} дней"
+                ))
             }
             _ => Ok(()),
         }
@@ -83,6 +101,8 @@ pub struct Granted {
     pub device_limit: Option<u32>,
     pub code: Option<String>,
     pub valid_until: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discount_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -269,6 +289,11 @@ impl ExtModulesOps<'_> {
         if matches!(request.reward, Reward::Promo { .. }) && !principal.can(Permission::Promo) {
             return Err(ServiceError::Forbidden);
         }
+        if matches!(request.reward, Reward::Discount { .. })
+            && !principal.can(Permission::Discounts)
+        {
+            return Err(ServiceError::Forbidden);
+        }
         let reference = reference_of(&request.reference)?;
         let label = label_of(request.label.as_deref())?;
         request.reward.check()?;
@@ -290,10 +315,12 @@ impl ExtModulesOps<'_> {
                 if let Some(result) = self.recover(&module, &previous).await? {
                     return Ok(result);
                 }
-                return Err(rejected(
-                    "reward.unknown",
-                    "Прошлая выдача этой награды оборвалась, и неизвестно, дошла ли она до клиента. Проверьте подписку клиента и при необходимости выдайте вручную",
-                ));
+                if !matches!(request.reward, Reward::Discount { .. }) {
+                    return Err(rejected(
+                        "reward.unknown",
+                        "Прошлая выдача этой награды оборвалась, и неизвестно, дошла ли она до клиента. Проверьте подписку клиента и при необходимости выдайте вручную",
+                    ));
+                }
             }
         }
         let note = json!({
@@ -449,6 +476,7 @@ impl ExtModulesOps<'_> {
                 .get("valid_until")
                 .cloned()
                 .and_then(|v| serde_json::from_value(v).ok()),
+            discount_id: details.get("discount_id").and_then(Value::as_i64),
         };
         let now = self.services.now();
         sqlx::query(
@@ -632,6 +660,91 @@ impl ExtModulesOps<'_> {
                 let granted = Granted {
                     code: Some(code),
                     valid_until: Some(valid_until),
+                    ..Granted::default()
+                };
+                sqlx::query(
+                    "UPDATE ext_module_rewards SET status = 'applied', result = $3, error = NULL, updated_at = $4 \
+                     WHERE module_id = $1 AND reference = $2",
+                )
+                .bind(row.id())
+                .bind(reference)
+                .bind(serde_json::to_value(&granted).unwrap_or(Value::Null))
+                .bind(now)
+                .execute(tx.conn())
+                .await?;
+                tx.commit().await?;
+                Ok(granted)
+            }
+            Reward::Discount {
+                percent,
+                valid_days,
+            } => {
+                let now = self.services.now();
+                let valid_until = now + Duration::days(i64::from(valid_days));
+                let reason = match label {
+                    Some(label) => format!("Модуль «{}»: {label}", row.manifest.name),
+                    None => format!("Модуль «{}»", row.manifest.name),
+                };
+                let reason: String = reason
+                    .chars()
+                    .take(sn_domain::client_discount::REASON_MAX)
+                    .collect();
+                let draft = ClientDiscountDraft {
+                    percent,
+                    once: true,
+                    tariff_ids: Vec::new(),
+                    ends_at: Some(valid_until),
+                    reason: Some(reason),
+                }
+                .checked(now)
+                .map_err(|err| rejected("reward.invalid", err.to_string()))?;
+                let key = format!("module:{}:{reference}", row.id());
+                let mut tx = self.services.store().begin().await?;
+                tx.lock(LockSpace::Client, request.client_id.0).await?;
+                let record = match tx.client_discounts().by_request(&key).await? {
+                    Some(record) => record,
+                    None => {
+                        let live = tx.client_discounts().usable(request.client_id, now).await?;
+                        if live.len() >= crate::client_discounts::LIVE_MAX {
+                            return Err(rejected(
+                                "reward.discount_max",
+                                format!(
+                                    "у клиента уже {} действующих личных скидок: новую не выдать",
+                                    crate::client_discounts::LIVE_MAX
+                                ),
+                            ));
+                        }
+                        tx.client_discounts()
+                            .create(&NewClientDiscount {
+                                client_id: request.client_id,
+                                draft: &draft,
+                                source: DiscountSource::Module,
+                                request_id: Some(&key),
+                                created_by: None,
+                            })
+                            .await?
+                    }
+                };
+                let valid_until = record.discount.ends_at.or(Some(valid_until));
+                let mut details = note.clone();
+                if let Value::Object(map) = &mut details {
+                    map.insert("kind".into(), json!("discount"));
+                    map.insert("percent".into(), json!(percent));
+                    map.insert("valid_days".into(), json!(valid_days));
+                    map.insert("discount_id".into(), json!(record.discount.id));
+                    map.insert("valid_until".into(), json!(valid_until));
+                }
+                tx.audit()
+                    .record(&Actor::System.audit(
+                        REWARD_AUDIT,
+                        "client",
+                        Some(request.client_id.0),
+                        details,
+                    ))
+                    .await?;
+                let granted = Granted {
+                    discount_id: Some(record.discount.id),
+                    valid_until,
                     ..Granted::default()
                 };
                 sqlx::query(
