@@ -63,6 +63,7 @@ mod client_email;
 mod client_errors;
 mod client_export;
 mod client_fields;
+mod client_grant;
 mod client_payments;
 mod client_rebind;
 mod client_referrals;

@@ -398,6 +398,7 @@ async fn оператор_выдаёт_подписку_сверх_лимита(
         .grant(
             client_id,
             &GrantRequest {
+                custom_traffic: None,
                 tariff_id: catalog.bypass_one.id,
                 period_id: Some(catalog.bypass_one.periods[0].id),
                 days: None,

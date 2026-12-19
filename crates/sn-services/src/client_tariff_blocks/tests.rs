@@ -510,6 +510,7 @@ async fn админ_выдаёт_запрещённый_тариф_сам() {
         .grant(
             client,
             &GrantRequest {
+                custom_traffic: None,
                 tariff_id: standard.id,
                 period_id: Some(period),
                 days: None,

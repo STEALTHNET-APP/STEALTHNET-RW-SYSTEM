@@ -24,8 +24,8 @@ use sn_domain::plan::{CurrentTariff, PlanKind, classify};
 use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
 use sn_domain::support::{TicketFilter, TicketStatus};
-use sn_domain::tariff::{DevicePolicy, Tariff, months_for_days};
-use sn_domain::traffic::TrafficPolicy;
+use sn_domain::tariff::{DevicePolicy, Tariff, TariffSnapshot, months_for_days};
+use sn_domain::traffic::{GIB, TrafficPolicy};
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::start_param;
 use sn_store::{
@@ -215,6 +215,7 @@ pub struct CardStats {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GrantPeriod {
+    pub traffic_limit_bytes: Option<u64>,
     pub id: PeriodId,
     pub days: u32,
     pub active: bool,
@@ -233,8 +234,17 @@ pub struct GrantTariff {
     pub ready: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantTraffic {
+    PeriodId(PeriodId),
+    Gigabytes(u32),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GrantRequest {
+    #[serde(default)]
+    pub custom_traffic: Option<GrantTraffic>,
     pub tariff_id: TariffId,
     #[serde(default)]
     pub period_id: Option<PeriodId>,
@@ -254,6 +264,80 @@ pub struct GrantResult {
 }
 
 pub const MAX_GRANT_DAYS: u32 = 3650;
+
+impl GrantRequest {
+    fn snapshot(&self, tariff: &Tariff) -> ServiceResult<TariffSnapshot> {
+        let base = match self.period_id {
+            Some(id) => tariff.period(id).ok_or_else(|| {
+                ServiceError::rejected("grant.period", "у тарифа нет такого срока")
+            })?,
+            None => tariff
+                .periods
+                .iter()
+                .find(|p| p.active)
+                .or_else(|| tariff.periods.first())
+                .ok_or_else(|| {
+                    ServiceError::rejected("grant.period", "у тарифа нет ни одного срока")
+                })?,
+        };
+        let days = match (self.period_id, self.days) {
+            (Some(_), _) => base.days,
+            (None, Some(days)) if (1..=MAX_GRANT_DAYS).contains(&days) => days,
+            _ => {
+                return Err(ServiceError::rejected(
+                    "grant.days",
+                    format!("выберите срок тарифа или укажите от 1 до {MAX_GRANT_DAYS} дней"),
+                ));
+            }
+        };
+        let mut snapshot = if let Some(choice) = self.custom_traffic {
+            if self.period_id.is_some() {
+                return Err(ServiceError::rejected(
+                    "grant.traffic",
+                    "выбрать трафик можно только для своего срока",
+                ));
+            }
+            // Match the dialog: inactive periods are available only when none are active.
+            let mut available = tariff.periods.iter().filter(|p| !base.active || p.active);
+            let limited = available
+                .clone()
+                .find(|p| tariff.period_traffic(p).is_limited())
+                .ok_or_else(|| {
+                    ServiceError::rejected(
+                        "grant.traffic",
+                        "у тарифа нет вариантов с лимитом трафика",
+                    )
+                })?;
+            match choice {
+                GrantTraffic::PeriodId(id) => {
+                    let period = available.find(|p| p.id == id).ok_or_else(|| {
+                        ServiceError::rejected(
+                            "grant.traffic",
+                            "выбранный вариант трафика недоступен",
+                        )
+                    })?;
+                    tariff.snapshot(period)
+                }
+                GrantTraffic::Gigabytes(gb) => {
+                    if !(1..=1_000_000).contains(&gb) {
+                        return Err(ServiceError::rejected(
+                            "grant.traffic",
+                            "укажите от 1 до 1 000 000 ГБ",
+                        ));
+                    }
+                    let mut snapshot = tariff.snapshot(limited);
+                    snapshot.traffic.limit_bytes = Some(u64::from(gb) * GIB);
+                    snapshot
+                }
+            }
+        } else {
+            tariff.snapshot(base)
+        };
+        snapshot.days = days;
+        snapshot.max_extra_devices = 0;
+        Ok(snapshot)
+    }
+}
 
 fn payment_brief(payment: Payment) -> PaymentBrief {
     PaymentBrief {
@@ -708,6 +792,7 @@ impl<'a> ClientOps<'a> {
                     .periods
                     .iter()
                     .map(|period| GrantPeriod {
+                        traffic_limit_bytes: tariff.period_traffic(period).limit_bytes,
                         id: period.id,
                         days: period.days,
                         active: period.active,
@@ -756,29 +841,8 @@ impl<'a> ClientOps<'a> {
                 "у тарифа нет сквадов: подписка выдалась бы без серверов",
             ));
         }
-        let base = match request.period_id {
-            Some(id) => tariff.period(id).ok_or_else(|| {
-                ServiceError::rejected("grant.period", "у тарифа нет такого срока")
-            })?,
-            None => tariff
-                .periods
-                .iter()
-                .find(|p| p.active)
-                .or_else(|| tariff.periods.first())
-                .ok_or_else(|| {
-                    ServiceError::rejected("grant.period", "у тарифа нет ни одного срока")
-                })?,
-        };
-        let days = match (request.period_id, request.days) {
-            (Some(_), _) => base.days,
-            (None, Some(days)) if (1..=MAX_GRANT_DAYS).contains(&days) => days,
-            _ => {
-                return Err(ServiceError::rejected(
-                    "grant.days",
-                    format!("выберите срок тарифа или укажите от 1 до {MAX_GRANT_DAYS} дней"),
-                ));
-            }
-        };
+        let snapshot = request.snapshot(&tariff)?;
+        let days = snapshot.days;
         let current = match request.subscription_id {
             Some(id) => {
                 let subscription = tx.subscriptions().get(id).await?;
@@ -810,9 +874,7 @@ impl<'a> ClientOps<'a> {
                 category_id: *category,
             }),
         );
-        let mut snapshot = tariff.snapshot(base);
-        snapshot.days = days;
-        snapshot.max_extra_devices = 0;
+        let traffic_limit_bytes = snapshot.traffic.limit_bytes;
         let currency = self.services.settings().currency;
         let order = tx
             .orders()
@@ -831,7 +893,7 @@ impl<'a> ClientOps<'a> {
                     lines: vec![QuoteLine {
                         kind: QuoteLineKind::Period {
                             tariff_id: tariff.id,
-                            period_id: base.id,
+                            period_id: snapshot.period_id,
                             days,
                             months: months_for_days(days),
                         },
@@ -865,6 +927,7 @@ impl<'a> ClientOps<'a> {
                     "order_id": order.public_id,
                     "tariff_id": tariff.id,
                     "tariff": tariff.name,
+                    "traffic_limit_bytes": traffic_limit_bytes,
                     "days": days,
                     "plan": plan,
                     "subscription_id": current.as_ref().map(|(s, _)| s.id),

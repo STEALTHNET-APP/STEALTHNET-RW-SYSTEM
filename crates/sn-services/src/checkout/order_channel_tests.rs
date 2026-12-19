@@ -162,6 +162,7 @@ async fn выдача_из_админки_и_автопродление_поме
         .grant(
             granted_to,
             &GrantRequest {
+                custom_traffic: None,
                 tariff_id: tariff.id,
                 period_id: Some(tariff.periods[0].id),
                 days: None,
