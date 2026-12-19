@@ -121,6 +121,13 @@ pub fn traffic(bytes: u64) -> String {
     format::traffic_in(bytes, lang::current())
 }
 
+pub(crate) fn volume(bytes: Option<u64>) -> String {
+    bytes
+        .filter(|&n| n > 0)
+        .map(traffic)
+        .unwrap_or_else(|| lang::pick("без лимита", "unlimited").to_owned())
+}
+
 pub fn devices(n: u32) -> String {
     format::devices_in(n, lang::current())
 }

@@ -240,3 +240,109 @@ async fn бот_пополняет_баланс_через_hot_pay() {
     assert!(api.received_requests().await.unwrap().is_empty());
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn сумма_в_сообщении_равна_счёту_после_скидки_и_докупки() {
+    use super::renewal_devices::{options_on, subscribed, with_extra};
+    let api = MockServer::start().await;
+    let Some((db, services, server, ctx)) = hotpay_bot(&api).await else {
+        return;
+    };
+    options_on(&services).await;
+    let tariff = with_extra(&db, "Пакеты", "Пакет", 4).await;
+    let period = tariff.periods[0].id;
+    sqlx::query("UPDATE tariff_periods SET traffic_limit_bytes = $1 WHERE id = $2")
+        .bind((150 * sn_domain::traffic::GIB) as i64)
+        .bind(period.0)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    db.store
+        .conn()
+        .await
+        .unwrap()
+        .tariffs()
+        .set_device_discounts(
+            tariff.id,
+            &[sn_domain::tariff::DeviceDiscount {
+                from: 2,
+                percent: 10,
+            }],
+        )
+        .await
+        .unwrap();
+    super::content::put_setting(
+        &services,
+        sn_services::bot_content::CONTENT_KEY,
+        serde_json::json!({
+            "texts": {
+                "pay.what_tariff": "{tariff} {traffic} · {devices} · {total}",
+                "pay.what_devices": "+{count} = {total}",
+                "pay.ready": "{what}\nТрафик {traffic}\nУстройства {devices}\nИтого {total}"
+            }
+        }),
+    )
+    .await;
+    services.set_remna(Some(Arc::new(sn_remnawave::fake::FakeRemnawave::new())));
+    for chat in [7460, 7461, 7462] {
+        handle_update(&ctx, text_update(1, chat, "/start")).await;
+        let client = client_of(&services, chat).await.unwrap();
+        if chat == 7462 {
+            let sub = subscribed(&db, client.id, &tariff, 0, chat).await;
+            handle_update(
+                &ctx,
+                callback_update(2, chat, &format!("op:{sub}:d:1:hotpay")),
+            )
+            .await;
+            let shown = last_text(&server).await;
+            let payment = payments_of(&services, chat).await;
+            assert_eq!(payment.len(), 1, "{shown}");
+            let total = crate::text::amount(payment[0].amount);
+            assert_eq!(shown, format!("+1 = {total}\nУстройства 1\nИтого {total}"));
+            continue;
+        }
+        let devices = if chat == 7461 {
+            let sub = subscribed(&db, client.id, &tariff, 2, chat).await;
+            db.store
+                .conn()
+                .await
+                .unwrap()
+                .subscriptions()
+                .set_device_limit(sub, Some(7))
+                .await
+                .unwrap();
+            7
+        } else {
+            5
+        };
+        for (i, data) in [
+            "buy".to_string(),
+            format!("t:{}", tariff.id),
+            format!("p:{period}"),
+            "d:2".into(),
+            "pay:hotpay".into(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            handle_update(&ctx, callback_update(i as i64 + 2, chat, data)).await;
+        }
+        let shown = last_text(&server).await.replace('\u{a0}', " ");
+        let payments = payments_of(&services, chat).await;
+        assert_eq!(payments.len(), 1, "{chat}: {shown}");
+        assert_eq!(payments[0].amount.minor, 479);
+        assert_eq!(
+            shown,
+            format!(
+                "Пакет 150 ГБ · {devices} · $4.79\nТрафик 150 ГБ\nУстройства {devices}\nИтого $4.79"
+            )
+        );
+        assert!(
+            last_urls(&server)
+                .await
+                .iter()
+                .any(|url| url.ends_with(&payments[0].public_id.to_string()))
+        );
+    }
+    db.cleanup().await;
+}

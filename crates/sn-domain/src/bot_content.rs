@@ -475,6 +475,18 @@ const TRAFFIC_TOTAL: Var = Var {
     name: "total",
     hint: "весь трафик нового тарифа вместе с остатком",
 };
+const PACKAGE_TRAFFIC: Var = Var {
+    name: "traffic",
+    hint: "выбранный объём трафика с единицей измерения или «без лимита»",
+};
+const PAID_DEVICES: Var = Var {
+    name: "devices",
+    hint: "всего устройств по подписке или количество докупаемых устройств",
+};
+const PAY_TOTAL: Var = Var {
+    name: "total",
+    hint: "итог к оплате по выбранному способу, со скидками и доплатами",
+};
 const LEFTOVER: Var = Var {
     name: "traffic",
     hint: "неизрасходованный трафик",
@@ -2437,7 +2449,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Что оплачивается: тариф",
         "{tariff}, {term}.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.what_topup",
@@ -2458,14 +2470,14 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Счёт готов",
         "{what}\nСчёт готов: нажмите «Оплатить». После оплаты пришлём подтверждение сюда.",
-        &[WHAT],
+        &[WHAT, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.link",
         Payment,
         "Ссылка на оплату без кнопки",
         "{what}\nСсылка на оплату: {url}",
-        &[WHAT, URL],
+        &[WHAT, URL, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     button("pay.btn.pay", Payment, "Кнопка «Оплатить»", "Оплатить", &[]),
     text(
@@ -2473,7 +2485,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Счёт в GRAM готов",
         "{what}\nСчёт готов — оплатите его в сообщении с кнопкой «Оплатить в Telegram».",
-        &[WHAT],
+        &[WHAT, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.gram_caption",
@@ -2501,7 +2513,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Оплачено с баланса",
         "Оплачено с баланса. Подписка обновится в течение минуты.",
-        &[],
+        &[PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.stars_done",
@@ -3749,7 +3761,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Подарок оплачен с баланса",
         "Оплачено с баланса. Код подарка придёт сюда через минуту.",
-        &[],
+        &[PAY_TOTAL],
     ),
     text(
         "gift.redeemed",
@@ -3840,21 +3852,21 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Что оплачивается: устройства",
         "доп. устройства: +{count}",
-        &[COUNT],
+        &[COUNT, PAY_TOTAL],
     ),
     text(
         "pay.what_gift",
         Payment,
         "Что оплачивается: подарок",
         "подарок: «{tariff}» на {term}",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PAY_TOTAL],
     ),
     text(
         "pay.what_traffic",
         Payment,
         "Что оплачивается: трафик",
         "трафик: +{gb} ГБ",
-        &[GB],
+        &[GB, PAY_TOTAL],
     ),
     text(
         "login.title",

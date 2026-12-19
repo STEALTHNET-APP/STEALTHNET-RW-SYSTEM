@@ -86,6 +86,8 @@ const SAMPLES: Record<string, string> = {
   included: '3 устройства',
   label: 'Стандарт · 3 месяца',
   total: '747 ₽',
+  traffic: '150 ГБ',
+  devices: '4',
   stars: '500 звёзд',
   method: 'Картой',
   hint: 'Visa, Mastercard, Мир',
@@ -159,6 +161,7 @@ const SAMPLES_EN: Record<string, string> = {
   included: '3 devices',
   label: 'Standard · 90 days',
   total: '$7.47',
+  traffic: '150 GB',
   stars: '500 stars',
   method: 'Bank card',
   hint: 'Visa, Mastercard',
@@ -193,6 +196,8 @@ const LEVELS: Record<string, string> = {
 const ORDERED = ['menu', 'subscription', 'connect', 'referral'];
 
 const NOTES: Record<string, string> = {
+  'pay.ready':
+    'Итог учитывает скидки и доплаты. Разместите {traffic} и {devices} на отдельных строках. Бот пропустит строку, если у покупки нет этого параметра.',
   'sub.list_item':
     'Пустая строка оставит только приглашение и кнопки. Для подписи кнопки с тем же номером подойдёт «{status_emoji} #{sub_index} {plan} ({remaining})».',
   'bal.screen':

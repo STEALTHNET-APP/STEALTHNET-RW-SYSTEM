@@ -23,6 +23,7 @@ pub mod maintenance;
 pub mod media;
 pub mod notify;
 pub mod pacer;
+mod payment;
 pub mod photos;
 mod screens;
 pub mod session;

@@ -21,39 +21,11 @@ use sn_modules::catalog::limits::quotas::offer::SubQuota;
 use sn_modules::catalog::{antibot, referral};
 use sn_payments::{MethodsContext, ProviderKind};
 use sn_services::bot_content::BotContent;
-use sn_services::checkout::{Channel, CheckoutResult};
+use sn_services::checkout::Channel;
 use sn_services::renewals::LinkStatus;
 use sn_services::support::Delivered;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
-
-pub fn payment_screen(c: &BotContent, result: &CheckoutResult, what: &str) -> Screen {
-    match result {
-        CheckoutResult::Redirect { pay_url, .. } if pay_url.starts_with("http") => {
-            Screen::new(ui::text(c, "pay.ready", &[("what", Html(what))]))
-                .keyboard(
-                    Keyboard::new()
-                        .push(ui::link(c, "pay.btn.pay", &[], pay_url.clone()))
-                        .push(ui::menu(c)),
-                )
-                .section(Section::Payment)
-        }
-        CheckoutResult::Redirect { pay_url, .. } => Screen::notice(ui::text(
-            c,
-            "pay.link",
-            &[("what", Html(what)), ("url", Text(pay_url))],
-        ))
-        .section(Section::Payment),
-        CheckoutResult::Completed { .. } => Screen::new(ui::text(c, "pay.balance_done", &[]))
-            .keyboard(
-                Keyboard::new()
-                    .push(ui::button(c, "common.btn.subscription", &[], "subs"))
-                    .push(ui::menu(c)),
-            )
-            .section(Section::Payment)
-            .in_app(),
-    }
-}
 
 pub(crate) async fn trial_preparing(
     services: &Services,
@@ -1001,7 +973,7 @@ pub async fn topup_start(
                 ),
                 _ => ui::text(&content, "pay.what_topup", &[("amount", Text(&shown))]),
             };
-            Ok(payment_screen(&content, &result, &what))
+            Ok(crate::payment::Details::new(amount.into()).screen(&content, &result, &what))
         }
         Err(err) => Ok(Screen::notice(text::user_error(&err))),
     }

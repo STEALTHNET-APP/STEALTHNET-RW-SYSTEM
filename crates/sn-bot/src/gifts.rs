@@ -347,7 +347,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
-        .start_item(
+        .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {
                 item: item(request),
@@ -358,35 +358,42 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
             },
         )
         .await;
-    let result = match result {
-        Ok(result) => result,
+    let (result, amount) = match result {
+        Ok(pair) => pair,
         Err(err) => return Ok(Screen::notice(text::user_error(&err))),
     };
-    let what = what(&services, request).await;
+    let details = crate::payment::Details::new(amount);
+    let what = what(&services, request, &details).await;
     if let CheckoutResult::Redirect { payment_id, .. } = &result
         && provider == providers::GRAM
         && crate::buy::send_gram_widget(turn, *payment_id, &what).await?
     {
         return Ok(
-            Screen::new(ui::text(c, "pay.gram_ready", &[("what", Html(&what))]))
+            Screen::new(details.render(c, "pay.gram_ready", &[("what", Html(&what))]))
                 .keyboard(Keyboard::new().push(ui::menu(c)))
                 .section(Section::Payment),
         );
     }
     Ok(match result {
-        CheckoutResult::Completed { .. } => Screen::new(ui::text(c, "gift.paid_balance", &[]))
-            .keyboard(
-                Keyboard::new()
-                    .push(ui::button(c, "gift.btn.mine", &[], "gl"))
-                    .push(ui::menu(c)),
-            )
-            .section(Section::Gifts)
-            .in_app(),
-        other => crate::account::payment_screen(c, &other, &what),
+        CheckoutResult::Completed { .. } => {
+            Screen::new(details.render(c, "gift.paid_balance", &[]))
+                .keyboard(
+                    Keyboard::new()
+                        .push(ui::button(c, "gift.btn.mine", &[], "gl"))
+                        .push(ui::menu(c)),
+                )
+                .section(Section::Gifts)
+                .in_app()
+        }
+        other => details.screen(c, &other, &what),
     })
 }
 
-async fn what(services: &sn_services::Services, request: GiftRequest) -> String {
+async fn what(
+    services: &sn_services::Services,
+    request: GiftRequest,
+    details: &crate::payment::Details,
+) -> String {
     let content = services.bot_content_in(lang::current());
     let found = match services.store().conn().await {
         Ok(mut conn) => conn.tariffs().get(request.tariff_id).await.ok(),
@@ -402,7 +409,7 @@ async fn what(services: &sn_services::Services, request: GiftRequest) -> String 
         }
         None => ("Подписка".to_string(), 0),
     };
-    ui::text(
+    details.render(
         &content,
         "pay.what_gift",
         &[

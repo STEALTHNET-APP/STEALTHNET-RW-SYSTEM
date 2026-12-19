@@ -101,28 +101,41 @@ pub async fn compose_for(
     services: &Services,
     payment_id: Uuid,
 ) -> Result<Option<WidgetMessage>, BotError> {
-    let (payment, tariff) = {
+    let (payment, order) = {
         let mut conn = services.store().conn().await?;
         let payment = conn.payments().by_public_id(payment_id).await?;
-        let tariff = conn
-            .orders()
-            .get(payment.order_id)
-            .await?
-            .snapshot
-            .map(|snapshot| (snapshot.name, snapshot.days));
-        (payment, tariff)
+        let order = conn.orders().get(payment.order_id).await?;
+        (payment, order)
     };
     let content = services.bot_content_in(lang::current());
-    let what = match tariff {
-        Some((name, days)) => ui::text(
-            &content,
-            "pay.what_tariff",
-            &[
-                ("tariff", Text(&name)),
-                ("term", Text(&crate::text::term(days))),
-            ],
-        ),
-        None => ui::text(&content, "pay.gram_what", &[]),
+    let what = if let Some(tariff) = order.snapshot.as_ref() {
+        let current = match (order.kind, order.subscription_id) {
+            (sn_domain::order::OrderKind::Renewal, Some(id))
+                if content
+                    .content
+                    .template("pay.what_tariff")
+                    .contains("{devices}") =>
+            {
+                services
+                    .store()
+                    .conn()
+                    .await?
+                    .subscriptions()
+                    .get(id)
+                    .await
+                    .ok()
+            }
+            _ => None,
+        };
+        let devices = sn_services::fulfillment::checkout_devices(
+            order.kind,
+            current.as_ref(),
+            tariff,
+            order.quote.extra_devices,
+        );
+        crate::payment::Details::subscription(&content, payment.amount, tariff, devices).1
+    } else {
+        ui::text(&content, "pay.gram_what", &[])
     };
     Ok(compose(services, &payment, &what))
 }
