@@ -59,6 +59,7 @@ export type ScreenView = {
 export type ModuleLabels = Record<string, { ru: string; en: string }>;
 
 export type LayoutView = {
+  trial_always_choose?: boolean;
   module_buttons?: Array<{ module: string; button: string }>;
   module_labels?: ModuleLabels;
   screens: ScreenView[];

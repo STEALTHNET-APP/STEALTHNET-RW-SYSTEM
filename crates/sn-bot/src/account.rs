@@ -1118,7 +1118,7 @@ fn variant_title(variant: &TrialVariant, index: usize) -> String {
 async fn offered_variants(turn: &Turn<'_>, client: &Client) -> Result<Vec<TrialVariant>, BotError> {
     let services = turn.services();
     let settings = services.settings();
-    if settings.trial.each_variant {
+    if settings.trial.each_variant || turn.content().content.trial_always_choose() {
         return Ok(services.checkout().trial_variants(client.id).await?);
     }
     Ok(settings.trial.offered().into_iter().cloned().collect())
@@ -1259,8 +1259,9 @@ async fn trial_refused(
 
 pub async fn trial(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let offered = offered_variants(turn, client).await?;
-    if offered.len() > 1 {
-        return Ok(trial_choice(&turn.content(), &offered, None));
+    let content = turn.content();
+    if offered.len() > 1 || (offered.len() == 1 && content.content.trial_always_choose()) {
+        return Ok(trial_choice(&content, &offered, None));
     }
     trial_start(turn, client, None).await
 }

@@ -5289,6 +5289,8 @@ pub struct ContentConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buy_ask: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trial_always_choose: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub commands: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub added: BTreeSet<String>,
@@ -5644,6 +5646,10 @@ impl Content {
 
     pub fn menu_mode(&self) -> crate::bot_layout::MenuMode {
         self.config.menu_mode
+    }
+
+    pub fn trial_always_choose(&self) -> bool {
+        self.config.trial_always_choose
     }
 
     pub fn buy_ask(&self) -> bool {

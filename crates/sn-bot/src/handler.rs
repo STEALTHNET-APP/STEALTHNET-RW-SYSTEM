@@ -1594,7 +1594,9 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
             }
             menu_button(c, &install, key)
                 .map(|button| match (&trial_name, key) {
-                    (Some(name), "menu.btn.trial") => (key, named_trial(c, button, name)),
+                    (Some(name), "menu.btn.trial") if !c.content.trial_always_choose() => {
+                        (key, named_trial(c, button, name))
+                    }
                     _ => (key, button),
                 })
                 .into_iter()

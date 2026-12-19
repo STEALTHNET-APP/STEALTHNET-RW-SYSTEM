@@ -503,3 +503,81 @@ async fn в_боте_можно_взять_оба_варианта_сразу() 
     }
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn общая_кнопка_оставляет_выбор_последнего_пробного_варианта() {
+    use sn_services::bot_layout::LayoutUpdate;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    each_beside(&services, true, true).await;
+    let owner = services
+        .auth()
+        .upsert_owner("owner@example.com", "пароль-владельца-раскладки")
+        .await
+        .unwrap()
+        .0;
+    let ops = services.bot_layout();
+    assert!(!ops.view().await.unwrap().trial_always_choose);
+    let set = async |on: bool| {
+        let update = LayoutUpdate {
+            trial_always_choose: Some(on),
+            ..Default::default()
+        };
+        assert_eq!(
+            ops.update(&update, owner)
+                .await
+                .unwrap()
+                .trial_always_choose,
+            on
+        );
+        services.set_remna(Some(remnawave()));
+    };
+    set(true).await;
+    handle_update(&ctx, text_update(1, 875, "/start")).await;
+    let before = last_labels(&server).await;
+    assert!(
+        before.contains(&"Попробовать бесплатно".to_string()),
+        "{before:?}"
+    );
+    handle_update(&ctx, callback_update(2, 875, "trial")).await;
+    let options = last_buttons(&server).await;
+    assert!(options.contains(&"trial:1".to_string()) && options.contains(&"trial:2".to_string()));
+    handle_update(&ctx, callback_update(3, 875, "trial:1")).await;
+    let first = trial_orders(&services, 875).await.remove(0);
+    services.fulfillment().run(first.id).await.unwrap();
+    handle_update(&ctx, callback_update(4, 875, "m")).await;
+    let labels = last_labels(&server).await;
+    assert!(
+        labels.contains(&"Попробовать бесплатно".to_string()),
+        "{labels:?}"
+    );
+    assert!(!labels.iter().any(|s| s.contains("Мобильный")));
+    handle_update(&ctx, callback_update(5, 875, "trial")).await;
+    let text = last_text(&server).await;
+    assert!(
+        text.contains("Мобильный") && !text.contains("Обычный"),
+        "{text}"
+    );
+    let options = last_buttons(&server).await;
+    assert_eq!(
+        options
+            .iter()
+            .filter(|s| s.starts_with("trial:"))
+            .collect::<Vec<_>>(),
+        ["trial:2"]
+    );
+    assert_eq!(trial_orders(&services, 875).await.len(), 1);
+    handle_update(&ctx, callback_update(6, 875, "trial:2")).await;
+    let orders = trial_orders(&services, 875).await;
+    assert_eq!(orders.len(), 2);
+    let second = orders.iter().find(|o| o.id != first.id).unwrap().id;
+    services.fulfillment().run(second).await.unwrap();
+    handle_update(&ctx, callback_update(7, 875, "m")).await;
+    assert!(!last_buttons(&server).await.contains(&"trial".to_string()));
+    handle_update(&ctx, callback_update(8, 875, "trial")).await;
+    assert_eq!(trial_orders(&services, 875).await.len(), 2);
+    set(false).await;
+    assert!(!ops.view().await.unwrap().trial_always_choose);
+    db.cleanup().await;
+}

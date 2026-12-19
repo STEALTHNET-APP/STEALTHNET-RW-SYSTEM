@@ -276,7 +276,7 @@ export function SettingsBotLayout() {
     draft.custom !== screen.custom ||
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
-    (screenKey === 'menu' && editor.moduleCount > 0) ||
+    (screenKey === 'menu' && (editor.moduleCount > 0 || editor.trialChanged)) ||
     (screenKey === 'connect' && editor.connectChanged) ||
     (screenKey === 'referral' && editor.alwaysChanged) ||
     JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
@@ -491,6 +491,23 @@ export function SettingsBotLayout() {
         <span className="cap">{pickShown ? placeText(shownKeys, pick.key) : 'Этому клиенту не видна'}</span>
       </div>
       {moves(pick)}
+      {pick.key === 'menu.btn.trial' && view.trial_always_choose !== undefined ? (
+        <>
+          <label className="kb-show">
+            <Switch
+              on={editor.trialAlwaysChoose}
+              onToggle={() => editor.setTrialAlwaysChoose(!editor.trialAlwaysChoose)}
+              label="Всегда показывать выбор пробного тарифа"
+              disabled={editor.busy}
+            />
+            <span>Всегда показывать выбор пробного тарифа</span>
+          </label>
+          <span className="cap">
+            Кнопка сохраняет общую подпись. В чате клиент выбирает тариф, даже когда доступен только один.
+            {web ? ' В веб-режиме кнопка по-прежнему открывает мини-приложение.' : ''}
+          </span>
+        </>
+      ) : null}
       {pick.key === 'menu.btn.modules' && view.module_buttons?.length ? (
         <>
           {view.module_buttons.map(({ module, button }) => (

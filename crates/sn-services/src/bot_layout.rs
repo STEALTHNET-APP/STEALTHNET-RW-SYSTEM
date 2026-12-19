@@ -391,6 +391,7 @@ pub struct LayoutView {
     pub texts_en: BTreeMap<&'static str, String>,
     pub connect: ConnectView,
     pub buy: BuyView,
+    pub trial_always_choose: bool,
     pub commands: CommandsView,
     pub referral: ReferralView,
 }
@@ -437,6 +438,8 @@ pub struct LayoutUpdate {
     pub connect: Option<BotConnect>,
     #[serde(default)]
     pub buy_ask: Option<bool>,
+    #[serde(default)]
+    pub trial_always_choose: Option<bool>,
     #[serde(default)]
     pub commands: Option<bool>,
     #[serde(default)]
@@ -659,6 +662,7 @@ impl<'a> BotLayoutOps<'a> {
                 .map(|key| (key, english.template(key).to_string()))
                 .collect(),
             connect: self.services.bot_connect().view(),
+            trial_always_choose: content.trial_always_choose(),
             buy: BuyView {
                 ask: content.buy_ask(),
                 off: (!install.multi).then_some(
@@ -840,6 +844,9 @@ impl<'a> BotLayoutOps<'a> {
             }
             next.connect = connect;
         }
+        if let Some(on) = update.trial_always_choose {
+            next.trial_always_choose = on;
+        }
         if let Some(ask) = update.buy_ask {
             next.buy_ask = ask;
         }
@@ -872,6 +879,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.connect.apps != current.connect.apps {
             details["bot_connect_apps"] = json!(next.connect.apps);
+        }
+        if next.trial_always_choose != current.trial_always_choose {
+            details["bot_trial_always_choose"] = json!(next.trial_always_choose);
         }
         if next.buy_ask != current.buy_ask {
             details["bot_buy_ask"] = json!(next.buy_ask);
