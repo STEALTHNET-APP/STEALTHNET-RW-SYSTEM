@@ -1524,13 +1524,21 @@ async fn тексты_и_кнопки_показывают_образец_и_в�
             .unwrap()
     };
     let view = ops.content().await.unwrap();
-    let own = view.entries.iter().find(|e| e.key == "ref.screen").unwrap();
-    assert!(own.sample.unwrap().contains("{income2}"));
-    assert!(own.sample_en.unwrap().contains("{income2}"));
+    let samples = BTreeMap::from([
+        ("ref.screen", "{income2}"),
+        ("bal.screen", "{referral_balance}"),
+        ("sub.list_item", "{validity}"),
+    ]);
+    for (key, placeholder) in &samples {
+        let entry = view.entries.iter().find(|e| e.key == *key).unwrap();
+        for sample in [entry.sample, entry.sample_en] {
+            assert!(sample.unwrap().contains(*placeholder), "{key}");
+        }
+    }
     assert!(
-        view.entries
-            .iter()
-            .all(|e| e.key == own.key || e.sample.is_none())
+        view.entries.iter().all(|e| {
+            samples.contains_key(e.key) || (e.sample.is_none() && e.sample_en.is_none())
+        })
     );
     let buy = button(&view);
     assert!(buy.extra && buy.optional);
