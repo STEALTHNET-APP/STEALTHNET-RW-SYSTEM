@@ -81,6 +81,8 @@ pub struct Session {
     pub devices: Option<DevicePick>,
     #[serde(default)]
     pub topup_minor: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub balance_from_buy: bool,
     #[serde(default)]
     pub withdrawal: Option<WithdrawalDraft>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

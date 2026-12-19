@@ -878,7 +878,11 @@ pub(crate) async fn callback(
             Some(id) => apart(|| account::renewal_off(turn, client, id)).await?,
             None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        "bal" => apart(|| account::balance(turn, client)).await?,
+        "bal" => {
+            turn.session.balance_from_buy = rest == "buy";
+            apart(|| account::balance(turn, client)).await?
+        }
+        "amounts" => apart(|| account::topup_amounts(turn, client)).await?,
         "top" | "topx" | "tp" if !turn.services().payments().balance_enabled() => {
             apart(|| account::balance(turn, client)).await?
         }

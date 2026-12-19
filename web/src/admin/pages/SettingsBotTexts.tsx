@@ -91,6 +91,8 @@ const SAMPLES: Record<string, string> = {
   hint: 'Visa, Mastercard, Мир',
   missing: '200 ₽',
   balance: '100 ₽',
+  referral_balance: '150 ₽',
+  spent: '1 200 ₽',
   what: 'Стандарт.',
   example: 'например 500',
   id: '42',
@@ -148,6 +150,8 @@ const SAMPLES_EN: Record<string, string> = {
   hint: 'Visa, Mastercard',
   missing: '$2.00',
   balance: '$1.00',
+  referral_balance: '$1.50',
+  spent: '$12.00',
   what: 'Standard.',
   example: 'for example 10 or 12.50',
   code: 'Promo code WELCOME',
@@ -175,6 +179,10 @@ const LEVELS: Record<string, string> = {
 const ORDERED = ['menu', 'subscription', 'connect', 'referral'];
 
 const NOTES: Record<string, string> = {
+  'bal.screen':
+    'Пустой шаблон сохраняет стандартные строки баланса. В своём тексте можно показать расходы и начисления за всё время. Если пополнение выключено, бот добавит предупреждение сам.',
+  'bal.btn.topup':
+    'Включите, чтобы клиент выбирал сумму после нажатия на кнопку. При скрытой кнопке суммы остаются на экране баланса.',
   'buy.menu_title':
     'Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.',
   'ref.screen':
@@ -939,6 +947,7 @@ function ButtonRow({ entry, draft, twin, max, brand, onChange, disabled }: Butto
             </span>
           ) : null}
         </span>
+        {NOTES[entry.key] ? <span className="cap">{NOTES[entry.key]}</span> : null}
         {locked ? <span className="cap">Скрыть нельзя: уже скрыта {twin}. Одна из двух кнопок продления должна остаться.</span> : null}
         {entry.vars.length ? (
           <span className="cap">Можно: {entry.vars.map((v) => `{${v.name}} — ${v.hint}`).join(', ')}</span>

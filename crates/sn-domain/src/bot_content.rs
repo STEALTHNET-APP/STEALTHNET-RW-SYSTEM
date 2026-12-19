@@ -1715,6 +1715,12 @@ pub static CATALOG: &[Entry] = &[
         "Продлить",
         &[],
     ),
+    extra(
+        "buy.btn.balance",
+        Buy,
+        "Кнопка «Мой баланс» на первом шаге покупки",
+        "Мой баланс",
+    ),
     text(
         "buy.which",
         Buy,
@@ -2483,6 +2489,27 @@ pub static CATALOG: &[Entry] = &[
         "Поддержка в боте",
         &[],
     ),
+    line(
+        "bal.screen",
+        Balance,
+        "Весь экран баланса своим текстом",
+        "",
+        &[
+            BALANCE,
+            Var {
+                name: "referral_balance",
+                hint: "сколько доступно на реферальном балансе",
+            },
+            Var {
+                name: "spent",
+                hint: "оплачено с основного баланса за всё время за вычетом возвратов",
+            },
+            Var {
+                name: "earned",
+                hint: "начислено за рефералов за всё время за вычетом отмен",
+            },
+        ],
+    ),
     text(
         "bal.amount",
         Balance,
@@ -2511,6 +2538,25 @@ pub static CATALOG: &[Entry] = &[
         "Пополнить баланс сейчас нельзя. Остатком можно оплатить подписку, если его хватает на всю сумму.",
         &[],
     ),
+    extra(
+        "bal.btn.topup",
+        Balance,
+        "Кнопка «Пополнить баланс» вместо сумм на экране баланса",
+        "Пополнить баланс",
+    ),
+    extra(
+        "bal.btn.referral",
+        Balance,
+        "Кнопка «Реферальная программа» на экране баланса",
+        "Реферальная программа",
+    ),
+    text(
+        "bal.choose_amount",
+        Balance,
+        "Выбор суммы на отдельном экране пополнения",
+        "<b>Пополнить баланс</b>\n\nВыберите сумму или введите свою.",
+        &[],
+    ),
     button(
         "bal.btn.preset",
         Balance,
@@ -2525,12 +2571,11 @@ pub static CATALOG: &[Entry] = &[
         "Другая сумма",
         &[],
     ),
-    button(
+    hideable(
         "bal.btn.transfer",
         Balance,
         "Кнопка «Перевести с реферального баланса»",
         "Перевести с реферального баланса",
-        &[],
     ),
     text(
         "bal.bad_amount",
@@ -5048,6 +5093,12 @@ const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get
 
 pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
     match (key, locale) {
+        ("bal.screen", Locale::Ru) => Some(
+            "💼 <b>Мой баланс</b>\n\n💵 Доступно: <b>{balance}</b>\n👥 На реферальном балансе: {referral_balance}\n\n📊 Статистика:\n• 🛒 Потрачено с баланса: {spent}\n• 👥 Начислено от рефералов: {earned}",
+        ),
+        ("bal.screen", Locale::En) => Some(
+            "💼 <b>My balance</b>\n\n💵 Available: <b>{balance}</b>\n👥 Referral balance: {referral_balance}\n\n📊 Statistics:\n• 🛒 Spent from balance: {spent}\n• 👥 Earned from referrals: {earned}",
+        ),
         ("ref.screen", Locale::Ru) => Some(REFERRAL_SAMPLE),
         ("ref.screen", Locale::En) => Some(REFERRAL_SAMPLE_EN),
         _ => None,

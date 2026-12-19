@@ -62,10 +62,14 @@ fn ruled(services: &Services) -> bool {
     !services.settings().renewal_rule().is_any()
 }
 
-fn first_step(c: &BotContent) -> Screen {
+fn first_step(c: &BotContent, balance_enabled: bool) -> Screen {
+    let balance = balance_enabled
+        .then(|| ui::button(c, "buy.btn.balance", &[], "bal:buy"))
+        .flatten();
     let keyboard = Keyboard::new()
         .push(ui::button(c, "buy.btn.renew", &[], RENEW))
         .push(ui::button(c, "buy.btn.new", &[], "buy:new"))
+        .push(balance)
         .push(ui::menu(c));
     Screen::new(ui::text(c, "buy.ask", &[]))
         .keyboard(keyboard)
@@ -329,7 +333,9 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
                 let c = &*content;
                 let asks = asks_first(&services);
                 match many {
-                    _ if asks && rest != RENEW_LIST => return Ok(first_step(c)),
+                    _ if asks && rest != RENEW_LIST => {
+                        return Ok(first_step(c, services.payments().balance_enabled()));
+                    }
                     [only] if asks => Some(only.id),
                     _ => return Ok(renewal_list(&services, c, many, multi, asks).await),
                 }
