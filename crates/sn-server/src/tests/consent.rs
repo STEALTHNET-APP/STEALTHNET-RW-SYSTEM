@@ -199,7 +199,7 @@ async fn запрос_без_новых_полей_не_сбрасывает_п�
         json!({ "site": true, "miniapp": true, "existing": true }),
     )
     .await;
-    let since = h.services().bot_content().client_consent;
+    let since = h.services().bot_content().client_consent.clone();
     let view = publish(&h, &owner, "https://example.com/offer-2", json!({})).await;
     for key in ["site", "miniapp", "existing"] {
         assert_eq!(view[key], true, "{key}");
@@ -669,4 +669,148 @@ async fn выданный_пароль_меняют_после_согласия(
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     opens(&h, &token).await;
+}
+
+#[tokio::test]
+async fn галочка_перед_оплатой_действует_на_каждый_платёж_только_в_кабинете() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let client = h.client(810_101).await;
+    let site = session(&h, client, SessionChannel::Cabinet).await;
+    let app_client = h.client(810_102).await;
+    let mini = session(&h, app_client, SessionChannel::Miniapp).await;
+    let third = h.client(810_103).await;
+    let optional = session(&h, third, SessionChannel::Cabinet).await;
+    let tariff = h.tariff().await;
+    let cart = json!({"tariff_id":tariff.id.0, "period_id":tariff.periods[0].id.0});
+    let body = json!({"cart":cart, "provider":"balance"});
+    let checkout = "/api/client/checkout";
+    let (_, _, initial) = h.send(Method::GET, "/api/public/site", None, None).await;
+    assert_eq!(initial["payment_consents"], json!([]));
+    let docs = publish(
+        &h,
+        &owner,
+        OFFER,
+        json!({"items":[
+            {"title":"Оферта","url":OFFER},
+            {"title":"Возврат","url":"https://example.com/refund"},
+            {"title":"Обработка данных","url":"https://example.com/data"}
+        ]}),
+    )
+    .await;
+    let mut items = docs["items"].clone();
+    let mut rules = json!({
+        "terms":{"mode":"required","text":"Принимаю условия","text_en":"I accept","document_ids":[items[0]["id"],items[1]["id"]]},
+        "personal":{"mode":"required","text":"Соглашаюсь на обработку данных","document_ids":[items[2]["id"]]}
+    });
+    let save = async |items: &Value, rules: &Value| {
+        h.write(
+            Method::PUT,
+            LIST,
+            &owner,
+            json!({"consent":false,"items":items,"payment":rules}),
+        )
+        .await
+    };
+    let mut wrong = rules.clone();
+    wrong["personal"]["document_ids"] = json!([]);
+    assert_eq!(
+        save(&items, &wrong).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    wrong["personal"]["document_ids"] = json!([items[0]["id"]]);
+    assert_eq!(
+        save(&items, &wrong).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, saved) = save(&items, &rules).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (_, _, public) = h.send(Method::GET, "/api/public/site", None, None).await;
+    let prompts = &public["payment_consents"];
+    assert_eq!(prompts.as_array().unwrap().len(), 2);
+    assert_eq!(prompts[0]["required"], true);
+    assert_eq!(prompts[0]["text_en"], "I accept");
+    assert_eq!(prompts[0]["documents"][0]["url"], OFFER);
+    assert_eq!(
+        prompts[0]["documents"][1]["url"],
+        "https://example.com/refund"
+    );
+    assert_eq!(prompts[1]["documents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        prompts[1]["documents"][0]["url"],
+        "https://example.com/data"
+    );
+    let terms = &prompts[0]["version"];
+    let personal = &prompts[1]["version"];
+    assert_ne!(terms, personal);
+    for partial in [json!([terms]), json!([personal]), json!([terms, terms])] {
+        let mut attempt = body.clone();
+        attempt["payment_consents"] = partial;
+        let (status, reason) = h.write(Method::POST, checkout, &site, attempt).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reason}");
+        assert_eq!(reason["error"]["code"], "consent.payment_required");
+    }
+    assert!(asked(&h, &site).await.is_null());
+    let (status, _) = h
+        .write(Method::POST, "/api/client/quote", &site, cart.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for (path, request) in [
+        (checkout, body.clone()),
+        (
+            "/api/client/items/checkout",
+            json!({"item":{"module":"gifts","kind":"gift","payload":cart},"provider":"balance"}),
+        ),
+        (
+            "/api/client/topup",
+            json!({"provider":"cryptopay","amount":"10"}),
+        ),
+    ] {
+        let (status, result) = h.write(Method::POST, path, &site, request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{result}");
+        assert_eq!(
+            result["error"]["code"], "consent.payment_required",
+            "{path}: {result}"
+        );
+    }
+    for id in [client, app_client, third] {
+        let (status, funded) = h
+            .write(
+                Method::POST,
+                &format!("/api/admin/clients/{}/balance", id.0),
+                &owner,
+                json!({
+                    "delta": {"minor": 699, "currency": "USD"},
+                    "comment": "тест",
+                    "idempotency_key": format!("consent-{}", id.0),
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{funded}");
+    }
+    // Сохранение документов перечитывает настройки, в том числе подключение к панели.
+    h.services().set_remna(Some(h.remna.clone()));
+    let mut confirmed = body.clone();
+    confirmed["payment_consents"] = json!([terms, personal]);
+    let (status, paid) = h
+        .write(Method::POST, checkout, &site, confirmed.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{paid}");
+    let (_, denied) = h.write(Method::POST, checkout, &site, body.clone()).await;
+    assert_eq!(denied["error"]["code"], "consent.payment_required");
+    items[0]["url"] = json!("https://example.com/new");
+    let edited = publish(&h, &owner, OFFER, json!({"items":items})).await;
+    assert_eq!(edited["payment"]["terms"]["mode"], "required");
+    assert_eq!(edited["payment"]["personal"]["mode"], "required");
+    let (_, stale) = h.write(Method::POST, checkout, &site, confirmed).await;
+    assert_eq!(stale["error"]["code"], "consent.payment_changed");
+    h.services().set_remna(Some(h.remna.clone()));
+    let (status, paid) = h.write(Method::POST, checkout, &mini, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{paid}");
+    rules["terms"]["mode"] = json!("off");
+    rules["personal"]["mode"] = json!("optional");
+    assert_eq!(save(&items, &rules).await.0, StatusCode::OK);
+    h.services().set_remna(Some(h.remna.clone()));
+    let (status, paid) = h.write(Method::POST, checkout, &optional, body).await;
+    assert_eq!(status, StatusCode::OK, "{paid}");
 }

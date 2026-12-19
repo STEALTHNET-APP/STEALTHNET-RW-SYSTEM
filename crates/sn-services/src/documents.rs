@@ -1,6 +1,6 @@
 use crate::Actor;
 use crate::bot_content::{CONSENT_KEY, DOCUMENTS_KEY, Document};
-use crate::consent::{ConsentPatch, ConsentRules, RULES_KEY};
+use crate::consent::{ConsentPatch, ConsentRules, PaymentMode, PaymentRules, RULES_KEY};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
@@ -47,6 +47,7 @@ pub struct DocumentsView {
     pub site: bool,
     pub miniapp: bool,
     pub existing: bool,
+    pub payment: PaymentRules,
     pub items: Vec<DocumentRow>,
     pub max: usize,
     pub title_max: usize,
@@ -318,6 +319,7 @@ impl<'a> DocumentOps<'a> {
             site: runtime.client_consent.site.is_some(),
             miniapp: runtime.client_consent.miniapp.is_some(),
             existing: runtime.client_consent.existing,
+            payment: runtime.client_consent.payment.clone(),
             items: runtime
                 .documents
                 .iter()
@@ -510,7 +512,35 @@ impl<'a> DocumentOps<'a> {
         let now: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
             .fetch_one(tx.conn())
             .await?;
-        let next_rules = rules.patched(patch, now);
+        let mut next_rules = rules.patched(patch, now);
+        let payment = &mut next_rules.payment;
+        let mut assigned = HashSet::new();
+        for rule in [&mut payment.terms, &mut payment.personal] {
+            for text in [&mut rule.text, &mut rule.text_en] {
+                *text = one_line(text);
+                if text.chars().count() > 300 {
+                    return Err(invalid("Текст согласия перед оплатой длиннее 300 символов"));
+                }
+            }
+            if rule.mode == PaymentMode::Off {
+                rule.document_ids.retain(|id| seen_ids.contains(id));
+                continue;
+            }
+            if rule.document_ids.is_empty()
+                || rule.document_ids.iter().any(|id| !seen_ids.contains(id))
+            {
+                return Err(invalid(
+                    "Выберите документы для каждого включённого согласия перед оплатой",
+                ));
+            }
+            if rule
+                .document_ids
+                .iter()
+                .any(|id| !assigned.insert(id.clone()))
+            {
+                return Err(invalid("Каждый документ можно выбрать только один раз"));
+            }
+        }
         if next == current && update.consent == current_consent && next_rules == rules {
             tx.rollback().await?;
             return self.view().await;
@@ -530,6 +560,10 @@ impl<'a> DocumentOps<'a> {
                 details["consent_site"] = next_rules.site.is_some().into();
                 details["consent_miniapp"] = next_rules.miniapp.is_some().into();
                 details["consent_existing"] = next_rules.existing.into();
+                details["consent_payment"] = json!({
+                    "terms": next_rules.payment.terms.mode,
+                    "personal": next_rules.payment.personal.mode,
+                });
             }
             Self::audit(&mut tx, admin, details).await?;
         }
@@ -680,6 +714,14 @@ impl<'a> DocumentOps<'a> {
         let Some(index) = documents.iter().position(|d| d.id == id) else {
             return Err(ServiceError::NotFound("документ"));
         };
+        let payment = Self::rules(&mut tx).await?.payment;
+        if [&payment.terms, &payment.personal].iter().any(|rule| {
+            rule.mode != PaymentMode::Off && rule.document_ids.iter().any(|item| item == id)
+        }) {
+            return Err(invalid(
+                "Сначала уберите документ из согласия перед оплатой на сайте",
+            ));
+        }
         let removed = documents.remove(index);
         self.write(&mut tx, &documents, consent, Some(admin))
             .await?;

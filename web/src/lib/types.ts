@@ -33,6 +33,7 @@ export type Site = {
   autorenew_days_before?: number;
   trial?: { enabled: boolean; days: number; after?: 'connect'; each?: boolean };
   documents?: SiteDocument[];
+  payment_consents?: { version: string; required: boolean; text: string; text_en: string; documents: SiteDocument[] }[];
   email_auth?: 'password' | 'code' | null;
   email_reset?: boolean;
   email_confirm?: boolean;

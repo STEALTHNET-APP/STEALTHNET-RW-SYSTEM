@@ -14,6 +14,7 @@ import { subName } from './subs';
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
+import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 const ADDON_KEY = 'sn.cabinet.addon';
@@ -41,6 +42,7 @@ function waitText(state: PayState, done: string | null): string {
 
 export function AddonsPage() {
   const { me, site, phone } = useCabinet();
+  const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
   const [asked] = useState(() => params.get('kind'));
@@ -139,7 +141,7 @@ export function AddonsPage() {
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
 
   const pay = async () => {
-    if (subscriptionId === null || !choice || !chosen) {
+    if (consent.blocked || subscriptionId === null || !choice || !chosen) {
       return;
     }
     const email = receipt.take(chosen);
@@ -152,8 +154,9 @@ export function AddonsPage() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/addons` },
+        body: { email: email ?? undefined, payment_consents: consent.versions, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/addons` },
       });
+      consent.reset();
       if (res.type === 'redirect') {
         wait.leave(res.payment_id);
         window.location.href = res.pay_url;
@@ -436,7 +439,8 @@ export function AddonsPage() {
                 </p>
               ) : null}
               {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
-              <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q || !choice}>
+              {consent.tick(busy)}
+              <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || consent.blocked || !chosen || !q || !choice}>
                 {busy ? t('Открываем оплату…') : t('Оплатить {amount}', { amount: totalText })}
               </button>
             </Card>

@@ -5,7 +5,7 @@ import { Icon } from '../../lib/icons';
 import { Switch } from '../ui';
 import '../form.css';
 import './documents.css';
-import { DOCS_API, DOCS_PAGE, hostOf, listItem, type AskKey, type DocRow, type DocsView } from './documentsModel';
+import { DOCS_API, DOCS_PAGE, hostOf, listItem, type AskKey, type DocRow, type DocsView, type PaymentRule, type PaymentRules } from './documentsModel';
 import { SettingsLayout } from './SettingsLayout';
 
 function failText(err: unknown, fallback: string): string {
@@ -87,7 +87,7 @@ export function SettingsDocuments() {
     );
   }
 
-  const save = async (items: DocRow[], consent: boolean, done: string, asks: Partial<Record<AskKey, boolean>> = {}) => {
+  const save = async (items: DocRow[], consent: boolean, done: string, asks: Partial<Record<AskKey, boolean>> & { payment?: PaymentRules } = {}) => {
     setBusy(true);
     setStatus(null);
     try {
@@ -216,11 +216,92 @@ export function SettingsDocuments() {
           );
         })}
       </section>
+      {data.payment ? (
+        <PaymentSettings
+          key={JSON.stringify(data.payment)}
+          saved={data.payment}
+          busy={busy}
+          items={data.items}
+          onSave={(payment) => void save(data.items, data.consent, 'Настройки согласия перед оплатой сохранены', { payment })}
+        />
+      ) : null}
       {status ? (
         <p role="status" className={status.bad ? 'err' : 'muted'}>
           {status.text}
         </p>
       ) : null}
     </SettingsLayout>
+  );
+}
+
+function PaymentSettings({ saved, busy, items, onSave }: {
+  saved: PaymentRules;
+  busy: boolean;
+  items: DocRow[];
+  onSave: (value: PaymentRules) => void;
+}) {
+  const [rules, setRules] = useState(saved);
+  const changed = JSON.stringify(saved) !== JSON.stringify(rules);
+  const incomplete = Object.values(rules).some((rule) => rule.mode !== 'off' && !items.some((item) => rule.document_ids.includes(item.id)));
+  const field = (key: keyof PaymentRules, title: string) => {
+    const rule = rules[key];
+    const other = key === 'terms' ? rules.personal : rules.terms;
+    const edit = (next: Partial<PaymentRule>) => setRules({ ...rules, [key]: { ...rule, ...next } });
+    return (
+      <fieldset className="dl-rule" disabled={busy || !items.length}>
+        <legend>{title}</legend>
+        <label className="dce-label">
+          <span>Галочка перед кнопкой оплаты</span>
+          <select className="field" value={rule.mode} onChange={(e) => edit({ mode: e.target.value as PaymentRule['mode'] })}>
+            <option value="off">Скрыта</option>
+            <option value="optional">Необязательная</option>
+            <option value="required">Обязательная</option>
+          </select>
+        </label>
+        {rule.mode !== 'off' ? (
+          <>
+            <label className="dce-label">
+              <span>Текст перед ссылками</span>
+              <input className="field" placeholder="Принимаю документы:" maxLength={300} value={rule.text} onChange={(e) => edit({ text: e.target.value })} />
+            </label>
+            <label className="dce-label">
+              <span>Текст на английском</span>
+              <input className="field" placeholder="I accept the documents:" maxLength={300} value={rule.text_en} onChange={(e) => edit({ text_en: e.target.value })} />
+            </label>
+            <span className="cap">Выберите документы для этой галочки</span>
+            {items.map(({ id, title }) => {
+              const taken = other.mode !== 'off' && other.document_ids.includes(id);
+              const selected = rule.document_ids.includes(id);
+              return (
+                <label key={id} className="dl-check">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={taken && !selected}
+                    onChange={() => edit({ document_ids: selected ? rule.document_ids.filter((item) => item !== id) : [...rule.document_ids, id] })}
+                  />
+                  <span>{title}{taken ? ' (выбран в другом разделе)' : ''}</span>
+                </label>
+              );
+            })}
+          </>
+        ) : null}
+      </fieldset>
+    );
+  };
+  return (
+    <section className="sec" aria-labelledby="payment-consent-h">
+      <div className="sec-head">
+        <h2 id="payment-consent-h" className="section-title">Согласие перед оплатой на сайте</h2>
+      </div>
+      <div className="dl-payment">
+        <span className="cap">{!items.length ? 'Сначала добавьте документы.' : 'У каждой галочки свои ссылки. Они откроются в новой вкладке. Клиент сможет оплатить заказ, когда отметит все обязательные галочки.'}</span>
+        <div className="dl-rules">
+          {field('terms', 'Условия покупки и возврата')}
+          {field('personal', 'Обработка персональных данных')}
+        </div>
+        <button type="button" className="btn-main" disabled={!changed || busy || incomplete} onClick={() => onSave(rules)}>Сохранить настройки оплаты</button>
+      </div>
+    </section>
   );
 }

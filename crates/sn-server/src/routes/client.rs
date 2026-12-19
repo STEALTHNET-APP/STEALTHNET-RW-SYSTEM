@@ -764,6 +764,8 @@ async fn quote(
 
 #[derive(Deserialize)]
 struct CheckoutBody {
+    #[serde(default)]
+    payment_consents: Vec<String>,
     cart: CartRequest,
     provider: String,
     #[serde(default)]
@@ -808,6 +810,10 @@ async fn checkout(
     ApiJson(body): ApiJson<CheckoutBody>,
 ) -> ApiResult<Json<CheckoutResult>> {
     client.require_full()?;
+    state
+        .services
+        .consents()
+        .check_payment(client.channel(), &body.payment_consents)?;
     mark_purchase(
         &state,
         &client,
@@ -852,6 +858,8 @@ async fn item_quote(
 
 #[derive(Deserialize)]
 struct ItemCheckoutBody {
+    #[serde(default)]
+    payment_consents: Vec<String>,
     item: ItemRequest,
     provider: String,
     #[serde(default)]
@@ -870,6 +878,10 @@ async fn item_checkout(
     ApiJson(body): ApiJson<ItemCheckoutBody>,
 ) -> ApiResult<Json<CheckoutResult>> {
     client.require_full()?;
+    state
+        .services
+        .consents()
+        .check_payment(client.channel(), &body.payment_consents)?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let no_receipt = body.no_receipt;
     let request = ItemCheckoutRequest {
@@ -893,6 +905,8 @@ async fn item_checkout(
 
 #[derive(Deserialize)]
 struct TopUpBody {
+    #[serde(default)]
+    payment_consents: Vec<String>,
     amount: String,
     provider: String,
     #[serde(default)]
@@ -924,6 +938,10 @@ async fn topup(
     ApiJson(body): ApiJson<TopUpBody>,
 ) -> ApiResult<Json<CheckoutResult>> {
     client.require_full()?;
+    state
+        .services
+        .consents()
+        .check_payment(client.channel(), &body.payment_consents)?;
     state.services.checkout().topup_open()?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let currency = state.services.settings().currency;

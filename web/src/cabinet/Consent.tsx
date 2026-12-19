@@ -1,8 +1,8 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { BrandMark } from '../lib/brand';
 import { useAccept, type ConsentAsk } from '../lib/consent';
 import { documentTitle, documentUrl } from '../lib/documents';
-import { t } from '../lib/i18n';
+import { lang, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import type { Site, SiteDocument } from '../lib/types';
 
@@ -43,12 +43,22 @@ export function ConsentGate({ site, ask, reload, onLogout }: { site: Site; ask: 
   );
 }
 
-export function ConsentTick({ documents, on, onChange }: { documents: SiteDocument[]; on: boolean; onChange: (on: boolean) => void }) {
+type TickProps = {
+  documents: SiteDocument[];
+  on: boolean;
+  onChange: (on: boolean) => void;
+  text?: string;
+  required?: boolean;
+  disabled?: boolean;
+};
+
+export function ConsentTick({ documents, on, onChange, text, required, disabled }: TickProps) {
   return (
     <label className="cb-consent-tick">
-      <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
+      <input type="checkbox" checked={on} required={required} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       <span>
-        {t('Принимаю документы:')}{' '}
+        {required === false ? <span className="cb-small cb-muted">{t('Необязательно')}. </span> : null}
+        {text || t('Принимаю документы:')}{' '}
         {documents.map((doc, index) => (
           <Fragment key={doc.url}>
             {index ? ', ' : ''}
@@ -60,4 +70,26 @@ export function ConsentTick({ documents, on, onChange }: { documents: SiteDocume
       </span>
     </label>
   );
+}
+
+export function usePaymentConsent(site: Site) {
+  const prompts = site.payment_consents ?? [];
+  const [accepted, setAccepted] = useState<string[]>([]);
+  const checked = prompts.filter((prompt) => accepted.includes(prompt.version));
+  return {
+    blocked: prompts.some((prompt) => prompt.required && !accepted.includes(prompt.version)),
+    versions: checked.length ? checked.map((prompt) => prompt.version) : undefined,
+    reset: () => setAccepted([]),
+    tick: (busy: boolean) => prompts.map((prompt) => (
+      <ConsentTick
+        key={prompt.version}
+        documents={prompt.documents}
+        text={lang() === 'en' ? prompt.text_en : prompt.text}
+        required={prompt.required}
+        disabled={busy}
+        on={accepted.includes(prompt.version)}
+        onChange={(on) => setAccepted((current) => on ? [...current, prompt.version] : current.filter((v) => v !== prompt.version))}
+      />
+    )),
+  };
 }

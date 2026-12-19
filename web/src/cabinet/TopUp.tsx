@@ -10,6 +10,7 @@ import { heldBalance } from './model';
 import { bonusMark, bonusText, finished, limitsText, parseAmount, topUpBonus, wireAmount, type PaymentProgress, type TopUpOptions } from './payments';
 import { methodKey } from '../lib/methods';
 import { rememberAmount, startAmount } from './topupChoice';
+import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 const TOPUP_KEY = 'sn.cabinet.topup';
@@ -35,7 +36,8 @@ function forgetKey(): void {
 }
 
 export function TopUpPage() {
-  const { me, reload } = useCabinet();
+  const { me, reload, site } = useCabinet();
+  const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const held = heldBalance(me);
   const [params, setParams] = useSearchParams();
@@ -151,7 +153,7 @@ export function TopUpPage() {
   }, [fixed, preset, custom, currency]);
 
   const pay = async () => {
-    if (!options || amount === null || !inRange || !chosen) {
+    if (consent.blocked || !options || amount === null || !inRange || !chosen) {
       return;
     }
     const email = receipt.take(chosen);
@@ -163,8 +165,9 @@ export function TopUpPage() {
     try {
       const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/topup', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
+        body: { email: email ?? undefined, payment_consents: consent.versions, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
       });
+      consent.reset();
       if (res.type === 'redirect') {
         try {
           window.sessionStorage.setItem(TOPUP_KEY, res.payment_id);
@@ -361,7 +364,8 @@ export function TopUpPage() {
               </p>
             ) : null}
             {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
-            <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !sum || !chosen}>
+            {consent.tick(busy)}
+            <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || consent.blocked || !sum || !chosen}>
               {busy ? t('Открываем оплату…') : sum ? t('Пополнить на {amount}', { amount: sum }) : t('Пополнить')}
             </button>
             {after ? <p className="cb-small cb-muted">{t('После оплаты на балансе будет {amount}.', { amount: after })}</p> : null}

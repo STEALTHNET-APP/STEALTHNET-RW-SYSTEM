@@ -40,6 +40,10 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "auth.login_expired" => "The sign-in has expired. Please start again.",
         "auth.miniapp_off" => "The mini app is turned off. Please use the bot.",
         "channel.required" => "Subscribe to our channel to use the app.",
+        "consent.payment_required" => "Please check all required boxes before paying.",
+        "consent.payment_changed" => {
+            "The payment terms have changed. Refresh the page and accept them again."
+        }
         "consent.required" => {
             "Please accept the documents first: refresh the page and tap “I accept”."
         }
@@ -308,6 +312,8 @@ mod tests {
             "channel.required",
             "consent.required",
             "consent.changed",
+            "consent.payment_required",
+            "consent.payment_changed",
         ] {
             let text = by_code(code).unwrap();
             assert!(text.ends_with('.'), "{code}");
