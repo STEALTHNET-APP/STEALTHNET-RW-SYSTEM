@@ -1,10 +1,11 @@
+use super::subscriptions::PAID_LIKE;
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Utc};
 use sn_domain::ids::{
     AdminId, ClientId, LedgerEntryId, OrderId, PaymentId, RefundId, SubscriptionId,
 };
 use sn_domain::jobs::JobPayload;
-use sn_domain::money::{Amount, PayCurrency};
+use sn_domain::money::{Amount, Currency, Money, PayCurrency};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{
     AUTORENEW_METHOD, NewPayment, Payment, PaymentStatus, ProviderId, RefundSubscriptionAction,
@@ -403,6 +404,22 @@ pub struct PaymentsRepo<'c> {
 impl<'c> PaymentsRepo<'c> {
     pub fn new(conn: &'c mut PgConnection) -> Self {
         PaymentsRepo { conn }
+    }
+
+    pub async fn spent_from_balance(
+        &mut self,
+        client: ClientId,
+        currency: Currency,
+    ) -> StoreResult<Money> {
+        let minor: i64 = sqlx::query_scalar(&format!(
+            "SELECT COALESCE(sum(amount_minor - refunded_minor), 0)::bigint FROM payments \
+             WHERE client_id = $1 AND currency = $2 AND provider = 'balance' AND status IN {PAID_LIKE}"
+        ))
+        .bind(client.0)
+        .bind(currency.code())
+        .fetch_one(&mut *self.conn)
+        .await?;
+        Ok(Money::new(minor, currency))
     }
 
     pub async fn set_pay_method(&mut self, id: PaymentId, method: &str) -> StoreResult<()> {

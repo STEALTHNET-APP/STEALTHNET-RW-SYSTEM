@@ -175,6 +175,13 @@ pub enum CheckoutResult {
     },
 }
 
+pub struct CheckoutReceipt {
+    pub result: CheckoutResult,
+    pub amount: Amount,
+    pub tariff: TariffSnapshot,
+    pub devices: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TariffOffer {
     pub category: Category,
@@ -1548,6 +1555,18 @@ impl<'a> Checkout<'a> {
         request: &CheckoutRequest,
         address: Option<IpAddr>,
     ) -> ServiceResult<CheckoutResult> {
+        Ok(self
+            .start_with_receipt(client_id, request, address)
+            .await?
+            .result)
+    }
+
+    pub async fn start_with_receipt(
+        &self,
+        client_id: ClientId,
+        request: &CheckoutRequest,
+        address: Option<IpAddr>,
+    ) -> ServiceResult<CheckoutReceipt> {
         self.services.remna()?;
         let prepared = self
             .prepare(
@@ -1569,6 +1588,13 @@ impl<'a> Checkout<'a> {
             .period(request.cart.period_id)
             .ok_or(DomainError::PeriodNotFound(request.cart.period_id))?;
         let target = prepared.current.as_ref().map(|s| s.id);
+        let tariff = sale_snapshot(self.services, &prepared.tariff, period);
+        let devices = crate::fulfillment::checkout_devices(
+            prepared.kind.order_kind(),
+            prepared.current.as_ref(),
+            &tariff,
+            request.cart.extra_devices,
+        );
         let order = NewOrder {
             client_id,
             subscription_id: target,
@@ -1580,27 +1606,34 @@ impl<'a> Checkout<'a> {
                 target,
             },
             quote: prepared.quote.clone(),
-            snapshot: Some(sale_snapshot(self.services, &prepared.tariff, period)),
+            snapshot: Some(tariff.clone()),
         };
         let description = describe_for(
             &self.services.settings().brand_name,
             &prepared.quote,
             &request.provider,
         );
-        self.settle(
-            &prepared.client,
-            Sale {
-                order: &order,
-                channel: request.channel.order(),
-                provider: &request.provider,
-                method,
-                kind,
-                amount,
-                description,
-                return_url: request.return_url.clone(),
-            },
-        )
-        .await
+        let result = self
+            .settle(
+                &prepared.client,
+                Sale {
+                    order: &order,
+                    channel: request.channel.order(),
+                    provider: &request.provider,
+                    method,
+                    kind,
+                    amount,
+                    description,
+                    return_url: request.return_url.clone(),
+                },
+            )
+            .await?;
+        Ok(CheckoutReceipt {
+            result,
+            amount,
+            tariff,
+            devices,
+        })
     }
 
     pub async fn gram_in_telegram(
@@ -2100,6 +2133,14 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         request: &ItemCheckoutRequest,
     ) -> ServiceResult<CheckoutResult> {
+        Ok(self.start_item_with_amount(client_id, request).await?.0)
+    }
+
+    pub async fn start_item_with_amount(
+        &self,
+        client_id: ClientId,
+        request: &ItemCheckoutRequest,
+    ) -> ServiceResult<(CheckoutResult, Amount)> {
         let (client, quote, methods) = self
             .prepare_item(client_id, &request.item, request.channel.client())
             .await?;
@@ -2126,20 +2167,22 @@ impl<'a> Checkout<'a> {
             &quote,
             &request.provider,
         );
-        self.settle(
-            &client,
-            Sale {
-                order: &order,
-                channel: request.channel.order(),
-                provider: &request.provider,
-                method,
-                kind,
-                amount,
-                description,
-                return_url: request.return_url.clone(),
-            },
-        )
-        .await
+        let result = self
+            .settle(
+                &client,
+                Sale {
+                    order: &order,
+                    channel: request.channel.order(),
+                    provider: &request.provider,
+                    method,
+                    kind,
+                    amount,
+                    description,
+                    return_url: request.return_url.clone(),
+                },
+            )
+            .await?;
+        Ok((result, amount))
     }
 
     async fn settle(&self, client: &Client, sale: Sale<'_>) -> ServiceResult<CheckoutResult> {

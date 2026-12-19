@@ -37,36 +37,58 @@ pub fn entry(services: &Services, c: &BotContent, id: i64, url: &str) -> Option<
     Some(ui::look(button, label))
 }
 
-pub async fn ready_button(
+#[derive(Default)]
+pub(crate) struct Ready {
+    pub button: Option<Button>,
+    pub url: Option<String>,
+}
+
+pub(crate) async fn ready(
     services: &Services,
     c: &Content,
     client: &Client,
     params: &serde_json::Value,
-) -> Option<Button> {
-    if client.is_blocked() {
-        return None;
-    }
-    let label = c.button("notify.btn.connect", &[])?;
-    let id = params.get("subscription_id")?.as_i64()?;
-    if services.bot_connect().active().is_some() {
-        let button = Button::callback(label.text.clone(), format!("{OPEN}:{id}"));
-        return Some(ui::look(button, label));
-    }
-    let view = match services
-        .subscriptions()
-        .view(SubscriptionId(id), Actor::Client(client.id), true)
-        .await
-    {
-        Ok(view) => view,
-        Err(err) => {
-            tracing::warn!(subscription = id, error = %err, "ссылка для кнопки «Подключить» не получена, сообщение уйдёт без неё");
-            return None;
-        }
+    url_in_text: bool,
+) -> Ready {
+    let Some(id) = params["subscription_id"].as_i64() else {
+        return Ready::default();
     };
-    let url = view
-        .subscription_url
-        .filter(|url| url.starts_with("http"))?;
-    Some(ui::look(Button::url(label.text.clone(), url), label))
+    if client.is_blocked() {
+        return Ready::default();
+    }
+    let label = c.button("notify.btn.connect", &[]);
+    let internal = services.bot_connect().active().is_some();
+    let url = if url_in_text || (label.is_some() && !internal) {
+        match services
+            .subscriptions()
+            .view(SubscriptionId(id), Actor::Client(client.id), true)
+            .await
+        {
+            Ok(view) if view.subscription.client_id == client.id => view
+                .subscription_url
+                .filter(|url| url.starts_with("https://") || url.starts_with("http://")),
+            Ok(_) => None,
+            Err(err) => {
+                tracing::warn!(
+                    subscription = id,
+                    error = %err,
+                    "ссылка подписки не получена, сообщение уйдёт без неё"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let button = label.and_then(|label| {
+        let button = if internal {
+            Button::callback(label.text.clone(), format!("{OPEN}:{id}"))
+        } else {
+            Button::url(label.text.clone(), url.clone()?)
+        };
+        Some(ui::look(button, label))
+    });
+    Ready { button, url }
 }
 
 async fn target(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Option<Target>, BotError> {

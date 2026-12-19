@@ -1,8 +1,8 @@
 use crate::BotError;
-use crate::account::payment_screen;
 use crate::extras::{self, DaysFrom};
 use crate::gram_wallet;
 use crate::handler::{Screen, Turn, id_arg, live, subscription_names, tariff_name};
+use crate::payment::Details;
 use crate::session::{Awaiting, Cart};
 use crate::telegram::{Button, Keyboard};
 use crate::text;
@@ -62,10 +62,14 @@ fn ruled(services: &Services) -> bool {
     !services.settings().renewal_rule().is_any()
 }
 
-fn first_step(c: &BotContent) -> Screen {
+fn first_step(c: &BotContent, balance_enabled: bool) -> Screen {
+    let balance = balance_enabled
+        .then(|| ui::button(c, "buy.btn.balance", &[], "bal:buy"))
+        .flatten();
     let keyboard = Keyboard::new()
         .push(ui::button(c, "buy.btn.renew", &[], RENEW))
         .push(ui::button(c, "buy.btn.new", &[], "buy:new"))
+        .push(balance)
         .push(ui::menu(c));
     Screen::new(ui::text(c, "buy.ask", &[]))
         .keyboard(keyboard)
@@ -329,7 +333,9 @@ pub async fn start(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<S
                 let c = &*content;
                 let asks = asks_first(&services);
                 match many {
-                    _ if asks && rest != RENEW_LIST => return Ok(first_step(c)),
+                    _ if asks && rest != RENEW_LIST => {
+                        return Ok(first_step(c, services.payments().balance_enabled()));
+                    }
                     [only] if asks => Some(only.id),
                     _ => return Ok(renewal_list(&services, c, many, multi, asks).await),
                 }
@@ -1113,10 +1119,7 @@ pub(crate) fn term_label(
     if !periods.iter().any(|p| p.traffic_limit_bytes.is_some()) {
         return term;
     }
-    let volume = match period.traffic_limit_bytes.or(general).filter(|b| *b > 0) {
-        Some(bytes) => text::traffic(bytes),
-        None => lang::pick("без лимита", "unlimited").to_string(),
-    };
+    let volume = text::volume(period.traffic_limit_bytes.or(general));
     format!("{term} · {volume}")
 }
 
@@ -2142,20 +2145,6 @@ pub(crate) fn split_target(target: &str) -> (&str, Option<&str>) {
     }
 }
 
-async fn period_term(services: &Services, cart: &Cart) -> String {
-    let (Some(tariff_id), Some(period_id)) = (cart.tariff_id, cart.period_id) else {
-        return String::new();
-    };
-    let tariff = match services.store().conn().await {
-        Ok(mut conn) => conn.tariffs().get(tariff_id).await.ok(),
-        Err(_) => None,
-    };
-    tariff
-        .and_then(|t| t.periods.into_iter().find(|p| p.id == period_id))
-        .map(|p| text::term(p.days))
-        .unwrap_or_default()
-}
-
 pub(crate) fn back_from(turn: &Turn<'_>, target: &str) -> String {
     turn.data
         .as_deref()
@@ -2303,12 +2292,10 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
     }
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
-    let title = tariff_name(&services, cart.tariff_id).await;
-    let term = period_term(&services, &cart).await;
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
-        .start(
+        .start_with_receipt(
             client.id,
             &CheckoutRequest {
                 cart: cart_request,
@@ -2317,22 +2304,21 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
                 channel: Channel::Bot,
                 return_url: None,
             },
+            None,
         )
         .await;
     match result {
-        Ok(result) => {
+        Ok(receipt) => {
             turn.session.cart = None;
             turn.session.promo = None;
-            let what = ui::text(
-                &content,
-                "pay.what_tariff",
-                &[("tariff", Text(&title)), ("term", Text(&term))],
-            );
+            let result = receipt.result;
+            let (details, what) =
+                Details::subscription(&content, receipt.amount, &receipt.tariff, receipt.devices);
             if let CheckoutResult::Redirect { payment_id, .. } = &result
                 && provider == providers::GRAM
                 && send_gram_widget(turn, *payment_id, &what).await?
             {
-                return Ok(Screen::new(ui::text(
+                return Ok(Screen::new(details.render(
                     &content,
                     "pay.gram_ready",
                     &[("what", Html(&what))],
@@ -2340,7 +2326,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
                 .keyboard(Keyboard::new().push(ui::menu(&content)))
                 .section(Section::Payment));
             }
-            Ok(payment_screen(&content, &result, &what))
+            Ok(details.screen(&content, &result, &what))
         }
         Err(err) => Ok(Screen::notice(text::user_error(&err))),
     }

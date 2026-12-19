@@ -402,6 +402,55 @@ const TARIFF: Var = Var {
     name: "tariff",
     hint: "название тарифа",
 };
+const SUB_LIST_VARS: &[Var] = &[
+    SUB_INDEX,
+    Var {
+        name: "tariff",
+        hint: "название с номером, как в меню",
+    },
+    Var {
+        name: "plan",
+        hint: "название тарифа без номера",
+    },
+    Var {
+        name: "icon",
+        hint: "эмодзи в начале названия тарифа",
+    },
+    STATUS,
+    MARK,
+    Var {
+        name: "status_emoji",
+        hint: "✅ для действующей подписки, ❌ для остальных",
+    },
+    Var {
+        name: "days_left",
+        hint: "остаток дней числом",
+    },
+    DATE,
+    Var {
+        name: "date_full",
+        hint: "дата окончания в формате ДД.ММ.ГГГГ",
+    },
+    Var {
+        name: "remaining",
+        hint: "оставшиеся дни или статус, например «истекла»",
+    },
+    Var {
+        name: "validity",
+        hint: "оставшиеся дни и дата окончания либо ❌ и статус",
+    },
+    USED,
+    LIMIT,
+    Var {
+        name: "available",
+        hint: "оставшийся трафик",
+    },
+    Var {
+        name: "usage",
+        hint: "« | использовано/лимит» только для действующей подписки с лимитом",
+    },
+];
+
 const SUB_INDEX: Var = Var {
     name: "sub_index",
     hint: "номер подписки, как в меню бота",
@@ -425,6 +474,18 @@ const DATE: Var = Var {
 const TRAFFIC_TOTAL: Var = Var {
     name: "total",
     hint: "весь трафик нового тарифа вместе с остатком",
+};
+const PACKAGE_TRAFFIC: Var = Var {
+    name: "traffic",
+    hint: "выбранный объём трафика с единицей измерения или «без лимита»",
+};
+const PAID_DEVICES: Var = Var {
+    name: "devices",
+    hint: "всего устройств по подписке или количество докупаемых устройств",
+};
+const PAY_TOTAL: Var = Var {
+    name: "total",
+    hint: "итог к оплате по выбранному способу, со скидками и доплатами",
 };
 const LEFTOVER: Var = Var {
     name: "traffic",
@@ -1122,7 +1183,7 @@ pub static CATALOG: &[Entry] = &[
     hideable(
         "menu.btn.modules",
         Menu,
-        "Кнопки внешних модулей: надпись задаёт модуль",
+        "Кнопки внешних модулей (подписи в настройках главного меню)",
         "Модуль",
     ),
     hideable(
@@ -1207,19 +1268,26 @@ pub static CATALOG: &[Entry] = &[
         "Выберите подписку:",
         &[],
     ),
+    line(
+        "sub.list_item",
+        Subscription,
+        "Мои подписки: строка над кнопками для каждой подписки",
+        "",
+        SUB_LIST_VARS,
+    ),
     button(
         "sub.btn.item",
         Subscription,
         "Кнопка подписки в списке",
         "{tariff} · до {date}",
-        &[TARIFF, DATE],
+        SUB_LIST_VARS,
     ),
     button(
         "sub.btn.item_open",
         Subscription,
         "Кнопка подписки без даты",
         "{tariff}",
-        &[TARIFF],
+        SUB_LIST_VARS,
     ),
     text(
         "sub.not_found",
@@ -1714,6 +1782,12 @@ pub static CATALOG: &[Entry] = &[
         "Кнопка продления на первом шаге покупки",
         "Продлить",
         &[],
+    ),
+    extra(
+        "buy.btn.balance",
+        Buy,
+        "Кнопка «Мой баланс» на первом шаге покупки",
+        "Мой баланс",
     ),
     text(
         "buy.which",
@@ -2375,7 +2449,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Что оплачивается: тариф",
         "{tariff}, {term}.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.what_topup",
@@ -2396,14 +2470,14 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Счёт готов",
         "{what}\nСчёт готов: нажмите «Оплатить». После оплаты пришлём подтверждение сюда.",
-        &[WHAT],
+        &[WHAT, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.link",
         Payment,
         "Ссылка на оплату без кнопки",
         "{what}\nСсылка на оплату: {url}",
-        &[WHAT, URL],
+        &[WHAT, URL, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     button("pay.btn.pay", Payment, "Кнопка «Оплатить»", "Оплатить", &[]),
     text(
@@ -2411,7 +2485,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Счёт в GRAM готов",
         "{what}\nСчёт готов — оплатите его в сообщении с кнопкой «Оплатить в Telegram».",
-        &[WHAT],
+        &[WHAT, PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.gram_caption",
@@ -2439,7 +2513,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Оплачено с баланса",
         "Оплачено с баланса. Подписка обновится в течение минуты.",
-        &[],
+        &[PAY_TOTAL, PACKAGE_TRAFFIC, PAID_DEVICES],
     ),
     text(
         "pay.stars_done",
@@ -2483,6 +2557,27 @@ pub static CATALOG: &[Entry] = &[
         "Поддержка в боте",
         &[],
     ),
+    line(
+        "bal.screen",
+        Balance,
+        "Весь экран баланса своим текстом",
+        "",
+        &[
+            BALANCE,
+            Var {
+                name: "referral_balance",
+                hint: "сколько доступно на реферальном балансе",
+            },
+            Var {
+                name: "spent",
+                hint: "оплачено с основного баланса за всё время за вычетом возвратов",
+            },
+            Var {
+                name: "earned",
+                hint: "начислено за рефералов за всё время за вычетом отмен",
+            },
+        ],
+    ),
     text(
         "bal.amount",
         Balance,
@@ -2511,6 +2606,25 @@ pub static CATALOG: &[Entry] = &[
         "Пополнить баланс сейчас нельзя. Остатком можно оплатить подписку, если его хватает на всю сумму.",
         &[],
     ),
+    extra(
+        "bal.btn.topup",
+        Balance,
+        "Кнопка «Пополнить баланс» вместо сумм на экране баланса",
+        "Пополнить баланс",
+    ),
+    extra(
+        "bal.btn.referral",
+        Balance,
+        "Кнопка «Реферальная программа» на экране баланса",
+        "Реферальная программа",
+    ),
+    text(
+        "bal.choose_amount",
+        Balance,
+        "Выбор суммы на отдельном экране пополнения",
+        "<b>Пополнить баланс</b>\n\nВыберите сумму или введите свою.",
+        &[],
+    ),
     button(
         "bal.btn.preset",
         Balance,
@@ -2525,12 +2639,11 @@ pub static CATALOG: &[Entry] = &[
         "Другая сумма",
         &[],
     ),
-    button(
+    hideable(
         "bal.btn.transfer",
         Balance,
         "Кнопка «Перевести с реферального баланса»",
         "Перевести с реферального баланса",
-        &[],
     ),
     text(
         "bal.bad_amount",
@@ -3415,7 +3528,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Расчёт",
         "{label} — {total}{stars}.\nКод для друга придёт сюда сразу после оплаты. Как оплатить?",
-        &[LABEL, TOTAL, STARS],
+        &[LABEL, TOTAL, STARS, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.stars",
@@ -3443,7 +3556,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Подарок в списке",
         "<code>{code}</code> — «{tariff}» на {term}\n{status}",
-        &[GIFT_CODE, TARIFF, TERM, STATUS],
+        &[GIFT_CODE, TARIFF, TERM, STATUS, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.mine_link",
@@ -3542,7 +3655,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Что в подарке",
         "<b>Подарок:</b> подписка «{tariff}» на {term}.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.plan_new",
@@ -3648,14 +3761,14 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Подарок оплачен с баланса",
         "Оплачено с баланса. Код подарка придёт сюда через минуту.",
-        &[],
+        &[PAY_TOTAL, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.redeemed",
         Gifts,
         "Подарок активирован",
         "Подарок активирован: «{tariff}» на {term}. Подписка будет готова через минуту — пришлём сообщение.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     text(
         "pl.done",
@@ -3739,21 +3852,21 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Что оплачивается: устройства",
         "доп. устройства: +{count}",
-        &[COUNT],
+        &[COUNT, PAY_TOTAL],
     ),
     text(
         "pay.what_gift",
         Payment,
         "Что оплачивается: подарок",
         "подарок: «{tariff}» на {term}",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PAY_TOTAL, PACKAGE_TRAFFIC],
     ),
     text(
         "pay.what_traffic",
         Payment,
         "Что оплачивается: трафик",
         "трафик: +{gb} ГБ",
-        &[GB],
+        &[GB, PAY_TOTAL],
     ),
     text(
         "login.title",
@@ -4335,14 +4448,14 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подписка готова",
         "Подписка готова и действует до {date}. Ссылка — в разделе «Подписка».",
-        &[DATE],
+        &[DATE, URL],
     ),
     text(
         "notify.subscription_ready_plain",
         Notify,
         "Подписка готова, без даты",
         "Подписка готова. Ссылка — в разделе «Подписка».",
-        &[],
+        &[URL],
     ),
     text(
         "notify.subscription_renewed",
@@ -4580,7 +4693,7 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подарок оплачен",
         "Подарок оплачен: «{tariff}» на {term}.\nКод: <code>{code}</code>",
-        &[TARIFF, TERM, GIFT_CODE],
+        &[TARIFF, TERM, GIFT_CODE, PACKAGE_TRAFFIC],
     ),
     line(
         "notify.gift_ready_link",
@@ -4608,7 +4721,7 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подарок активирован",
         "Ваш подарок <code>{code}</code> активировали: «{tariff}» на {term}.",
-        &[GIFT_CODE, TARIFF, TERM],
+        &[GIFT_CODE, TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     hideable(
         "notify.btn.gifts",
@@ -5062,6 +5175,13 @@ const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get
 
 pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
     match (key, locale) {
+        ("sub.list_item", _) => Some("{icon} #{sub_index} — {validity}{usage}"),
+        ("bal.screen", Locale::Ru) => Some(
+            "💼 <b>Мой баланс</b>\n\n💵 Доступно: <b>{balance}</b>\n👥 На реферальном балансе: {referral_balance}\n\n📊 Статистика:\n• 🛒 Потрачено с баланса: {spent}\n• 👥 Начислено от рефералов: {earned}",
+        ),
+        ("bal.screen", Locale::En) => Some(
+            "💼 <b>My balance</b>\n\n💵 Available: <b>{balance}</b>\n👥 Referral balance: {referral_balance}\n\n📊 Statistics:\n• 🛒 Spent from balance: {spent}\n• 👥 Earned from referrals: {earned}",
+        ),
         ("ref.screen", Locale::Ru) => Some(REFERRAL_SAMPLE),
         ("ref.screen", Locale::En) => Some(REFERRAL_SAMPLE_EN),
         _ => None,
@@ -5160,6 +5280,8 @@ pub struct ContentConfig {
     pub texts: BTreeMap<String, String>,
     #[serde(default)]
     pub buttons: BTreeMap<String, ButtonOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_labels: BTreeMap<String, crate::connect::Text>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_columns: Option<u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -5180,6 +5302,8 @@ pub struct ContentConfig {
     pub connect: crate::bot_connect::BotConnect,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub buy_ask: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trial_always_choose: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub commands: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -5473,6 +5597,18 @@ impl Content {
         self.locale
     }
 
+    pub fn module_label<'a>(&'a self, module: &str, original: &'a str) -> &'a str {
+        self.config
+            .module_labels
+            .get(module)
+            .map(|text| match self.locale {
+                Locale::Ru => text.ru.as_str(),
+                Locale::En => text.en.as_str(),
+            })
+            .filter(|label| !label.is_empty())
+            .unwrap_or(original)
+    }
+
     pub fn config(&self) -> &ContentConfig {
         &self.config
     }
@@ -5524,6 +5660,10 @@ impl Content {
 
     pub fn menu_mode(&self) -> crate::bot_layout::MenuMode {
         self.config.menu_mode
+    }
+
+    pub fn trial_always_choose(&self) -> bool {
+        self.config.trial_always_choose
     }
 
     pub fn buy_ask(&self) -> bool {

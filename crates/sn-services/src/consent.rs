@@ -13,11 +13,88 @@ use sn_store::{Db, StoreResult, Tx};
 pub const RULES_KEY: &str = "core.documents_consent";
 pub const REQUIRED: &str = "consent.required";
 pub const CHANGED: &str = "consent.changed";
+pub const PAYMENT_REQUIRED: &str = "consent.payment_required";
+pub const PAYMENT_CHANGED: &str = "consent.payment_changed";
 const SITE: &str = "site";
 const MINIAPP: &str = "miniapp";
 const HISTORY_MAX: i64 = 30;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentMode {
+    #[default]
+    Off,
+    Optional,
+    Required,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaymentConsent {
+    pub mode: PaymentMode,
+    pub text: String,
+    pub text_en: String,
+    pub document_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaymentRules {
+    pub terms: PaymentConsent,
+    pub personal: PaymentConsent,
+}
+
+#[derive(Serialize)]
+pub struct PaymentPrompt<'a> {
+    pub version: String,
+    pub required: bool,
+    pub documents: Vec<PublicDocument>,
+    pub text: &'a str,
+    pub text_en: &'a str,
+}
+
+impl PaymentRules {
+    pub fn prompts<'a>(&'a self, documents: &[Document]) -> Vec<PaymentPrompt<'a>> {
+        [("terms", &self.terms), ("personal", &self.personal)]
+            .into_iter()
+            .filter(|(_, rule)| rule.mode != PaymentMode::Off)
+            .filter_map(|(purpose, rule)| {
+                let selected: Vec<_> = documents
+                    .iter()
+                    .filter(|doc| rule.document_ids.contains(&doc.id))
+                    .cloned()
+                    .collect();
+                if selected.is_empty() {
+                    return None;
+                }
+                let mut hasher = Sha256::new();
+                for value in [purpose, &rule.text, &rule.text_en] {
+                    hasher.update(value.as_bytes());
+                    hasher.update([0]);
+                }
+                for doc in &selected {
+                    for value in [
+                        doc.title.as_str(),
+                        doc.title_en.as_deref().unwrap_or_default(),
+                        doc.target(),
+                    ] {
+                        hasher.update(value.as_bytes());
+                        hasher.update([0]);
+                    }
+                }
+                Some(PaymentPrompt {
+                    version: hex::encode(&hasher.finalize()[..12]),
+                    required: rule.mode == PaymentMode::Required,
+                    documents: public_list(&selected),
+                    text: &rule.text,
+                    text_en: &rule.text_en,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsentRules {
     #[serde(default)]
     pub site: Option<DateTime<Utc>>,
@@ -25,9 +102,11 @@ pub struct ConsentRules {
     pub miniapp: Option<DateTime<Utc>>,
     #[serde(default)]
     pub existing: bool,
+    #[serde(default)]
+    pub payment: PaymentRules,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct ConsentPatch {
     #[serde(default)]
     pub site: Option<bool>,
@@ -35,6 +114,8 @@ pub struct ConsentPatch {
     pub miniapp: Option<bool>,
     #[serde(default)]
     pub existing: Option<bool>,
+    #[serde(default)]
+    pub payment: Option<PaymentRules>,
 }
 
 impl ConsentRules {
@@ -46,7 +127,7 @@ impl ConsentRules {
         }
     }
 
-    pub fn patched(self, patch: &ConsentPatch, now: DateTime<Utc>) -> ConsentRules {
+    pub fn patched(&self, patch: &ConsentPatch, now: DateTime<Utc>) -> ConsentRules {
         let switched = |since: Option<DateTime<Utc>>, on: Option<bool>| match on {
             Some(true) => since.or(Some(now)),
             Some(false) => None,
@@ -56,6 +137,7 @@ impl ConsentRules {
             site: switched(self.site, patch.site),
             miniapp: switched(self.miniapp, patch.miniapp),
             existing: patch.existing.unwrap_or(self.existing),
+            payment: patch.payment.as_ref().unwrap_or(&self.payment).clone(),
         }
     }
 }
@@ -157,6 +239,33 @@ impl<'a> Consents<'a> {
         Consents { services }
     }
 
+    pub fn check_payment(&self, channel: ClientChannel, accepted: &[String]) -> ServiceResult<()> {
+        if channel != ClientChannel::Cabinet {
+            return Ok(());
+        }
+        let content = self.services.bot_content();
+        let prompts = content.client_consent.payment.prompts(&content.documents);
+        if !prompts
+            .iter()
+            .any(|ask| ask.required && !accepted.contains(&ask.version))
+        {
+            return Ok(());
+        }
+        if accepted
+            .iter()
+            .any(|version| !prompts.iter().any(|ask| ask.version == *version))
+        {
+            return Err(ServiceError::rejected(
+                PAYMENT_CHANGED,
+                "Условия оплаты изменились. Обновите страницу и подтвердите согласие заново.",
+            ));
+        }
+        Err(ServiceError::rejected(
+            PAYMENT_REQUIRED,
+            "Перед оплатой отметьте обязательные согласия. Если их не видно, обновите страницу.",
+        ))
+    }
+
     pub fn signup(&self) -> Option<String> {
         let content = self.services.bot_content();
         content.client_consent.site?;
@@ -165,7 +274,7 @@ impl<'a> Consents<'a> {
 
     pub async fn pending(&self, client: &ClientPrincipal) -> ServiceResult<Option<ConsentAsk>> {
         let content = self.services.bot_content();
-        let rules = content.client_consent;
+        let rules = &content.client_consent;
         let Some(since) = rules.since(client.channel) else {
             return Ok(None);
         };
@@ -344,12 +453,50 @@ mod tests {
     }
 
     #[test]
+    fn галочка_перед_оплатой_без_документов_не_показывается() {
+        let mut offer = Document::link("Оферта", "https://example.com/offer");
+        offer.id = "d1".into();
+        let mut data = Document::link("Обработка данных", "https://example.com/data");
+        data.id = "d2".into();
+        let rule = |mode, ids: &[&str]| PaymentConsent {
+            mode,
+            text: "Согласен".into(),
+            text_en: String::new(),
+            document_ids: ids.iter().map(|id| id.to_string()).collect(),
+        };
+        let rules = PaymentRules {
+            terms: rule(PaymentMode::Required, &["d1"]),
+            personal: rule(PaymentMode::Required, &["gone"]),
+        };
+        let documents = [offer, data];
+        let prompts = rules.prompts(&documents);
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0].required);
+        assert_eq!(prompts[0].documents.len(), 1);
+        let both = PaymentRules {
+            terms: rule(PaymentMode::Required, &["d1"]),
+            personal: rule(PaymentMode::Optional, &["d2"]),
+        };
+        let shown = both.prompts(&documents);
+        assert_eq!(shown.len(), 2);
+        assert!(!shown[1].required);
+        assert_ne!(shown[0].version, shown[1].version);
+        let off = PaymentRules {
+            terms: rule(PaymentMode::Off, &["d1"]),
+            personal: rule(PaymentMode::Off, &["d2"]),
+        };
+        assert!(off.prompts(&documents).is_empty());
+        assert!(PaymentRules::default().prompts(&documents).is_empty());
+    }
+
+    #[test]
     fn у_приложения_и_бота_своих_правил_нет() {
         let now = Utc.timestamp_opt(1_000, 0).unwrap();
         let rules = ConsentRules {
             site: Some(now),
             miniapp: None,
             existing: true,
+            ..ConsentRules::default()
         };
         assert_eq!(rules.since(ClientChannel::Cabinet), Some(now));
         assert_eq!(rules.since(ClientChannel::Miniapp), None);

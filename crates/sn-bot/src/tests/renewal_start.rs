@@ -2,7 +2,7 @@ use super::*;
 use crate::session::{Cart, Session};
 use chrono::{DateTime, Duration, Utc};
 use sn_domain::client::{Languages, Locale};
-use sn_domain::ids::{CategoryId, RemnaUserId, SquadId, SubscriptionId};
+use sn_domain::ids::{AdminId, CategoryId, RemnaUserId, SquadId, SubscriptionId};
 use sn_domain::module::ModuleId;
 use sn_domain::promotion::PromotionDraft;
 use sn_domain::settings::{MultiSubscriptions, RenewalScope, keys};
@@ -1086,7 +1086,7 @@ async fn отказ_в_оплате_на_первом_экране_продле�
     db.cleanup().await;
 }
 
-async fn ask_first(services: &Services, on: bool) {
+async fn ask_first(services: &Services, on: bool) -> AdminId {
     let (admin, _) = services
         .auth()
         .upsert_owner("owner@example.com", "пароль-владельца-первого-шага")
@@ -1103,6 +1103,79 @@ async fn ask_first(services: &Services, on: bool) {
         )
         .await
         .unwrap();
+    admin
+}
+
+#[tokio::test]
+async fn из_покупки_через_баланс_к_суммам_и_обратно() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    multi(&services, true).await;
+    let admin = ask_first(&services, true).await;
+    let cat = category(&db, "Базовые").await;
+    let tariff = plan(&db, cat, "Стандарт", &[(30, 300)], PLAIN).await;
+    let chat = 1_055;
+    let client = started(&ctx, &services, chat).await;
+    paid(&db, client, &tariff).await;
+    let (_, before) = press(&ctx, &server, chat, "buy").await;
+    assert_eq!(before, ["buy:renew", "buy:new", "m"]);
+
+    let update = serde_json::from_value(serde_json::json!({
+        "buttons": {
+            "buy.btn.balance": {"text": "💼 Мой баланс"},
+            "bal.btn.topup": {},
+            "menu.btn.balance": {"hidden": true}
+        },
+        "texts": {"bal.choose_amount": "Выберите сумму"}
+    }))
+    .unwrap();
+    services
+        .bot_content_ops()
+        .update_content(&update, admin)
+        .await
+        .unwrap();
+    let (_, menu) = press(&ctx, &server, chat, "m").await;
+    assert!(!menu.iter().any(|b| b == "bal"));
+    let (_, buttons) = press(&ctx, &server, chat, "buy").await;
+    assert_eq!(buttons, ["buy:renew", "buy:new", "bal:buy", "m"]);
+    assert_eq!(rows(&server).await[2], ["bal:buy"]);
+    assert_eq!(last_labels(&server).await[2], "💼 Мой баланс");
+
+    let (text, balance) = press(&ctx, &server, chat, &buttons[2]).await;
+    assert!(text.contains("На балансе"), "{text}");
+    assert_eq!(balance, ["amounts", "buy", "m"]);
+    let (text, amounts) = press(&ctx, &server, chat, &balance[0]).await;
+    assert_eq!(text, "Выберите сумму");
+    assert!(amounts.iter().any(|b| b.starts_with("top:")));
+    assert!(amounts.iter().any(|b| b == "topx"));
+    assert!(amounts.iter().any(|b| b == "bal:buy"));
+    let (_, cancel) = press(&ctx, &server, chat, "topx").await;
+    assert_eq!(cancel, ["amounts"]);
+    assert_eq!(press(&ctx, &server, chat, &cancel[0]).await.1, amounts);
+    assert_eq!(press(&ctx, &server, chat, "bal:buy").await.1, balance);
+    assert_eq!(press(&ctx, &server, chat, "buy").await.1, buttons);
+    assert_eq!(press(&ctx, &server, chat, "bal").await.1, ["amounts", "m"]);
+    assert!(
+        press(&ctx, &server, chat, "amounts")
+            .await
+            .1
+            .iter()
+            .any(|b| b == "bal")
+    );
+
+    super::reference::put_setting(
+        &services,
+        &keys::provider(sn_domain::payment::providers::BALANCE),
+        serde_json::json!({"enabled": false}),
+    )
+    .await;
+    let (_, disabled) = press(&ctx, &server, chat, "buy").await;
+    assert_eq!(disabled, before);
+    let (off, buttons) = press(&ctx, &server, chat, "amounts").await;
+    assert!(off.contains("Пополнить баланс сейчас нельзя"), "{off}");
+    assert_eq!(buttons, ["m"]);
+    db.cleanup().await;
 }
 
 #[tokio::test]

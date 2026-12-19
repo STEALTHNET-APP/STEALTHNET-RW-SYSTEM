@@ -690,3 +690,48 @@
     right: 16px;
   }
 }
+
+.dl-payment {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.dl-payment .btn-main {
+  justify-self: start;
+}
+
+.dl-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 18px;
+}
+
+.dl-rule {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 10px;
+  align-content: start;
+}
+
+.dl-rule legend {
+  font-weight: 600;
+  padding: 0 0 12px;
+}
+
+.dl-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.dl-check input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 1px 0;
+}

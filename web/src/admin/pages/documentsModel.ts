@@ -13,7 +13,11 @@ export type DocRow = {
 
 export type AskKey = 'site' | 'miniapp' | 'existing';
 
+export type PaymentRule = { mode: 'off' | 'optional' | 'required'; text: string; text_en: string; document_ids: string[] };
+export type PaymentRules = { terms: PaymentRule; personal: PaymentRule };
+
 export type DocsView = {
+  payment: PaymentRules;
   consent: boolean;
   site: boolean;
   miniapp: boolean;

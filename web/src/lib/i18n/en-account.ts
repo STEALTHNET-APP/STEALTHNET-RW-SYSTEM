@@ -83,4 +83,6 @@ export const ACCOUNT: Record<string, string> = {
   'Чтобы открыть приложение, прочитайте документы и примите их.': 'To open the app, read the documents and accept them.',
   'Принимаю': 'I accept',
   'Принимаю документы:': 'I accept the documents:',
+  'Чтобы оплатить, отметьте обязательную галочку': 'To pay, tick the required box',
+  'Чтобы оплатить, отметьте обязательные галочки': 'To pay, tick the required boxes',
 };

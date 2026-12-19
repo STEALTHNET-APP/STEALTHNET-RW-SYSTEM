@@ -227,18 +227,15 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result
         )
         .await?
     };
-    let single = offers.into_iter().find(|o| {
-        o.tariff.id == request.tariff_id
-            && matches!(o.periods.as_slice(), [only] if only.period_id == request.period_id)
-    });
-    quote(turn, client, request, single.as_ref()).await
+    let offer = offers.iter().find(|o| o.tariff.id == request.tariff_id);
+    quote(turn, client, request, offer).await
 }
 
 async fn quote(
     turn: &Turn<'_>,
     client: &Client,
     request: GiftRequest,
-    single: Option<&GiftOffer>,
+    offer: Option<&GiftOffer>,
 ) -> Result<Screen, BotError> {
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
@@ -251,6 +248,19 @@ async fn quote(
         Ok(view) => view,
         Err(err) => return Ok(Screen::notice(text::user_error(&err)).section(Section::Gifts)),
     };
+    let single = offer
+        .filter(|o| matches!(o.periods.as_slice(), [only] if only.period_id == request.period_id));
+    let traffic = offer
+        .and_then(|o| {
+            let period = o
+                .periods
+                .iter()
+                .find(|p| p.period_id == request.period_id)?;
+            Some(text::volume(
+                period.traffic_limit_bytes.or(o.tariff.traffic.limit_bytes),
+            ))
+        })
+        .unwrap_or_default();
     let quote = &view.quote;
     let stars = quote
         .stars
@@ -277,6 +287,7 @@ async fn quote(
         "gift.quote",
         &[
             ("label", Text(&label)),
+            ("traffic", Text(&traffic)),
             ("total", Text(&text::money_exact(quote.total))),
             ("stars", Html(&stars)),
         ],
@@ -347,7 +358,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
-        .start_item(
+        .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {
                 item: item(request),
@@ -358,35 +369,42 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
             },
         )
         .await;
-    let result = match result {
-        Ok(result) => result,
+    let (result, amount) = match result {
+        Ok(pair) => pair,
         Err(err) => return Ok(Screen::notice(text::user_error(&err))),
     };
-    let what = what(&services, request).await;
+    let mut details = crate::payment::Details::new(amount);
+    let what = what(&services, request, &mut details).await;
     if let CheckoutResult::Redirect { payment_id, .. } = &result
         && provider == providers::GRAM
         && crate::buy::send_gram_widget(turn, *payment_id, &what).await?
     {
         return Ok(
-            Screen::new(ui::text(c, "pay.gram_ready", &[("what", Html(&what))]))
+            Screen::new(details.render(c, "pay.gram_ready", &[("what", Html(&what))]))
                 .keyboard(Keyboard::new().push(ui::menu(c)))
                 .section(Section::Payment),
         );
     }
     Ok(match result {
-        CheckoutResult::Completed { .. } => Screen::new(ui::text(c, "gift.paid_balance", &[]))
-            .keyboard(
-                Keyboard::new()
-                    .push(ui::button(c, "gift.btn.mine", &[], "gl"))
-                    .push(ui::menu(c)),
-            )
-            .section(Section::Gifts)
-            .in_app(),
-        other => crate::account::payment_screen(c, &other, &what),
+        CheckoutResult::Completed { .. } => {
+            Screen::new(details.render(c, "gift.paid_balance", &[]))
+                .keyboard(
+                    Keyboard::new()
+                        .push(ui::button(c, "gift.btn.mine", &[], "gl"))
+                        .push(ui::menu(c)),
+                )
+                .section(Section::Gifts)
+                .in_app()
+        }
+        other => details.screen(c, &other, &what),
     })
 }
 
-async fn what(services: &sn_services::Services, request: GiftRequest) -> String {
+async fn what(
+    services: &sn_services::Services,
+    request: GiftRequest,
+    details: &mut crate::payment::Details,
+) -> String {
     let content = services.bot_content_in(lang::current());
     let found = match services.store().conn().await {
         Ok(mut conn) => conn.tariffs().get(request.tariff_id).await.ok(),
@@ -394,15 +412,14 @@ async fn what(services: &sn_services::Services, request: GiftRequest) -> String 
     };
     let (tariff, days) = match found {
         Some(tariff) => {
-            let days = tariff
-                .period(request.period_id)
-                .map(|p| p.days)
-                .unwrap_or(0);
+            let period = tariff.period(request.period_id);
+            details.traffic = period.map(|p| text::volume(tariff.period_traffic(p).limit_bytes));
+            let days = period.map_or(0, |p| p.days);
             (tariff.name, days)
         }
         None => ("Подписка".to_string(), 0),
     };
-    ui::text(
+    details.render(
         &content,
         "pay.what_gift",
         &[
@@ -475,6 +492,7 @@ pub async fn mine(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotErr
                 ("code", Text(&gift.code)),
                 ("tariff", Text(&gift.tariff_name)),
                 ("term", Text(&entry.term)),
+                ("traffic", Text(&text::gift_volume(gift.package_bytes))),
                 ("status", Html(&status)),
             ],
         ));
@@ -665,7 +683,11 @@ fn preview_screen(c: &BotContent, preview: &RedeemPreview, offset: chrono::Fixed
     lines.add(ui::text(
         c,
         "gift.preview",
-        &[("tariff", Text(&gift.tariff)), ("term", Text(&gift.term))],
+        &[
+            ("tariff", Text(&gift.tariff)),
+            ("term", Text(&gift.term)),
+            ("traffic", Text(&text::gift_volume(gift.package_bytes))),
+        ],
     ));
     let trial = preview
         .current
@@ -783,6 +805,7 @@ pub async fn redeem(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<
             &[
                 ("tariff", Text(&done.gift.tariff)),
                 ("term", Text(&done.gift.term)),
+                ("traffic", Text(&text::gift_volume(done.gift.package_bytes))),
             ],
         ))
         .keyboard(

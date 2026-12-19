@@ -23,6 +23,8 @@ import {
   webOn,
   blankLink,
   filledView,
+  moduleChanges,
+  withModuleLabels,
   linkChanges,
   linkProblem,
   linkSlot,
@@ -556,4 +558,21 @@ test('включённый вывод при пустом балансе мен�
   assert.equal(withReferral(menu, true), menu);
   assert.deepEqual(SCREEN_KEYS, ['menu', 'subscription', 'connect', 'referral']);
   assert.equal(opensText(slot('ref.btn.buy', ['active']), false), 'Покупку или продление подписки');
+});
+
+test('Подпись модуля меняется отдельно для каждого языка и возвращается при очистке', () => {
+  const buttons = [{ module: 'wheel', button: 'Prize wheel' }, { module: 'game', button: 'Игра' }];
+  const screen = { key: 'menu', slots: [{ key: 'menu.btn.modules' }] };
+  const original = { game: { ru: '', en: 'Game' } };
+  const edit = { wheel: { ru: 'Колесо', en: '' } };
+  const draft = { ...original, ...edit };
+  assert.deepEqual(moduleChanges(original, draft), edit);
+  const slot = withModuleLabels(screen, buttons, draft).slots[0];
+  assert.deepEqual(slot.parts, [{ text: 'Колесо', text_en: 'Prize wheel' }, { text: 'Игра', text_en: 'Game' }]);
+  assert.deepEqual(splitParts([[slot]]).map((row) => row.map((key) => key.text)), [['Колесо', 'Игра']]);
+  assert.deepEqual(splitParts([[slot]], 1).map((row) => row.length), [1, 1]);
+  const clear = { wheel: { ru: '', en: '' } };
+  assert.deepEqual(moduleChanges(draft, clear), clear);
+  assert.equal(withModuleLabels(screen, buttons, clear).slots[0].parts[0].text, 'Prize wheel');
+  assert.equal(withModuleLabels(screen, [], draft), screen);
 });

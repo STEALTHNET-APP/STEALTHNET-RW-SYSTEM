@@ -14,6 +14,7 @@ import { subName } from './subs';
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
+import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
 const ADDON_KEY = 'sn.cabinet.addon';
@@ -41,6 +42,7 @@ function waitText(state: PayState, done: string | null): string {
 
 export function AddonsPage() {
   const { me, site, phone } = useCabinet();
+  const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
   const [asked] = useState(() => params.get('kind'));
@@ -143,7 +145,8 @@ export function AddonsPage() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const consents = consent.take();
+    if (email === false || consents === false) {
       return;
     }
     setBusy(true);
@@ -152,8 +155,9 @@ export function AddonsPage() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/addons` },
+        body: { email: email ?? undefined, payment_consents: consents, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/addons` },
       });
+      consent.reset();
       if (res.type === 'redirect') {
         wait.leave(res.payment_id);
         window.location.href = res.pay_url;
@@ -162,7 +166,7 @@ export function AddonsPage() {
       setDone(doneText(choice));
       wait.paid(res.payment_id);
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !consent.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -436,6 +440,7 @@ export function AddonsPage() {
                 </p>
               ) : null}
               {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
+              {consent.tick(busy)}
               <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !chosen || !q || !choice}>
                 {busy ? t('Открываем оплату…') : t('Оплатить {amount}', { amount: totalText })}
               </button>

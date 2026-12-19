@@ -878,7 +878,11 @@ pub(crate) async fn callback(
             Some(id) => apart(|| account::renewal_off(turn, client, id)).await?,
             None => apart(|| main_menu(turn.ctx, client)).await?,
         },
-        "bal" => apart(|| account::balance(turn, client)).await?,
+        "bal" => {
+            turn.session.balance_from_buy = rest == "buy";
+            apart(|| account::balance(turn, client)).await?
+        }
+        "amounts" => apart(|| account::topup_amounts(turn, client)).await?,
         "top" | "topx" | "tp" if !turn.services().payments().balance_enabled() => {
             apart(|| account::balance(turn, client)).await?
         }
@@ -1064,6 +1068,11 @@ pub async fn base_name(services: &Services, sub: &Subscription) -> String {
 
 pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> Vec<String> {
     let bases = base_names(services, subs).await;
+    let held = held_ids(services, subs).await;
+    numbered_names(&bases, subs, &held)
+}
+
+pub(crate) async fn held_ids(services: &Services, subs: &[Subscription]) -> Vec<SubscriptionId> {
     let mut held = Vec::new();
     if let Some(first) = subs.first()
         && let Ok(mut conn) = services.store().conn().await
@@ -1075,7 +1084,18 @@ pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> V
                 .map(|s| s.id),
         );
     }
-    numbered_names(&bases, subs, &held)
+    held
+}
+
+pub(crate) fn all_ids(subs: &[Subscription], held: &[SubscriptionId]) -> Vec<SubscriptionId> {
+    let mut ids: Vec<_> = held
+        .iter()
+        .copied()
+        .chain(subs.iter().map(|s| s.id))
+        .collect();
+    ids.sort_unstable_by_key(|id| id.0);
+    ids.dedup();
+    ids
 }
 
 pub fn numbered_names(
@@ -1083,23 +1103,20 @@ pub fn numbered_names(
     subs: &[Subscription],
     held: &[SubscriptionId],
 ) -> Vec<String> {
-    let mut ids: Vec<SubscriptionId> = held
-        .iter()
-        .copied()
-        .chain(subs.iter().map(|s| s.id))
-        .collect();
-    ids.sort_unstable_by_key(|id| id.0);
-    ids.dedup();
+    let ids = all_ids(subs, held);
     bases
         .iter()
         .zip(subs)
-        .map(|(base, sub)| {
-            if ids.len() < 2 {
-                return base.clone();
-            }
-            format!("{base} · {}", subscription_number(&ids, sub.id))
-        })
+        .map(|(base, sub)| numbered_name(base, subscription_number(&ids, sub.id), ids.len()))
         .collect()
+}
+
+pub(crate) fn numbered_name(base: &str, index: usize, count: usize) -> String {
+    if count < 2 {
+        base.to_owned()
+    } else {
+        format!("{base} · {index}")
+    }
 }
 
 pub fn subscription_number(held: &[SubscriptionId], id: SubscriptionId) -> usize {
@@ -1165,7 +1182,10 @@ fn module_buttons(c: &BotContent, install: &Install) -> Vec<Button> {
     install
         .module_buttons
         .iter()
-        .map(|b| Button::callback(b.button.clone(), ext_bot::callback(&b.module)).look(None, style))
+        .map(|b| {
+            let label = c.content.module_label(&b.module, &b.button);
+            Button::callback(label.to_string(), ext_bot::callback(&b.module)).look(None, style)
+        })
         .collect()
 }
 
@@ -1574,7 +1594,9 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
             }
             menu_button(c, &install, key)
                 .map(|button| match (&trial_name, key) {
-                    (Some(name), "menu.btn.trial") => (key, named_trial(c, button, name)),
+                    (Some(name), "menu.btn.trial") if !c.content.trial_always_choose() => {
+                        (key, named_trial(c, button, name))
+                    }
                     _ => (key, button),
                 })
                 .into_iter()

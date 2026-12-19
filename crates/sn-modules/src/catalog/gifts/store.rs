@@ -10,6 +10,9 @@ use uuid::Uuid;
 pub const COLUMNS: &str = "g.id, g.public_id, g.code, g.order_id, g.giver_id, g.tariff_id, g.period_id, \
     g.days, g.tariff_name, g.status, g.expires_at, g.redeemed_by, g.redeemed_at, g.grant_order_id, \
     g.canceled_at, g.created_at, \
+    (SELECT COALESCE(p.traffic_limit_bytes, t.traffic_limit_bytes, 0) \
+       FROM tariff_periods p JOIN tariffs t ON t.id = p.tariff_id \
+      WHERE p.id = g.period_id AND p.tariff_id = g.tariff_id) AS package_bytes, \
     (SELECT b.status = 'refunded' FROM orders b WHERE b.id = g.order_id) AS returned";
 
 #[derive(sqlx::FromRow)]
@@ -22,6 +25,7 @@ pub struct GiftRow {
     tariff_id: i64,
     period_id: i64,
     days: i32,
+    package_bytes: Option<i64>,
     tariff_name: String,
     status: String,
     expires_at: Option<DateTime<Utc>>,
@@ -59,6 +63,7 @@ impl GiftRow {
             period_id: PeriodId(self.period_id),
             days: u32::try_from(self.days).unwrap_or(0),
             tariff_name: self.tariff_name,
+            package_bytes: self.package_bytes.and_then(|n| u64::try_from(n).ok()),
             status,
             expires_at: self.expires_at,
             redeemed_by: self.redeemed_by.map(ClientId),

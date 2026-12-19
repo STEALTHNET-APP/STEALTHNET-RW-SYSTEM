@@ -39,14 +39,7 @@ fn screen(view: &LayoutView, key: Screen) -> &ScreenView {
 fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
     LayoutUpdate {
         layouts: BTreeMap::from([(screen.to_string(), layout)]),
-        hidden: BTreeMap::new(),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     }
 }
 
@@ -264,15 +257,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
     };
     let ops = services.bot_layout();
     let hide = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), true)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -290,15 +276,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
             .is_none()
     );
     let show = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), false)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -310,15 +289,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
             .contains_key("menu.btn.support")
     );
     let fixed = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("common.btn.menu".to_string(), true)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),
@@ -1524,13 +1496,21 @@ async fn тексты_и_кнопки_показывают_образец_и_в�
             .unwrap()
     };
     let view = ops.content().await.unwrap();
-    let own = view.entries.iter().find(|e| e.key == "ref.screen").unwrap();
-    assert!(own.sample.unwrap().contains("{income2}"));
-    assert!(own.sample_en.unwrap().contains("{income2}"));
+    let samples = BTreeMap::from([
+        ("ref.screen", "{income2}"),
+        ("bal.screen", "{referral_balance}"),
+        ("sub.list_item", "{validity}"),
+    ]);
+    for (key, placeholder) in &samples {
+        let entry = view.entries.iter().find(|e| e.key == *key).unwrap();
+        for sample in [entry.sample, entry.sample_en] {
+            assert!(sample.unwrap().contains(*placeholder), "{key}");
+        }
+    }
     assert!(
-        view.entries
-            .iter()
-            .all(|e| e.key == own.key || e.sample.is_none())
+        view.entries.iter().all(|e| {
+            samples.contains_key(e.key) || (e.sample.is_none() && e.sample_en.is_none())
+        })
     );
     let buy = button(&view);
     assert!(buy.extra && buy.optional);

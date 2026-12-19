@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{Screen, Turn, id_arg, live, main_menu, subscription_names};
+use crate::handler::{Screen, Turn, id_arg, live, main_menu};
 use crate::session::{Awaiting, WithdrawalDraft};
 use crate::telegram::{Button, Keyboard, strip_tags};
 use crate::text;
@@ -184,16 +184,7 @@ pub async fn days_entered(
         }
         many => {
             turn.session.days_code = Some(code);
-            let names = subscription_names(&services, many).await;
-            let mut keyboard = Keyboard::new();
-            for (sub, name) in many.iter().zip(names) {
-                keyboard = keyboard.push(ui::button(
-                    c,
-                    "sub.btn.item_open",
-                    &[("tariff", Text(&name))],
-                    format!("{}:{}", from.pick(), sub.id),
-                ));
-            }
+            let keyboard = crate::sub_list::picker(&services, c, many, from.pick(), None).await;
             let leave = match from {
                 DaysFrom::Promo => ui::cancel(c, "m"),
                 DaysFrom::Checkout => from.back(c),
@@ -950,16 +941,7 @@ async fn options_start(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, B
         [] => Ok(Screen::notice(ui::text(c, "opt.no_subscription", &[])).section(Section::Options)),
         [only] => options_menu(turn, client, only.id).await,
         many => {
-            let names = subscription_names(&services, many).await;
-            let mut keyboard = Keyboard::new();
-            for (sub, name) in many.iter().zip(names) {
-                keyboard = keyboard.push(ui::button(
-                    c,
-                    "sub.btn.item_open",
-                    &[("tariff", Text(&name))],
-                    format!("opt:{}", sub.id),
-                ));
-            }
+            let keyboard = crate::sub_list::picker(&services, c, many, "opt", None).await;
             Ok(Screen::new(ui::text(c, "opt.which_sub", &[]))
                 .keyboard(keyboard.push(ui::menu(c)))
                 .section(Section::Options))
@@ -1017,14 +999,20 @@ impl Addon {
         }
     }
 
-    fn what(self, c: &sn_services::bot_content::BotContent) -> String {
+    fn what(
+        self,
+        c: &sn_services::bot_content::BotContent,
+        details: &crate::payment::Details,
+    ) -> String {
         match self {
-            Addon::Devices(count) => ui::text(
+            Addon::Devices(count) => details.render(
                 c,
                 "pay.what_devices",
                 &[("count", Text(&count.to_string()))],
             ),
-            Addon::Traffic(gb) => ui::text(c, "pay.what_traffic", &[("gb", Text(&gb.to_string()))]),
+            Addon::Traffic(gb) => {
+                details.render(c, "pay.what_traffic", &[("gb", Text(&gb.to_string()))])
+            }
         }
     }
 }
@@ -1503,7 +1491,7 @@ pub async fn options_pay(
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
-        .start_item(
+        .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {
                 item: addon.item(sub),
@@ -1514,14 +1502,21 @@ pub async fn options_pay(
             },
         )
         .await;
-    let what = addon.what(&content);
     match result {
-        Ok(result) => {
+        Ok((result, amount)) => {
+            let mut details = crate::payment::Details::new(amount);
+            match addon {
+                Addon::Devices(n) => details.devices = Some(n),
+                Addon::Traffic(gb) => {
+                    details.traffic = Some(text::traffic(u64::from(gb) * sn_domain::traffic::GIB))
+                }
+            }
+            let what = addon.what(&content, &details);
             if let CheckoutResult::Redirect { payment_id, .. } = &result
                 && provider == providers::GRAM
                 && crate::buy::send_gram_widget(turn, *payment_id, &what).await?
             {
-                return Ok(Screen::new(ui::text(
+                return Ok(Screen::new(details.render(
                     &content,
                     "pay.gram_ready",
                     &[("what", Html(&what))],
@@ -1529,7 +1524,7 @@ pub async fn options_pay(
                 .keyboard(Keyboard::new().push(ui::menu(&content)))
                 .section(Section::Payment));
             }
-            Ok(crate::account::payment_screen(&content, &result, &what))
+            Ok(details.screen(&content, &result, &what))
         }
         Err(err) => Ok(Screen::notice(text::user_error(&err))),
     }

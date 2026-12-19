@@ -58,6 +58,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "status.pending" => "being set up",
         "sub.none" => "No subscription yet.",
         "sub.choose" => "Choose a subscription:",
+        "sub.list_item" => "",
         "sub.btn.item" => "{tariff} · until {date}",
         "sub.btn.item_open" => "{tariff}",
         "sub.not_found" => "Subscription not found.",
@@ -165,6 +166,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "dev.stale" => "The device list is out of date. Open it again.",
         "buy.ask" => "Renew a subscription or get a new one?",
         "buy.btn.renew" => "Renew",
+        "buy.btn.balance" => "My balance",
         "buy.which" => "Which subscription do you want to renew?",
         "buy.btn.extend_item" => "Renew {tariff} · until {date}",
         "buy.btn.extend_item_open" => "Renew {tariff}",
@@ -329,6 +331,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "pay.btn.write_support" => "Contact support",
         "pay.btn.support_bot" => "Support in the bot",
+        "bal.screen" => "",
         "bal.amount" => "Balance: <b>{amount}</b>",
         "bal.referral" => {
             "Referral balance: {amount} (move it here or withdraw it under “Invite a friend”)"
@@ -339,6 +342,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "bal.off_note" => {
             "Top-ups are unavailable right now. You can still pay for a subscription with what's left if it covers the full amount."
         }
+        "bal.btn.topup" => "Top up balance",
+        "bal.btn.referral" => "Referral program",
+        "bal.choose_amount" => "<b>Top up balance</b>\n\nChoose an amount or enter your own.",
         "bal.btn.preset" => "+{amount}",
         "bal.btn.custom" => "Other amount",
         "bal.btn.transfer" => "Move from referral balance",

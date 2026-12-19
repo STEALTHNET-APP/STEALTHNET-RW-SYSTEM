@@ -242,6 +242,70 @@ async fn button(server: &MockServer, label: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn баланс_отличает_остатки_от_расходов_и_начислений_с_учётом_переноса() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let admin = owner(&services).await;
+    let update = serde_json::from_value(serde_json::json!({
+        "texts": {"bal.screen": "{balance} / {referral_balance}\nРасходы {spent}\nДоход {earned}"},
+        "buttons": {"bal.btn.topup": {}, "bal.btn.referral": {}}
+    }))
+    .unwrap();
+    services
+        .bot_content_ops()
+        .update_content(&update, admin)
+        .await
+        .unwrap();
+    handle_update(&ctx, text_update(1, 916, "/start")).await;
+    let client = client_of(&services, 916).await.unwrap();
+    handle_update(&ctx, callback_update(2, 916, "bal")).await;
+    assert_eq!(
+        last_text(&server).await,
+        "$0.00 / $0.00\nРасходы $0.00\nДоход $0.00"
+    );
+    assert_eq!(last_buttons(&server).await, ["amounts", "x:referral", "m"]);
+
+    let friend = join(&ctx, &services, 3, 917, &client).await;
+    pays(&services, friend.id, 1_000).await;
+    pays(&services, client.id, 700).await;
+    sqlx::query(
+        "INSERT INTO legacy_referral_credits (source, old_id, referrer_id, amount_minor, currency, earned_at) \
+         VALUES ('test', '1', $1, 150, 'USD', now()), ('test', '2', $1, 999, 'RUB', now())"
+    ).bind(client.id.0).execute(db.store.pool()).await.unwrap();
+    sqlx::query(
+        "WITH old AS (INSERT INTO orders (client_id, kind, intent, quote, currency, total_minor) \
+         VALUES ($1, 'renewal', '{}', '{}', 'USD', 500) RETURNING id) \
+         INSERT INTO payments (order_id, client_id, provider, amount_minor, currency, status, refunded_minor) \
+         SELECT old.id, client, 'balance', amount, currency, status, refunded FROM old CROSS JOIN (VALUES \
+         ($1::bigint, 500, 'USD', 'paid', 0), ($1, 400, 'USD', 'partially_refunded', 125), \
+         ($1, 200, 'USD', 'refunded', 200), ($1, 999, 'USD', 'pending', 0), \
+         ($1, 999, 'RUB', 'paid', 0), ($2, 999, 'USD', 'paid', 0) \
+         ) p(client, amount, currency, status, refunded)"
+    ).bind(client.id.0).bind(friend.id.0).execute(db.store.pool()).await.unwrap();
+    handle_update(&ctx, callback_update(4, 916, "bal")).await;
+    assert_eq!(
+        last_text(&server).await,
+        "$7.00 / $3.00\nРасходы $7.75\nДоход $4.50"
+    );
+    assert_eq!(
+        last_buttons(&server).await,
+        ["amounts", "ref:t", "x:referral", "m"]
+    );
+    handle_update(&ctx, callback_update(5, 916, "x:referral")).await;
+    assert!(last_text(&server).await.contains("$4.50"));
+    services
+        .modules()
+        .set_enabled(services.store(), ModuleId::Referral, false, None)
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(6, 916, "bal")).await;
+    assert_eq!(last_buttons(&server).await, ["amounts", "m"]);
+    assert!(!last_text(&server).await.contains("Доход"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn свой_текст_реферального_экрана_с_уровнями_доходом_и_ссылками() {
     let Some((db, services, server, ctx)) = setup().await else {
         return;

@@ -134,6 +134,7 @@ pub(crate) async fn bot_username(state: &AppState) -> Option<String> {
 async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let settings = state.services.settings();
     let bot_username = bot_username(&state).await;
+    let content = state.services.bot_content();
     let access = settings.client_access;
     let mail = state.services.mail();
     let email_auth = if !access.site_login {
@@ -200,7 +201,8 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
             "connect": settings.connect,
             "autorenew_days_before": settings.autorenew.charge_days_before,
             "trial": trial,
-            "documents": sn_services::documents::public_list(&state.services.bot_content().documents),
+            "documents": sn_services::documents::public_list(&content.documents),
+            "payment_consents": content.client_consent.payment.prompts(&content.documents),
             "signup_consent": state.services.consents().signup(),
             "email_auth": email_auth,
             "email_reset": email_reset,

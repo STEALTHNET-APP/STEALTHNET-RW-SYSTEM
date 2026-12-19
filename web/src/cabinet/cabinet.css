@@ -996,6 +996,22 @@
   text-underline-offset: 3px;
 }
 
+.cb-consent-tick input[aria-invalid='true'] {
+  outline: 2px solid var(--bad);
+  outline-offset: 2px;
+}
+
+.cb-pay-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.cb-pay-consent .cb-error {
+  margin: 0;
+}
+
 .cb-seg,
 .cb-cats {
   display: flex;

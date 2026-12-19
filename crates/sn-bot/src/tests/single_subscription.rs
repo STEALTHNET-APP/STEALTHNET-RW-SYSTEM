@@ -459,6 +459,67 @@ async fn список_подписок_в_боте_подписан_номера
     db.cleanup().await;
 }
 
+#[tokio::test]
+async fn строки_и_кнопки_подписок_показывают_срок_статус_и_трафик() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let standard = tariff_in(&db, "Обычный", "🌐 Базовый").await;
+    let limited = tariff_in(&db, "Пакеты", "🔓 Премиум").await;
+    set_multi(&services, true).await;
+    super::content::put_setting(&services, sn_services::bot_content::CONTENT_KEY, serde_json::json!({
+        "texts": {"sub.choose": "Мои подписки", "sub.list_item": "{icon} #{sub_index} — {validity}{usage}"},
+        "buttons": {"sub.btn.item": {"text": "{status_emoji} #{sub_index} {plan} ({remaining})"}}
+    })).await;
+    handle_update(&ctx, text_update(1, 776, "/start")).await;
+    let client = client_of(&services, 776).await.unwrap();
+    let now = services.now();
+    let date = |n| {
+        (now + Duration::days(n))
+            .with_timezone(&services.settings().remna_offset())
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    for (id, tariff, days, limit) in [
+        (1, &standard, 211, None),
+        (2, &limited, 4, Some(90 * GIB)),
+        (3, &standard, -1, None),
+    ] {
+        give_mirror(
+            &db,
+            client.id,
+            tariff,
+            id,
+            RemnaMirror {
+                status: Some(SubscriptionStatus::Active),
+                expire_at: Some(now + Duration::days(days)),
+                traffic_used_bytes: Some(20 * GIB),
+                traffic_limit_bytes: limit,
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    handle_update(&ctx, callback_update(2, 776, "subs")).await;
+    assert_eq!(
+        last_text(&server).await.replace('\u{a0}', " "),
+        format!(
+            "Мои подписки\n🌐 #1 — 211 дн. до {}\n🔓 #2 — 4 дн. до {} | 20/90 ГБ\n🌐 #3 — ❌ истекла",
+            date(211),
+            date(4)
+        )
+    );
+    assert_eq!(
+        &last_labels(&server).await[..3],
+        [
+            "✅ #1 🌐 Базовый (211 дн.)",
+            "✅ #2 🔓 Премиум (4 дн.)",
+            "❌ #3 🌐 Базовый (истекла)"
+        ]
+    );
+    db.cleanup().await;
+}
+
 #[test]
 fn подписки_подписаны_номером_покупки_вместо_имени_в_remnawave() {
     let sub = |id: i64, username: Option<&str>| sn_domain::subscription::Subscription {

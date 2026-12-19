@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{Screen, Turn, base_name, live, status_text, subscription_names};
+use crate::handler::{Screen, Turn, base_name, live, status_text};
 use crate::session::{Awaiting, DevicePick};
 use crate::telegram::{Button, Keyboard};
 use crate::text;
@@ -17,43 +17,15 @@ use sn_domain::pricing::{BonusTerms, topup_quote};
 use sn_domain::settings::{TRIAL_NAME_MAX, TrialVariant};
 use sn_domain::subscription::Subscription;
 use sn_domain::traffic::{NextReset, next_reset};
-use sn_modules::catalog::antibot;
 use sn_modules::catalog::limits::quotas::offer::SubQuota;
+use sn_modules::catalog::{antibot, referral};
 use sn_payments::{MethodsContext, ProviderKind};
 use sn_services::bot_content::BotContent;
-use sn_services::checkout::{Channel, CheckoutResult};
+use sn_services::checkout::Channel;
 use sn_services::renewals::LinkStatus;
 use sn_services::support::Delivered;
 use sn_services::{Actor, ServiceError, Services};
 use sn_store::{Db, StoreError};
-
-pub fn payment_screen(c: &BotContent, result: &CheckoutResult, what: &str) -> Screen {
-    match result {
-        CheckoutResult::Redirect { pay_url, .. } if pay_url.starts_with("http") => {
-            Screen::new(ui::text(c, "pay.ready", &[("what", Html(what))]))
-                .keyboard(
-                    Keyboard::new()
-                        .push(ui::link(c, "pay.btn.pay", &[], pay_url.clone()))
-                        .push(ui::menu(c)),
-                )
-                .section(Section::Payment)
-        }
-        CheckoutResult::Redirect { pay_url, .. } => Screen::notice(ui::text(
-            c,
-            "pay.link",
-            &[("what", Html(what)), ("url", Text(pay_url))],
-        ))
-        .section(Section::Payment),
-        CheckoutResult::Completed { .. } => Screen::new(ui::text(c, "pay.balance_done", &[]))
-            .keyboard(
-                Keyboard::new()
-                    .push(ui::button(c, "common.btn.subscription", &[], "subs"))
-                    .push(ui::menu(c)),
-            )
-            .section(Section::Payment)
-            .in_app(),
-    }
-}
 
 pub(crate) async fn trial_preparing(
     services: &Services,
@@ -131,30 +103,9 @@ pub(crate) async fn choose(
     many: &[Subscription],
     open: &str,
 ) -> Screen {
-    let offset = services.settings().remna_offset();
-    let names = subscription_names(services, many).await;
-    let mut keyboard = Keyboard::new();
-    for (sub, name) in many.iter().zip(names) {
-        let button = match sub.mirror.expire_at {
-            Some(at) => ui::button(
-                c,
-                "sub.btn.item",
-                &[
-                    ("tariff", Text(&name)),
-                    ("date", Text(&text::day_month(at, offset))),
-                ],
-                format!("{open}:{}", sub.id),
-            ),
-            None => ui::button(
-                c,
-                "sub.btn.item_open",
-                &[("tariff", Text(&name))],
-                format!("{open}:{}", sub.id),
-            ),
-        };
-        keyboard = keyboard.push(button);
-    }
-    Screen::new(ui::text(c, "sub.choose", &[]))
+    let mut message = ui::text(c, "sub.choose", &[]);
+    let keyboard = crate::sub_list::picker(services, c, many, open, Some(&mut message)).await;
+    Screen::new(message)
         .keyboard(keyboard.push(ui::menu(c)))
         .section(Section::Subscription)
 }
@@ -683,47 +634,122 @@ pub async fn reissue(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Sc
     }
 }
 
+fn balance_target(turn: &Turn<'_>) -> &'static str {
+    if turn.session.balance_from_buy {
+        "bal:buy"
+    } else {
+        "bal"
+    }
+}
+
+fn topup_back(turn: &Turn<'_>) -> &'static str {
+    if turn.content().content.config().hides("bal.btn.topup") {
+        balance_target(turn)
+    } else {
+        "amounts"
+    }
+}
+
 pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
-    let services = turn.services().clone();
-    let content = services.bot_content_in(lang::current());
-    let c = &*content;
-    let settings = services.settings();
-    let currency = settings.currency;
-    let (main, referral) = {
-        let mut conn = services.store().conn().await?;
-        (
-            conn.ledger()
-                .balance(client.id, Wallet::Main, currency)
+    let services = turn.services();
+    let c = &*turn.content();
+    let currency = services.settings().currency;
+    let enabled = services.payments().balance_enabled();
+    let referrals = services.modules().is_enabled(ModuleId::Referral);
+    let template = c.content.template("bal.screen");
+    let mut conn = services.store().conn().await?;
+    let main = conn
+        .ledger()
+        .balance(client.id, Wallet::Main, currency)
+        .await?;
+    let referral = conn
+        .ledger()
+        .balance(client.id, Wallet::Referral, currency)
+        .await?;
+    let spent = if template.contains("{spent}") {
+        Some(text::money_exact(
+            conn.payments()
+                .spent_from_balance(client.id, currency)
                 .await?,
-            conn.ledger()
-                .balance(client.id, Wallet::Referral, currency)
-                .await?,
-        )
+        ))
+    } else {
+        None
     };
+    let earned = if referrals && template.contains("{earned}") {
+        let totals = conn
+            .referral_network()
+            .earned(&[client.id], currency)
+            .await?;
+        Some(text::money_exact(Money::new(
+            totals.get(&client.id).copied().unwrap_or_default(),
+            currency,
+        )))
+    } else {
+        None
+    };
+    drop(conn);
+    let main_text = text::money_exact(main);
+    let referral_text = text::money_exact(referral);
+    let own = c.content.lines(
+        "bal.screen",
+        &[
+            ("balance", Some(Text(&main_text))),
+            (
+                "referral_balance",
+                (referrals || referral.minor > 0).then_some(Text(&referral_text)),
+            ),
+            ("spent", spent.as_deref().map(Text)),
+            ("earned", earned.as_deref().map(Text)),
+        ],
+    );
     let mut lines = Lines::new();
-    lines.add(ui::text(
-        c,
-        "bal.amount",
-        &[("amount", Text(&text::money_exact(main)))],
-    ));
-    if referral.minor > 0 {
-        lines.add(ui::text(
+    if own.is_empty() {
+        lines.add(ui::text(c, "bal.amount", &[("amount", Text(&main_text))]));
+        if referral.minor > 0 {
+            lines.add(ui::text(
+                c,
+                "bal.referral",
+                &[("amount", Text(&referral_text))],
+            ));
+        }
+        if enabled {
+            lines.add(ui::text(c, "bal.note", &[]));
+        }
+    } else {
+        lines.add(own);
+    }
+    let mut keyboard = Keyboard::new();
+    if !enabled {
+        lines.add(ui::text(c, "bal.off_note", &[]));
+    } else if let Some(button) = ui::button(c, "bal.btn.topup", &[], "amounts") {
+        keyboard = keyboard.push(Some(button));
+    } else {
+        keyboard = amount_buttons(turn, 2);
+    }
+    if referrals {
+        if referral.minor > 0 {
+            keyboard = keyboard.push(ui::button(c, "bal.btn.transfer", &[], "ref:t"));
+        }
+        keyboard = keyboard.push(ui::button(
             c,
-            "bal.referral",
-            &[("amount", Text(&text::money_exact(referral)))],
+            "bal.btn.referral",
+            &[],
+            format!("x:{}", referral::BOT_ENTRY),
         ));
     }
-    let transfer = (referral.minor > 0 && services.modules().is_enabled(ModuleId::Referral))
-        .then(|| ui::button(c, "bal.btn.transfer", &[], "ref:t"))
-        .flatten();
-    if !services.payments().balance_enabled() {
-        lines.add(ui::text(c, "bal.off_note", &[]));
-        return Ok(Screen::new(lines.text())
-            .keyboard(Keyboard::new().push(transfer).push(ui::menu(c)))
-            .section(Section::Balance));
+    if turn.session.balance_from_buy {
+        keyboard = keyboard.push(ui::back(c, "buy"));
     }
-    lines.add(ui::text(c, "bal.note", &[]));
-    let buttons: Vec<_> = settings
+    Ok(Screen::new(lines.text())
+        .keyboard(keyboard.push(ui::menu(c)))
+        .section(Section::Balance))
+}
+
+fn amount_buttons(turn: &Turn<'_>, columns: usize) -> Keyboard {
+    let c = &*turn.content();
+    let buttons = turn
+        .services()
+        .settings()
         .topup_presets()
         .into_iter()
         .filter_map(|amount| {
@@ -735,12 +761,20 @@ pub async fn balance(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             )
         })
         .collect();
-    Ok(Screen::new(lines.text())
+    Keyboard::new()
+        .grid(buttons, columns)
+        .push(ui::button(c, "bal.btn.custom", &[], "topx"))
+}
+
+pub async fn topup_amounts(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let c = &*turn.content();
+    if !turn.services().payments().balance_enabled() || c.content.config().hides("bal.btn.topup") {
+        return balance(turn, client).await;
+    }
+    Ok(Screen::new(ui::text(c, "bal.choose_amount", &[]))
         .keyboard(
-            Keyboard::new()
-                .grid(buttons, 2)
-                .push(ui::button(c, "bal.btn.custom", &[], "topx"))
-                .push(transfer)
+            amount_buttons(turn, 3)
+                .push(ui::back(c, balance_target(turn)))
                 .push(ui::menu(c)),
         )
         .section(Section::Balance))
@@ -838,7 +872,7 @@ pub async fn topup_amount(turn: &mut Turn<'_>, minor: i64) -> Result<Screen, Bot
         "bal.choose_method",
         &[("amount", Text(&text::money_exact(amount)))],
     ))
-    .keyboard(keyboard.push(ui::back(c, "bal")))
+    .keyboard(keyboard.push(ui::back(c, topup_back(turn))))
     .section(Section::Balance))
 }
 
@@ -854,7 +888,7 @@ pub fn topup_custom(turn: &mut Turn<'_>) -> Screen {
         "bal.enter_amount",
         &[("example", Text(example))],
     ))
-    .keyboard(Keyboard::new().push(ui::cancel(&content, "bal")))
+    .keyboard(Keyboard::new().push(ui::cancel(&content, topup_back(turn))))
     .section(Section::Balance)
 }
 
@@ -874,7 +908,7 @@ pub async fn topup_entered(turn: &mut Turn<'_>, raw: &str) -> Result<Screen, Bot
             turn.session.wait_for(Awaiting::TopUpAmount);
             let content = turn.content();
             Ok(Screen::new(ui::text(&content, "bal.not_understood", &[]))
-                .keyboard(Keyboard::new().push(ui::cancel(&content, "bal")))
+                .keyboard(Keyboard::new().push(ui::cancel(&content, topup_back(turn))))
                 .section(Section::Balance))
         }
     }
@@ -889,7 +923,9 @@ pub async fn topup_start(
     let Some(minor) = turn.session.topup_minor else {
         return balance(turn, client).await;
     };
-    if let Some(screen) = crate::buy::receipt_gate(turn, client, provider, method, "bal").await? {
+    if let Some(screen) =
+        crate::buy::receipt_gate(turn, client, provider, method, topup_back(turn)).await?
+    {
         return Ok(screen);
     }
     let services = turn.services().clone();
@@ -937,7 +973,7 @@ pub async fn topup_start(
                 ),
                 _ => ui::text(&content, "pay.what_topup", &[("amount", Text(&shown))]),
             };
-            Ok(payment_screen(&content, &result, &what))
+            Ok(crate::payment::Details::new(amount.into()).screen(&content, &result, &what))
         }
         Err(err) => Ok(Screen::notice(text::user_error(&err))),
     }
@@ -1082,7 +1118,7 @@ fn variant_title(variant: &TrialVariant, index: usize) -> String {
 async fn offered_variants(turn: &Turn<'_>, client: &Client) -> Result<Vec<TrialVariant>, BotError> {
     let services = turn.services();
     let settings = services.settings();
-    if settings.trial.each_variant {
+    if settings.trial.each_variant || turn.content().content.trial_always_choose() {
         return Ok(services.checkout().trial_variants(client.id).await?);
     }
     Ok(settings.trial.offered().into_iter().cloned().collect())
@@ -1223,8 +1259,9 @@ async fn trial_refused(
 
 pub async fn trial(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
     let offered = offered_variants(turn, client).await?;
-    if offered.len() > 1 {
-        return Ok(trial_choice(&turn.content(), &offered, None));
+    let content = turn.content();
+    if offered.len() > 1 || (offered.len() == 1 && content.content.trial_always_choose()) {
+        return Ok(trial_choice(&content, &offered, None));
     }
     trial_start(turn, client, None).await
 }

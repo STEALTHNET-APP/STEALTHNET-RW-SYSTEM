@@ -65,6 +65,7 @@ const SAMPLES: Record<string, string> = {
   status: 'активна',
   date: '14 февраля 2027',
   days: '90 дней',
+  term: '3 месяца',
   used: '12 ГБ',
   limit: '100 ГБ',
   reset: ', обновится 1 декабря',
@@ -86,11 +87,15 @@ const SAMPLES: Record<string, string> = {
   included: '3 устройства',
   label: 'Стандарт · 3 месяца',
   total: '747 ₽',
+  traffic: '150 ГБ',
+  devices: '4',
   stars: '500 звёзд',
   method: 'Картой',
   hint: 'Visa, Mastercard, Мир',
   missing: '200 ₽',
   balance: '100 ₽',
+  referral_balance: '150 ₽',
+  spent: '1 200 ₽',
   what: 'Стандарт.',
   example: 'например 500',
   id: '42',
@@ -116,6 +121,15 @@ const SAMPLES: Record<string, string> = {
   payment: '5 000 ₽',
   level: '1',
   sub_index: '1',
+  plan: '⚡ Стандарт',
+  icon: '⚡',
+  status_emoji: '✅',
+  days_left: '90',
+  date_full: '14.02.2027',
+  remaining: '90 дн.',
+  validity: '90 дн. до 14.02.2027',
+  available: '88 ГБ',
+  usage: ' | 12/100 ГБ',
 };
 
 const SAMPLES_EN: Record<string, string> = {
@@ -123,10 +137,16 @@ const SAMPLES_EN: Record<string, string> = {
   ...REFERRAL_SAMPLES.en,
   name: 'Ann',
   tariff: 'Standard',
+  plan: '⚡ Standard',
+  remaining: '90 days',
+  validity: '90 days until 14.02.2027',
+  available: '88 GB',
+  usage: ' | 12/100 GB',
   current: 'Basic',
   status: 'active',
   date: '14 February 2027',
   days: '90 days',
+  term: '3 months',
   used: '12 GB',
   limit: '100 GB',
   reset: ', resets 1 December',
@@ -143,11 +163,14 @@ const SAMPLES_EN: Record<string, string> = {
   included: '3 devices',
   label: 'Standard · 90 days',
   total: '$7.47',
+  traffic: '150 GB',
   stars: '500 stars',
   method: 'Bank card',
   hint: 'Visa, Mastercard',
   missing: '$2.00',
   balance: '$1.00',
+  referral_balance: '$1.50',
+  spent: '$12.00',
   what: 'Standard.',
   example: 'for example 10 or 12.50',
   code: 'Promo code WELCOME',
@@ -175,6 +198,14 @@ const LEVELS: Record<string, string> = {
 const ORDERED = ['menu', 'subscription', 'connect', 'referral'];
 
 const NOTES: Record<string, string> = {
+  'pay.ready':
+    'Итог учитывает скидки и доплаты. Разместите {traffic} и {devices} на отдельных строках. Бот пропустит строку, если у покупки нет этого параметра.',
+  'sub.list_item':
+    'Пустая строка оставит только приглашение и кнопки. Для подписи кнопки с тем же номером подойдёт «{status_emoji} #{sub_index} {plan} ({remaining})».',
+  'bal.screen':
+    'Пустой шаблон сохраняет стандартные строки баланса. В своём тексте можно показать расходы и начисления за всё время. Если пополнение выключено, бот добавит предупреждение сам.',
+  'bal.btn.topup':
+    'Включите, чтобы клиент выбирал сумму после нажатия на кнопку. При скрытой кнопке суммы остаются на экране баланса.',
   'buy.menu_title':
     'Общий шаблон для всех категорий с вложенным выбором. Описание категории и пояснения к тарифам задаются в «Тарифы» → «Изменить категорию», в предпросмотре — пример.',
   'ref.screen':
@@ -939,6 +970,7 @@ function ButtonRow({ entry, draft, twin, max, brand, onChange, disabled }: Butto
             </span>
           ) : null}
         </span>
+        {NOTES[entry.key] ? <span className="cap">{NOTES[entry.key]}</span> : null}
         {locked ? <span className="cap">Скрыть нельзя: уже скрыта {twin}. Одна из двух кнопок продления должна остаться.</span> : null}
         {entry.vars.length ? (
           <span className="cap">Можно: {entry.vars.map((v) => `{${v.name}} — ${v.hint}`).join(', ')}</span>

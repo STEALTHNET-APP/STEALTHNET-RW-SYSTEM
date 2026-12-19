@@ -6,6 +6,7 @@ import {
   filledView,
   linkChanges,
   linkProblem,
+  moduleChanges,
   newLinkKey,
   removeKey,
   sameConnect,
@@ -17,6 +18,7 @@ import {
   type LayoutView,
   type LinkButton,
   type MenuMode,
+  type ModuleLabels,
   type Rows,
   type ScreenKey,
   type ScreenView,
@@ -43,6 +45,7 @@ function linksOf(view: LayoutView): LinkButton[] {
 
 export function useLayoutEditor() {
   const [view, setView] = useState<LayoutView | null>(null);
+  const [moduleLabels, setModuleLabels] = useState<ModuleLabels>({});
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [shows, setShows] = useState<Record<string, Audience>>({});
@@ -51,6 +54,7 @@ export function useLayoutEditor() {
   const [wanted, setWanted] = useState<ConnectState | null>(null);
   const [ask, setAsk] = useState<boolean | null>(null);
   const [commandsOn, setCommandsOn] = useState<boolean | null>(null);
+  const [chooseTrial, setChooseTrial] = useState<boolean | null>(null);
   const [always, setAlways] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +63,7 @@ export function useLayoutEditor() {
   const apply = useCallback((raw: LayoutView) => {
     const data = filledView(raw);
     setView(data);
+    setModuleLabels(data.module_labels ?? {});
     setDrafts(draftsOf(data));
     setHidden({});
     setShows({});
@@ -68,6 +73,7 @@ export function useLayoutEditor() {
     setAsk(null);
     setCommandsOn(null);
     setAlways(null);
+    setChooseTrial(null);
   }, []);
 
   useEffect(() => {
@@ -144,7 +150,13 @@ export function useLayoutEditor() {
   const withdrawAlways = always ?? view?.referral.withdraw_always ?? false;
   const alwaysChanged = view !== null && withdrawAlways !== view.referral.withdraw_always;
 
+  const trialAlwaysChoose = chooseTrial ?? view?.trial_always_choose ?? false;
+  const trialChanged = view !== null && trialAlwaysChoose !== (view.trial_always_choose ?? false);
+
+  const moduleEdits = useMemo(() => moduleChanges(view?.module_labels, moduleLabels), [view, moduleLabels]);
+  const moduleCount = Object.keys(moduleEdits).length;
   const unsaved =
+    moduleCount +
     changedScreens.length +
     new Set([...Object.keys(hiddenChanges), ...Object.keys(showChanges)]).size +
     (modeChanged ? 1 : 0) +
@@ -152,6 +164,7 @@ export function useLayoutEditor() {
     (askChanged ? 1 : 0) +
     (commandsChanged ? 1 : 0) +
     (alwaysChanged ? 1 : 0) +
+    (trialChanged ? 1 : 0) +
     linkChanges(savedLinks, links);
 
   const setRows = useCallback((key: ScreenKey, rows: Rows) => {
@@ -284,10 +297,12 @@ export function useLayoutEditor() {
         hidden: hiddenChanges,
         ...(Object.keys(showChanges).length > 0 ? { show: showChanges } : {}),
         ...(modeChanged ? { menu_mode: menuMode } : {}),
+        ...(moduleCount ? { module_labels: moduleEdits } : {}),
         ...(linksChanged ? { links } : {}),
         ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
         ...(askChanged ? { buy_ask: buyAsk } : {}),
         ...(commandsChanged ? { commands } : {}),
+        ...(trialChanged ? { trial_always_choose: trialAlwaysChoose } : {}),
         ...(alwaysChanged ? { withdraw_always: withdrawAlways } : {}),
       };
       const saved = await api<LayoutView>('/api/admin/bot/layout', { method: 'PUT', body });
@@ -298,9 +313,15 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, trialChanged, trialAlwaysChoose, moduleCount, moduleEdits, apply]);
 
   return {
+    moduleLabels,
+    moduleCount,
+    setModuleLabel: (id: string, lang: 'ru' | 'en', value: string) => {
+      setModuleLabels((current) => ({ ...current, [id]: { ...(current[id] ?? { ru: '', en: '' }), [lang]: value } }));
+      setStatus(null);
+    },
     view,
     drafts,
     error,
@@ -321,6 +342,12 @@ export function useLayoutEditor() {
     withdrawAlways,
     alwaysChanged,
     setWithdrawAlways,
+    trialAlwaysChoose,
+    trialChanged,
+    setTrialAlwaysChoose: (on: boolean) => {
+      setChooseTrial(on);
+      setStatus(null);
+    },
     setMenuMode,
     setRows,
     resetScreen,

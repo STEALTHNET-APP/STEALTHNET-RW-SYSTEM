@@ -243,6 +243,18 @@ fn plan_brief(plan: &FulfillmentPlan) -> serde_json::Value {
     })
 }
 
+pub fn checkout_devices(
+    kind: OrderKind,
+    current: Option<&Subscription>,
+    snapshot: &TariffSnapshot,
+    extra: u32,
+) -> u32 {
+    current
+        .filter(|_| kind == OrderKind::Renewal)
+        .and_then(|sub| planned_devices(PlanKind::Renewal, sub, snapshot, extra).0)
+        .unwrap_or_else(|| snapshot.devices_included.saturating_add(extra))
+}
+
 fn planned_devices(
     kind: PlanKind,
     subscription: &Subscription,

@@ -375,6 +375,8 @@ pub struct ScreenView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LayoutView {
+    pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
+    pub module_labels: BTreeMap<String, sn_domain::connect::Text>,
     pub screens: Vec<ScreenView>,
     pub menu_mode: MenuMode,
     pub web_off: Option<&'static str>,
@@ -389,6 +391,7 @@ pub struct LayoutView {
     pub texts_en: BTreeMap<&'static str, String>,
     pub connect: ConnectView,
     pub buy: BuyView,
+    pub trial_always_choose: bool,
     pub commands: CommandsView,
     pub referral: ReferralView,
 }
@@ -420,6 +423,8 @@ pub struct ReferralView {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct LayoutUpdate {
     #[serde(default)]
+    pub module_labels: BTreeMap<String, sn_domain::connect::Text>,
+    #[serde(default)]
     pub layouts: BTreeMap<String, Option<Rows>>,
     #[serde(default)]
     pub hidden: BTreeMap<String, bool>,
@@ -433,6 +438,8 @@ pub struct LayoutUpdate {
     pub connect: Option<BotConnect>,
     #[serde(default)]
     pub buy_ask: Option<bool>,
+    #[serde(default)]
+    pub trial_always_choose: Option<bool>,
     #[serde(default)]
     pub commands: Option<bool>,
     #[serde(default)]
@@ -564,24 +571,23 @@ fn screen_view(
             .map(|slot| {
                 let own = config.buttons.get(slot.key);
                 let entry = catalog::entry(slot.key);
-                let from_modules = (slot.key == "menu.btn.modules"
-                    && !install.module_buttons.is_empty())
-                .then(|| {
-                    install
-                        .module_buttons
-                        .iter()
-                        .map(|b| b.button.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                });
+                let label = |language: &Content| {
+                    if slot.key == "menu.btn.modules" && !install.module_buttons.is_empty() {
+                        install
+                            .module_buttons
+                            .iter()
+                            .map(|b| language.module_label(&b.module, &b.button))
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    } else {
+                        slot_label(language, install, slot.key)
+                    }
+                };
                 SlotView {
                     key: slot.key,
                     label: entry.map(|e| e.label).unwrap_or(slot.key),
-                    text: from_modules
-                        .clone()
-                        .unwrap_or_else(|| slot_label(plain, install, slot.key)),
-                    text_en: from_modules
-                        .unwrap_or_else(|| slot_label(plain_en, install, slot.key)),
+                    text: label(plain),
+                    text_en: label(plain_en),
                     audience: slot.audience,
                     show: content.audience(screen, slot.key),
                     when: slot.when,
@@ -632,6 +638,8 @@ impl<'a> BotLayoutOps<'a> {
         let plain_en = plain.clone().in_locale(Locale::En);
         let english = content.clone().in_locale(Locale::En);
         Ok(LayoutView {
+            module_buttons: install.module_buttons.clone(),
+            module_labels: content.config().module_labels.clone(),
             screens: Screen::ALL
                 .into_iter()
                 .map(|screen| screen_view(screen, content, &plain, &plain_en, &install))
@@ -654,6 +662,7 @@ impl<'a> BotLayoutOps<'a> {
                 .map(|key| (key, english.template(key).to_string()))
                 .collect(),
             connect: self.services.bot_connect().view(),
+            trial_always_choose: content.trial_always_choose(),
             buy: BuyView {
                 ask: content.buy_ask(),
                 off: (!install.multi).then_some(
@@ -695,6 +704,28 @@ impl<'a> BotLayoutOps<'a> {
         let mut added = Vec::new();
         let mut changed = Vec::new();
         let mut removed = Vec::new();
+        if !update.module_labels.is_empty() {
+            let buttons = self.services.ext_modules().bot_buttons().await?;
+            let clean = |label: &str| {
+                catalog::clean_label("menu.btn.modules", label)
+                    .map(Option::unwrap_or_default)
+                    .map_err(|p| invalid(p.message))
+            };
+            for (id, labels) in &update.module_labels {
+                if !buttons.iter().any(|b| &b.module == id) {
+                    return Err(invalid("Кнопка модуля недоступна. Обновите страницу"));
+                }
+                let labels = sn_domain::connect::Text {
+                    ru: clean(&labels.ru)?,
+                    en: clean(&labels.en)?,
+                };
+                if labels.is_empty() {
+                    next.module_labels.remove(id);
+                } else {
+                    next.module_labels.insert(id.clone(), labels);
+                }
+            }
+        }
         if let Some(links) = &update.links {
             let links = layout::clean_links(links).map_err(invalid)?;
             for link in &links {
@@ -813,6 +844,9 @@ impl<'a> BotLayoutOps<'a> {
             }
             next.connect = connect;
         }
+        if let Some(on) = update.trial_always_choose {
+            next.trial_always_choose = on;
+        }
         if let Some(ask) = update.buy_ask {
             next.buy_ask = ask;
         }
@@ -831,6 +865,9 @@ impl<'a> BotLayoutOps<'a> {
             "hidden": hidden,
             "shown": shown,
         });
+        if next.module_labels != current.module_labels {
+            details["module_labels"] = json!(update.module_labels.keys().collect::<Vec<_>>());
+        }
         if let Some(mode) = mode {
             details["menu_mode"] = json!(mode);
         }
@@ -842,6 +879,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.connect.apps != current.connect.apps {
             details["bot_connect_apps"] = json!(next.connect.apps);
+        }
+        if next.trial_always_choose != current.trial_always_choose {
+            details["bot_trial_always_choose"] = json!(next.trial_always_choose);
         }
         if next.buy_ask != current.buy_ask {
             details["bot_buy_ask"] = json!(next.buy_ask);

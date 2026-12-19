@@ -1,8 +1,9 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
+import { ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { useAccept, type ConsentAsk } from '../lib/consent';
 import { documentTitle, documentUrl } from '../lib/documents';
-import { t } from '../lib/i18n';
+import { lang, t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import type { Site, SiteDocument } from '../lib/types';
 
@@ -43,12 +44,30 @@ export function ConsentGate({ site, ask, reload, onLogout }: { site: Site; ask: 
   );
 }
 
-export function ConsentTick({ documents, on, onChange }: { documents: SiteDocument[]; on: boolean; onChange: (on: boolean) => void }) {
+type TickProps = {
+  documents: SiteDocument[];
+  on: boolean;
+  onChange: (on: boolean) => void;
+  text?: string;
+  required?: boolean;
+  disabled?: boolean;
+  invalid?: boolean;
+};
+
+export function ConsentTick({ documents, on, onChange, text, required, disabled, invalid }: TickProps) {
   return (
     <label className="cb-consent-tick">
-      <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
+      <input
+        type="checkbox"
+        checked={on}
+        required={required}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        onChange={(event) => onChange(event.target.checked)}
+      />
       <span>
-        {t('Принимаю документы:')}{' '}
+        {required === false ? <span className="cb-small cb-muted">{t('Необязательно')}. </span> : null}
+        {text || t('Принимаю документы:')}{' '}
         {documents.map((doc, index) => (
           <Fragment key={doc.url}>
             {index ? ', ' : ''}
@@ -60,4 +79,60 @@ export function ConsentTick({ documents, on, onChange }: { documents: SiteDocume
       </span>
     </label>
   );
+}
+
+const PAYMENT_REFUSALS = ['consent.payment_required', 'consent.payment_changed'];
+
+export function usePaymentConsent(site: Site) {
+  const prompts = site.payment_consents ?? [];
+  const [accepted, setAccepted] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const missing = prompts.filter((prompt) => prompt.required && !accepted.includes(prompt.version));
+  const checked = prompts.filter((prompt) => accepted.includes(prompt.version));
+  const toggle = (version: string, on: boolean) => {
+    setAccepted((current) => (on ? [...current, version] : current.filter((v) => v !== version)));
+    setError(null);
+  };
+  return {
+    take: (): string[] | undefined | false => {
+      if (missing.length) {
+        setError(missing.length > 1 ? t('Чтобы оплатить, отметьте обязательные галочки') : t('Чтобы оплатить, отметьте обязательную галочку'));
+        return false;
+      }
+      return checked.length ? checked.map((prompt) => prompt.version) : undefined;
+    },
+    reset: () => {
+      setAccepted([]);
+      setError(null);
+    },
+    refused: (err: unknown): boolean => {
+      if (!(err instanceof ApiError) || !PAYMENT_REFUSALS.includes(err.code)) {
+        return false;
+      }
+      setError(err.message);
+      return true;
+    },
+    tick: (busy: boolean) =>
+      prompts.length ? (
+        <div className="cb-pay-consent">
+          {prompts.map((prompt) => (
+            <ConsentTick
+              key={prompt.version}
+              documents={prompt.documents}
+              text={lang() === 'en' ? prompt.text_en : prompt.text}
+              required={prompt.required}
+              disabled={busy}
+              invalid={error !== null && missing.includes(prompt)}
+              on={accepted.includes(prompt.version)}
+              onChange={(on) => toggle(prompt.version, on)}
+            />
+          ))}
+          {error ? (
+            <p className="cb-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : null,
+  };
 }
