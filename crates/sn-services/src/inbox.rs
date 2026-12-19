@@ -3253,13 +3253,24 @@ impl<'a> PaymentInbox<'a> {
                         serde_json::Value::String(token),
                     );
                 }
-                let email = tx
+                let mut email = tx
                     .clients()
                     .identities(payment.client_id)
                     .await?
                     .into_iter()
                     .find(|i| i.kind == sn_domain::client::IdentityKind::Email)
                     .map(|i| i.value);
+                if email.is_none() && provider.receipt_optional(&config) {
+                    email = match tx
+                        .clients()
+                        .receipt_email(payment.client_id)
+                        .await?
+                        .filter(|e| sn_domain::client::deliverable_email(e))
+                    {
+                        Some(receipt) => Some(receipt),
+                        None => Some(sn_payments::stand_in::email(payment.public_id)),
+                    };
+                }
                 let description =
                     crate::checkout::describe(&self.services.settings().brand_name, &order.quote);
                 let outcome = provider

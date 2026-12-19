@@ -405,6 +405,7 @@ export function MiniPlans() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
           method: chosen.method ?? undefined,
@@ -568,7 +569,7 @@ export function MiniPlans() {
             ) : null}
           </div>
         ) : null}
-        {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
+        {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
         {problem && catalog ? <p className="mn-error">{problem}</p> : null}
         {status ? (
           <p role="status" className="mn-note">

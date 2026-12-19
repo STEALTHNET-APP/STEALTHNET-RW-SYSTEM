@@ -279,12 +279,20 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.email_ask" => {
             "{provider} needs an email for this payment: the receipt and payment emails will go there. Send it in one message."
         }
+        "buy.receipt_ask" => {
+            "💬 Would you like a payment receipt?\n\nYou will need to enter your email address for it."
+        }
+        "buy.receipt_email_ask" => {
+            "Send your email in one message: the payment receipt will go there."
+        }
         "buy.email_change_ask" => "Send the new email in one message: receipts will go there.",
         "buy.email_invalid" => {
             "The email seems to have a typo. Send an address like name@example.com."
         }
         "buy.email_line" => "The receipt will go to {email}",
         "buy.btn.email_change" => "Change email",
+        "buy.btn.receipt_no" => "❌ no receipt needed",
+        "buy.btn.receipt_yes" => "✅ yes",
         "buy.btn.back_to_payment" => "Back to checkout",
         "buy.btn.promo_other" => "Try another",
         "buy.btn.no_promo" => "No promo code",

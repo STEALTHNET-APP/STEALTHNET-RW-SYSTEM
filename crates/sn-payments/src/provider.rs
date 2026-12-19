@@ -766,6 +766,10 @@ pub trait PaymentProvider: Send + Sync + 'static {
         false
     }
 
+    fn receipt_optional(&self, _config: &ProviderConfig) -> bool {
+        false
+    }
+
     async fn cancel_renewal(
         &self,
         _config: &ProviderConfig,

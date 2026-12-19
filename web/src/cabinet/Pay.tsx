@@ -517,6 +517,7 @@ export function Pay() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
           method: chosen.method ?? undefined,
@@ -859,7 +860,7 @@ export function Pay() {
                   {error}
                 </p>
               ) : null}
-              {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
+              {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
               {blocked ? (
                 supportTickets(site) ? (
                   <Link className="cb-main big" to="/cabinet/help">

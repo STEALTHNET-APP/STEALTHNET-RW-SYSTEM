@@ -163,7 +163,7 @@ export function TopUpPage() {
     try {
       const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/topup', {
         method: 'POST',
-        body: { email: email ?? undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
+        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
       });
       if (res.type === 'redirect') {
         try {
@@ -360,7 +360,7 @@ export function TopUpPage() {
                 {error}
               </p>
             ) : null}
-            {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
+            {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
             <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !sum || !chosen}>
               {busy ? t('Открываем оплату…') : sum ? t('Пополнить на {amount}', { amount: sum }) : t('Пополнить')}
             </button>

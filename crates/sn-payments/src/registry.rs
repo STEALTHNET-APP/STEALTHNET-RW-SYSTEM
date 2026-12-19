@@ -59,6 +59,8 @@ pub struct CheckoutMethod {
     pub unavailable: Option<Unavailable>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_email: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub receipt_optional: bool,
 }
 
 pub fn plain_methods(methods: Vec<CheckoutMethod>) -> Vec<CheckoutMethod> {
@@ -445,6 +447,7 @@ impl ProviderRegistry {
                             {
                                 continue;
                             }
+                            let needs_email = provider.needs_email(config, Some(method.code));
                             methods.push(CheckoutMethod {
                                 provider: provider.id(),
                                 method: Some(method.code.to_string()),
@@ -453,7 +456,8 @@ impl ProviderRegistry {
                                 hint: crate::english::shown(method.hint),
                                 amount: Some(ctx.total.into()),
                                 unavailable: None,
-                                needs_email: provider.needs_email(config, Some(method.code)),
+                                needs_email,
+                                receipt_optional: needs_email && provider.receipt_optional(config),
                             });
                         }
                         continue;
@@ -484,12 +488,14 @@ impl ProviderRegistry {
                         amount: Some(ctx.total.into()),
                         unavailable,
                         needs_email: false,
+                        receipt_optional: false,
                     });
                     continue;
                 }
             };
-            let needs_email = provider.kind() == ProviderKind::External
-                && provider.needs_email(state.map_or(&empty, |state| &state.config), None);
+            let config = state.map_or(&empty, |state| &state.config);
+            let needs_email =
+                provider.kind() == ProviderKind::External && provider.needs_email(config, None);
             methods.push(CheckoutMethod {
                 provider: provider.id(),
                 method: None,
@@ -499,6 +505,7 @@ impl ProviderRegistry {
                 amount,
                 unavailable,
                 needs_email,
+                receipt_optional: needs_email && provider.receipt_optional(config),
             });
         }
         methods.extend(balance_method);

@@ -40,6 +40,8 @@ pub struct TopUpMethod {
     pub bonus: Option<MethodBonus>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_email: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub receipt_optional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -121,6 +123,7 @@ impl Checkout<'_> {
                         .map(|terms| MethodBonus::of(terms, currency)),
                     provider: method.provider,
                     needs_email: method.needs_email,
+                    receipt_optional: method.receipt_optional,
                     method: method.method,
                     title: method.title,
                     hint: method.hint,

@@ -41,7 +41,7 @@ export type ClientBonus = { kind: BonusKind; amount: Amount; created_at: string 
 
 export type PaymentsPage = { items: ClientPayment[]; next: string | null; bonuses?: ClientBonus[] };
 
-export type TopUpMethod = { provider: string; method: string | null; title: string; hint: string; amounts?: Money[]; bonus?: { percent: number; min?: Money; max?: Money }; needs_email?: boolean };
+export type TopUpMethod = { provider: string; method: string | null; title: string; hint: string; amounts?: Money[]; bonus?: { percent: number; min?: Money; max?: Money }; needs_email?: boolean; receipt_optional?: boolean };
 
 export type TopUpOptions = {
   currency: Currency;

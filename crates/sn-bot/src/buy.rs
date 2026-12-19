@@ -29,7 +29,7 @@ use sn_payments::Unavailable;
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{
     CartRequest, CategoryFull, Channel, CheckoutRequest, CheckoutResult, CurrentSubscription,
-    TariffOffer,
+    ReceiptStep, TariffOffer,
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
 use sn_services::purchase_steps::PurchaseStep;
@@ -43,6 +43,8 @@ use uuid::Uuid;
 const ALL_TARIFFS: &str = "all:";
 const RENEW_LIST: &str = "renew";
 pub const RENEW: &str = "buy:renew";
+pub(crate) const RECEIPT_NO: &str = "rcn";
+pub(crate) const RECEIPT_YES: &str = "rcy";
 
 fn mark(turn: &Turn<'_>, client: &Client, step: PurchaseStep, tariff: Option<TariffId>) {
     turn.services()
@@ -2171,17 +2173,34 @@ pub(crate) async fn receipt_gate(
     back: &str,
 ) -> Result<Option<Screen>, BotError> {
     let services = turn.services().clone();
-    if !services
+    let step = services
         .checkout()
-        .email_needed(client.id, provider, method)
-        .await?
-    {
+        .receipt_step(client.id, provider, method)
+        .await?;
+    if step == ReceiptStep::Ready || (step == ReceiptStep::Choice && turn.no_receipt) {
         return Ok(None);
     }
     turn.session.receipt_resume = turn.data.clone();
     turn.session.receipt_back = Some(back.to_string());
-    turn.session.wait_for(Awaiting::ReceiptEmail);
     let content = turn.content();
+    if step == ReceiptStep::Choice {
+        return Ok(Some(
+            Screen::new(ui::text(&content, "buy.receipt_ask", &[]))
+                .keyboard(
+                    Keyboard::new()
+                        .push(ui::button(&content, "buy.btn.receipt_no", &[], RECEIPT_NO))
+                        .push(ui::button(
+                            &content,
+                            "buy.btn.receipt_yes",
+                            &[],
+                            RECEIPT_YES,
+                        ))
+                        .push(ui::back(&content, back.to_string())),
+                )
+                .section(Section::Buy),
+        ));
+    }
+    turn.session.wait_for(Awaiting::ReceiptEmail);
     let title = services
         .payments()
         .get(provider)
@@ -2233,6 +2252,29 @@ pub async fn receipt_email_entered(
     }
 }
 
+pub async fn receipt_yes(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    let Some(resume) = turn.session.receipt_resume.clone() else {
+        return crate::handler::main_menu(turn.ctx, client).await;
+    };
+    turn.session.receipt_back = Some(resume.clone());
+    turn.session.wait_for(Awaiting::ReceiptEmail);
+    let content = turn.content();
+    Ok(
+        Screen::new(ui::text(&content, "buy.receipt_email_ask", &[]))
+            .keyboard(Keyboard::new().push(ui::cancel(&content, resume)))
+            .section(Section::Buy),
+    )
+}
+
+pub async fn receipt_no(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> {
+    turn.session.receipt_back = None;
+    let Some(resume) = turn.session.receipt_resume.take() else {
+        return crate::handler::main_menu(turn.ctx, client).await;
+    };
+    turn.no_receipt = true;
+    crate::handler::apart(|| crate::handler::callback(turn, client, &resume)).await
+}
+
 pub async fn change_receipt_email(
     turn: &mut Turn<'_>,
     _client: &Client,
@@ -2265,6 +2307,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
     let term = period_term(&services, &cart).await;
     let result = services
         .checkout()
+        .no_receipt(turn.no_receipt)
         .start(
             client.id,
             &CheckoutRequest {

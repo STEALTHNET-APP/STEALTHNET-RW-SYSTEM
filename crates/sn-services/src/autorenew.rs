@@ -898,9 +898,17 @@ impl<'a> AutoRenew<'a> {
         &self,
         payment: &Payment,
         order: &Order,
-        client: ClientRef,
+        mut client: ClientRef,
     ) -> InvoiceRequest {
         let settings = self.services.settings();
+        let registry = self.services.payments();
+        if client.email.is_none()
+            && registry
+                .get(payment.provider.as_str())
+                .is_some_and(|provider| provider.receipt_optional(&registry.config(provider.id())))
+        {
+            client.email = Some(sn_payments::stand_in::email(payment.public_id));
+        }
         let public_url = settings
             .public_url
             .as_deref()

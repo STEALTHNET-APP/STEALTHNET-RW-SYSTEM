@@ -915,6 +915,7 @@ pub async fn topup_start(
         .unwrap_or(asked);
     match services
         .checkout()
+        .no_receipt(turn.no_receipt)
         .topup(client.id, amount, provider, method, Channel::Bot)
         .await
     {

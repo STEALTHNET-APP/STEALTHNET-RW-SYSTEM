@@ -346,6 +346,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
     let c = &*content;
     let result = services
         .checkout()
+        .no_receipt(turn.no_receipt)
         .start_item(
             client.id,
             &ItemCheckoutRequest {

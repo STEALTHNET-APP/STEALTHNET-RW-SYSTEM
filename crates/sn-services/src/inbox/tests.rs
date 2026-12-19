@@ -33,6 +33,7 @@ mod holds;
 mod journal;
 mod notices;
 mod polling;
+mod receipt;
 mod refund_cut;
 mod resume;
 mod tribute;

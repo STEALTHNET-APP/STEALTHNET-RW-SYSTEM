@@ -454,6 +454,7 @@ export function GiftsPage() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          no_receipt: receipt.declined(chosen) || undefined,
           item: giftItem(offer.tariff.id, periodOffer.period_id),
           provider: chosen.provider,
           method: chosen.method ?? undefined,
@@ -617,7 +618,7 @@ export function GiftsPage() {
                       {error ?? quoteError}
                     </p>
                   ) : null}
-                  {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} /> : null}
+                  {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
                   <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || blocked || !chosen || !q}>
                     {busy ? t('Открываем оплату…') : t('Оплатить подарок {amount}', { amount: totalText })}
                   </button>

@@ -66,6 +66,8 @@ mod promo_tests;
 #[cfg(test)]
 mod promotion_tests;
 #[cfg(test)]
+mod receipt_tests;
+#[cfg(test)]
 mod single_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
@@ -1008,13 +1010,29 @@ pub(crate) fn trial_snapshot(variant: &TrialVariant) -> TariffSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptStep {
+    Ready,
+    Email,
+    Choice,
+}
+
 pub struct Checkout<'a> {
     services: &'a Services,
+    no_receipt: bool,
 }
 
 impl<'a> Checkout<'a> {
     pub fn new(services: &'a Services) -> Self {
-        Checkout { services }
+        Checkout {
+            services,
+            no_receipt: false,
+        }
+    }
+
+    pub fn no_receipt(mut self, declined: bool) -> Self {
+        self.no_receipt = declined;
+        self
     }
 
     pub async fn catalog(&self) -> ServiceResult<Vec<TariffOffer>> {
@@ -1369,14 +1387,30 @@ impl<'a> Checkout<'a> {
         provider: &str,
         method: Option<&str>,
     ) -> ServiceResult<bool> {
+        Ok(self.receipt_step(client_id, provider, method).await? != ReceiptStep::Ready)
+    }
+
+    pub async fn receipt_step(
+        &self,
+        client_id: ClientId,
+        provider: &str,
+        method: Option<&str>,
+    ) -> ServiceResult<ReceiptStep> {
         let registry = self.services.payments();
         let Some(found) = registry.get(provider) else {
-            return Ok(false);
+            return Ok(ReceiptStep::Ready);
         };
-        if !found.needs_email(&registry.config(found.id()), method) {
-            return Ok(false);
+        let config = registry.config(found.id());
+        if !found.needs_email(&config, method)
+            || self.billing_email(client_id).await?.shown().is_some()
+        {
+            return Ok(ReceiptStep::Ready);
         }
-        Ok(self.billing_email(client_id).await?.shown().is_none())
+        if found.receipt_optional(&config) {
+            Ok(ReceiptStep::Choice)
+        } else {
+            Ok(ReceiptStep::Email)
+        }
     }
 
     pub async fn quote(&self, client_id: ClientId, cart: &CartRequest) -> ServiceResult<QuoteView> {
@@ -2264,7 +2298,13 @@ impl<'a> Checkout<'a> {
                 )
                 .await?;
         }
-        let client_ref = client_ref(&mut tx, client).await?;
+        let mut client_ref = client_ref(&mut tx, client).await?;
+        if self.no_receipt
+            && client_ref.email.is_none()
+            && provider.receipt_optional(&self.services.payments().config(provider.id()))
+        {
+            client_ref.email = Some(sn_payments::stand_in::email(payment.public_id));
+        }
         let save_payment_method = provider.supports_recurring()
             && settings.autorenew.use_saved_card
             && matches!(

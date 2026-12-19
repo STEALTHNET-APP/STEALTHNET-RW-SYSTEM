@@ -135,7 +135,7 @@ export function MiniAddons() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       setBills((list) => [...list, { id: res.payment_id, done: doneText(choice) }]);
       followPayment(res.payment_id, res.type === 'completed');
@@ -332,7 +332,7 @@ export function MiniAddons() {
               </p>
             ) : null}
           </div>
-          {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
+          {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
           {stage === 'late' ? (
             <button type="button" className="mn-main mn-paybtn press" onClick={() => toHome(null)}>
               {t('На главную')}

@@ -3,7 +3,7 @@ use sn_domain::client::NewIdentity;
 use sn_domain::payment::providers;
 use sn_domain::settings::{keys, secret_keys};
 use sn_domain::tariff::Tariff;
-use sn_payments::providers::{Balance, Lava};
+use sn_payments::providers::{Balance, Lava, YooKassa};
 use std::sync::atomic::{AtomicU32, Ordering};
 use wiremock::matchers::path;
 use wiremock::{Request, Respond};
@@ -418,6 +418,17 @@ async fn юkassa_спрашивает_почту_только_с_чеками() 
     assert!(!needed(&services).await, "без чеков почта не нужна");
     set(serde_json::json!({"shop_id": "504367", "vat_code": "1"})).await;
     assert!(needed(&services).await, "с чеками без почты спрашиваем");
+    set(serde_json::json!({"shop_id": "504367", "vat_code": "1", "receipt_optional": true})).await;
+    assert_eq!(
+        services
+            .checkout()
+            .receipt_step(client.id, providers::YOOKASSA, Some("bank_card"))
+            .await
+            .unwrap(),
+        sn_services::checkout::ReceiptStep::Choice,
+        "адрес панели для вопроса о чеке не нужен"
+    );
+    assert!(needed(&services).await);
     services
         .clients()
         .set_receipt_email(client.id, "kassa@example.com", sn_services::Actor::System)
@@ -478,5 +489,315 @@ async fn служебная_почта_старой_панели_не_уходи
         receipt_of(&services, chat).await.as_deref(),
         Some("anna@example.com")
     );
+    db.cleanup().await;
+}
+
+const KASSA_PAY: &str = "pay:yookassa:bank_card";
+
+struct Payments(AtomicU32);
+
+impl Respond for Payments {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let n = self.0.fetch_add(1, Ordering::SeqCst);
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": format!("2f3c9a1e-000f-5000-8000-{n:012}"),
+            "status": "pending",
+            "confirmation": {
+                "type": "redirect",
+                "confirmation_url": format!("https://pay.example.com/checkout/{n}")
+            }
+        }))
+    }
+}
+
+async fn kassa_api() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/payments"))
+        .respond_with(Payments(AtomicU32::new(1)))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn payments(kassa: &MockServer) -> Vec<serde_json::Value> {
+    kassa
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.url.path() == "/v3/payments")
+        .filter_map(|r| serde_json::from_slice(&r.body).ok())
+        .collect()
+}
+
+fn customer(payment: &serde_json::Value) -> Option<&str> {
+    payment["receipt"]["customer"]["email"].as_str()
+}
+
+async fn kassa_bot(
+    kassa: &MockServer,
+    asks: bool,
+) -> Option<(TestDb, Services, MockServer, BotCtx)> {
+    let db = test_store().await?;
+    let services = Services::new(ServiceDeps {
+        store: db.store.clone(),
+        payments: Arc::new(ProviderRegistry::new(vec![
+            Arc::new(YooKassa::with_api_base(kassa.uri())),
+            Arc::new(Lava::with_api_base(kassa.uri())),
+            Arc::new(Balance),
+        ])),
+        modules: Arc::new(ModuleRegistry::new(catalog::all()).unwrap()),
+        secrets: Some(SecretBox::from_base64(&SecretBox::generate_key_base64()).unwrap()),
+        clock: Arc::new(SystemClock),
+        env: EnvFallbacks {
+            bot_token: Some(TOKEN.into()),
+            ..EnvFallbacks::default()
+        },
+    });
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        for (key, value) in [
+            (
+                keys::PUBLIC_URL.to_string(),
+                serde_json::json!("https://panel.example.com"),
+            ),
+            (keys::CURRENCY.to_string(), serde_json::json!("RUB")),
+            (
+                keys::provider(providers::YOOKASSA),
+                serde_json::json!({
+                    "enabled": true,
+                    "config": {"shop_id": "504367", "vat_code": "1", "receipt_optional": asks},
+                    "methods": [{"code": "bank_card"}]
+                }),
+            ),
+            (
+                keys::provider(providers::LAVA),
+                serde_json::json!({
+                    "enabled": true,
+                    "config": {"offer_id": OFFER},
+                    "methods": [{"code": "card"}]
+                }),
+            ),
+        ] {
+            conn.settings().set(&key, &value, None).await.unwrap();
+        }
+        for (provider, field, value) in [
+            (providers::YOOKASSA, "secret_key", "test_secret_key"),
+            (providers::LAVA, "api_key", "lava-api-key"),
+            (providers::LAVA, "webhook_key", "lava-webhook-key-123"),
+        ] {
+            sn_services::settings::write_secret(
+                &mut conn,
+                services.secrets(),
+                &secret_keys::provider(provider, field),
+                Some(value),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+    }
+    services.reload().await.unwrap();
+    let remna = Arc::new(sn_remnawave::fake::FakeRemnawave::new());
+    remna.set_squads(vec![sn_remnawave::InternalSquad {
+        uuid: uuid::Uuid::from_u128(1),
+        name: "Германия".into(),
+        view_position: 0,
+        info: sn_remnawave::SquadInfo::default(),
+        inbounds: Vec::new(),
+    }]);
+    services.set_remna(Some(remna));
+    let server = telegram().await;
+    let ctx = BotCtx {
+        services: services.clone(),
+        api: Arc::new(TelegramApi::new(&server.uri(), TOKEN, None)),
+        username: Some("stealth_test_bot".into()),
+    };
+    Some((db, services, server, ctx))
+}
+
+async fn again(ctx: &BotCtx, chat: i64, tariff: &Tariff, from: i64) {
+    handle_update(ctx, callback_update(from, chat, "buy")).await;
+    handle_update(
+        ctx,
+        callback_update(from + 1, chat, &format!("t:{}", tariff.id)),
+    )
+    .await;
+    handle_update(
+        ctx,
+        callback_update(from + 2, chat, &format!("p:{}", tariff.periods[0].id)),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn юkassa_без_вопроса_о_чеке_просит_почту_как_раньше() {
+    let kassa = kassa_api().await;
+    let Some((db, services, server, ctx)) = kassa_bot(&kassa, false).await else {
+        return;
+    };
+    let tariff = standard(&db).await;
+    let chat = 7111;
+    to_summary(&ctx, chat, &tariff, 1).await;
+    handle_update(&ctx, callback_update(5, chat, KASSA_PAY)).await;
+    let ask = last_text(&server).await;
+    assert!(ask.contains("Для оплаты через ЮKassa нужна почта"), "{ask}");
+    assert!(!ask.contains("Хотите получить чек"), "{ask}");
+    assert_eq!(last_buttons(&server).await, vec!["sum".to_string()]);
+    assert_eq!(waiting(&services, chat).await, Some(Awaiting::ReceiptEmail));
+    assert!(payments(&kassa).await.is_empty());
+
+    handle_update(&ctx, text_update(6, chat, "anna@example.com")).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 1, "{}", last_text(&server).await);
+    assert_eq!(customer(&sent[0]), Some("anna@example.com"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn отказ_от_чека_оплачивает_со_служебным_адресом_и_в_следующий_раз_спрашивает_снова() {
+    let kassa = kassa_api().await;
+    let Some((db, services, server, ctx)) = kassa_bot(&kassa, true).await else {
+        return;
+    };
+    let tariff = standard(&db).await;
+    let chat = 7112;
+    to_summary(&ctx, chat, &tariff, 1).await;
+    handle_update(&ctx, callback_update(5, chat, KASSA_PAY)).await;
+    let ask = last_text(&server).await;
+    assert!(ask.contains("💬 Хотите получить чек об оплате?"), "{ask}");
+    assert!(
+        ask.contains("Для этого необходимо будет указать ваш адрес электронной почты."),
+        "{ask}"
+    );
+    assert_eq!(
+        last_buttons(&server).await,
+        vec!["rcn".to_string(), "rcy".to_string(), "sum".to_string()]
+    );
+    assert_eq!(waiting(&services, chat).await, None);
+    assert!(
+        payments(&kassa).await.is_empty(),
+        "до ответа счёт не выставляется"
+    );
+
+    handle_update(&ctx, callback_update(6, chat, "rcn")).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 1, "{}", last_text(&server).await);
+    let first = customer(&sent[0]).unwrap().to_string();
+    assert!(sn_payments::stand_in::is_stand_in(&first), "{first}");
+    assert_eq!(sent[0]["amount"]["value"], "199.00");
+    assert_eq!(receipt_of(&services, chat).await, None);
+    assert_eq!(waiting(&services, chat).await, None);
+
+    handle_update(&ctx, callback_update(7, chat, "rcn")).await;
+    assert_eq!(
+        payments(&kassa).await.len(),
+        1,
+        "старая кнопка второй счёт не выставляет"
+    );
+
+    again(&ctx, chat, &tariff, 8).await;
+    handle_update(&ctx, callback_update(11, chat, KASSA_PAY)).await;
+    assert!(
+        last_text(&server).await.contains("Хотите получить чек"),
+        "при следующей оплате вопрос снова"
+    );
+    handle_update(&ctx, callback_update(12, chat, "rcn")).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 2);
+    let second = customer(&sent[1]).unwrap();
+    assert!(sn_payments::stand_in::is_stand_in(second), "{second}");
+    assert_ne!(second, first, "у каждого счёта свой адрес");
+    assert_eq!(receipt_of(&services, chat).await, None);
+
+    again(&ctx, chat, &tariff, 13).await;
+    handle_update(&ctx, callback_update(16, chat, "pay:lava:card")).await;
+    let ask = last_text(&server).await;
+    assert!(
+        ask.contains("Для оплаты через Lava.top нужна почта"),
+        "у других способов всё как раньше: {ask}"
+    );
+    assert_eq!(waiting(&services, chat).await, Some(Awaiting::ReceiptEmail));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn согласие_на_чек_просит_почту_сохраняет_её_и_больше_не_спрашивает() {
+    let kassa = kassa_api().await;
+    let Some((db, services, server, ctx)) = kassa_bot(&kassa, true).await else {
+        return;
+    };
+    let tariff = standard(&db).await;
+    let chat = 7113;
+    to_summary(&ctx, chat, &tariff, 1).await;
+    handle_update(&ctx, callback_update(5, chat, KASSA_PAY)).await;
+    handle_update(&ctx, callback_update(6, chat, "rcy")).await;
+    assert!(
+        last_text(&server)
+            .await
+            .contains("Пришлите почту одним сообщением: на неё придёт чек об оплате.")
+    );
+    assert_eq!(last_buttons(&server).await, vec![KASSA_PAY.to_string()]);
+    assert_eq!(waiting(&services, chat).await, Some(Awaiting::ReceiptEmail));
+    assert!(payments(&kassa).await.is_empty());
+
+    handle_update(&ctx, callback_update(7, chat, KASSA_PAY)).await;
+    assert!(
+        last_text(&server).await.contains("Хотите получить чек"),
+        "отмена возвращает к вопросу"
+    );
+    assert_eq!(waiting(&services, chat).await, None);
+
+    handle_update(&ctx, callback_update(8, chat, "rcy")).await;
+    handle_update(&ctx, text_update(9, chat, "почта@")).await;
+    assert!(last_text(&server).await.contains("опечатка"));
+    assert_eq!(last_buttons(&server).await, vec![KASSA_PAY.to_string()]);
+    assert!(payments(&kassa).await.is_empty());
+
+    handle_update(&ctx, text_update(10, chat, " Anna@Example.com ")).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 1, "{}", last_text(&server).await);
+    assert_eq!(customer(&sent[0]), Some("anna@example.com"));
+    assert_eq!(
+        receipt_of(&services, chat).await.as_deref(),
+        Some("anna@example.com")
+    );
+    assert_eq!(waiting(&services, chat).await, None);
+
+    again(&ctx, chat, &tariff, 11).await;
+    handle_update(&ctx, callback_update(14, chat, KASSA_PAY)).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 2, "второй раз не спрашивает");
+    assert_eq!(customer(&sent[1]), Some("anna@example.com"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn с_почтой_входа_юkassa_не_спрашивает_про_чек() {
+    let kassa = kassa_api().await;
+    let Some((db, services, server, ctx)) = kassa_bot(&kassa, true).await else {
+        return;
+    };
+    let tariff = standard(&db).await;
+    let chat = 7114;
+    handle_update(&ctx, text_update(1, chat, "/start")).await;
+    let client = client_of(&services, chat).await.unwrap();
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.clients()
+            .add_identity(
+                client.id,
+                &NewIdentity::new(IdentityKind::Email, "login@example.com", true).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    again(&ctx, chat, &tariff, 2).await;
+    handle_update(&ctx, callback_update(5, chat, KASSA_PAY)).await;
+    let sent = payments(&kassa).await;
+    assert_eq!(sent.len(), 1, "{}", last_text(&server).await);
+    assert_eq!(customer(&sent[0]), Some("login@example.com"));
+    assert_eq!(waiting(&services, chat).await, None);
     db.cleanup().await;
 }

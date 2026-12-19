@@ -2928,6 +2928,23 @@ a.cb-card[id] {
   border-color: var(--bad);
 }
 
+.cb-receipt-ask {
+  gap: 10px;
+}
+
+.cb-receipt-ask > .cb-small {
+  margin-top: -6px;
+}
+
+.cb-receipt-choice {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.cb-receipt-choice .cb-method {
+  min-height: 48px;
+}
+
 .cb-desc {
   max-width: 68ch;
   color: var(--ink-2);

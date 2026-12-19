@@ -21,6 +21,7 @@ const PAGE: &str = "page";
 const BANK_CARD: &str = "bank_card";
 const SBER_LOAN: &str = "sber_loan";
 const DESCRIPTION: &str = "description";
+const RECEIPT_OPTIONAL: &str = "receipt_optional";
 const DESCRIPTION_MAX: usize = 128;
 const METHODS: [PayMethod; 7] = [
     PayMethod::new(PAGE, "Все способы", "Выбор способа на странице ЮKassa"),
@@ -481,6 +482,10 @@ impl PaymentProvider for YooKassa {
         matches!(code(config, "vat_code", VAT_CODES), Ok(Some(_)))
     }
 
+    fn receipt_optional(&self, config: &ProviderConfig) -> bool {
+        config.flag(RECEIPT_OPTIONAL) && self.needs_email(config, None)
+    }
+
     fn id(&self) -> &'static str {
         providers::YOOKASSA
     }
@@ -539,6 +544,11 @@ impl PaymentProvider for YooKassa {
                 "vat_code",
                 "Ставка НДС",
                 "Код ставки для чеков 54-ФЗ; пусто — без чека",
+            ),
+            SettingField::flag(
+                RECEIPT_OPTIONAL,
+                "Спрашивать, нужен ли чек",
+                "Клиенту без почты перед оплатой задаётся вопрос, нужен ли чек. Не нужен — оплата без почты: в ЮKassa уйдёт случайный адрес на gmail.com, mail.ru или ya.ru, клиенту он не сохраняется, при следующей оплате вопрос будет снова. Работает, когда задана «Ставка НДС»",
             ),
             SettingField::text(
                 DESCRIPTION,

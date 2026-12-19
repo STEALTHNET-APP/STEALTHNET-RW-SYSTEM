@@ -158,6 +158,7 @@ export type CheckoutMethod = {
   amount: { minor?: number; currency?: Currency; stars?: number } | number | null;
   unavailable: null | { type: 'insufficient_balance'; balance: Money; missing: Money } | { type: 'no_stars_price' };
   needs_email?: boolean;
+  receipt_optional?: boolean;
 };
 
 export type Quote = {

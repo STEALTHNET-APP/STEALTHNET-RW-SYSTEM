@@ -772,6 +772,8 @@ struct CheckoutBody {
     return_url: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    #[serde(default)]
+    no_receipt: bool,
 }
 
 async fn keep_receipt_email(
@@ -813,6 +815,7 @@ async fn checkout(
         Some(body.cart.tariff_id),
     );
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
+    let no_receipt = body.no_receipt;
     let request = CheckoutRequest {
         cart: body.cart,
         provider: body.provider,
@@ -827,6 +830,7 @@ async fn checkout(
             .for_client_session(&client.0)
             .await?
             .checkout()
+            .no_receipt(no_receipt)
             .start_from(client.0.client_id, &request, address)
             .await?,
     ))
@@ -856,6 +860,8 @@ struct ItemCheckoutBody {
     return_url: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    #[serde(default)]
+    no_receipt: bool,
 }
 
 async fn item_checkout(
@@ -865,6 +871,7 @@ async fn item_checkout(
 ) -> ApiResult<Json<CheckoutResult>> {
     client.require_full()?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
+    let no_receipt = body.no_receipt;
     let request = ItemCheckoutRequest {
         item: body.item,
         provider: body.provider,
@@ -878,6 +885,7 @@ async fn item_checkout(
             .for_client_session(&client.0)
             .await?
             .checkout()
+            .no_receipt(no_receipt)
             .start_item(client.0.client_id, &request)
             .await?,
     ))
@@ -893,6 +901,8 @@ struct TopUpBody {
     return_url: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    #[serde(default)]
+    no_receipt: bool,
 }
 
 async fn topup_options(
@@ -940,6 +950,7 @@ async fn topup(
             .for_client_session(&client.0)
             .await?
             .checkout()
+            .no_receipt(body.no_receipt)
             .topup_from(
                 client.0.client_id,
                 amount,
@@ -1572,14 +1583,37 @@ mod tests {
 
     async fn lava_state(lava: &wiremock::MockServer) -> Option<(TestDb, AppState, i64, i64)> {
         use sn_domain::payment::providers;
+        paid_state(
+            vec![Arc::new(sn_payments::providers::Lava::with_api_base(
+                lava.uri(),
+            ))],
+            vec![(
+                keys::provider(providers::LAVA),
+                json!({
+                    "enabled": true,
+                    "config": {"offer_id": "836b9fc5-7ae9-4a27-9642-592bc44072b7"},
+                    "methods": [{"code": "card"}]
+                }),
+            )],
+            &[
+                (providers::LAVA, "api_key", "lava-api-key"),
+                (providers::LAVA, "webhook_key", "lava-webhook-key-123"),
+            ],
+        )
+        .await
+    }
+
+    async fn paid_state(
+        mut kassas: Vec<Arc<dyn sn_payments::PaymentProvider>>,
+        settings: Vec<(String, Value)>,
+        secrets: &[(&str, &str, &str)],
+    ) -> Option<(TestDb, AppState, i64, i64)> {
         use sn_domain::settings::secret_keys;
         let db = test_store().await?;
+        kassas.push(Arc::new(sn_payments::providers::Balance));
         let services = Services::new(ServiceDeps {
             store: db.store.clone(),
-            payments: Arc::new(ProviderRegistry::new(vec![
-                Arc::new(sn_payments::providers::Lava::with_api_base(lava.uri())),
-                Arc::new(sn_payments::providers::Balance),
-            ])),
+            payments: Arc::new(ProviderRegistry::new(kassas)),
             modules: Arc::new(ModuleRegistry::catalog_only()),
             secrets: Some(
                 sn_store::SecretBox::from_base64(&sn_store::SecretBox::generate_key_base64())
@@ -1597,26 +1631,14 @@ mod tests {
                 .set(keys::PUBLIC_URL, &json!(PANEL), None)
                 .await
                 .unwrap();
-            tx.settings()
-                .set(
-                    &keys::provider(providers::LAVA),
-                    &json!({
-                        "enabled": true,
-                        "config": {"offer_id": "836b9fc5-7ae9-4a27-9642-592bc44072b7"},
-                        "methods": [{"code": "card"}]
-                    }),
-                    None,
-                )
-                .await
-                .unwrap();
-            for (field, value) in [
-                ("api_key", "lava-api-key"),
-                ("webhook_key", "lava-webhook-key-123"),
-            ] {
+            for (key, value) in &settings {
+                tx.settings().set(key, value, None).await.unwrap();
+            }
+            for (provider, field, value) in secrets {
                 sn_services::settings::write_secret(
                     &mut tx,
                     services.secrets(),
-                    &secret_keys::provider(providers::LAVA, field),
+                    &secret_keys::provider(provider, field),
                     Some(value),
                     None,
                 )
@@ -1805,6 +1827,122 @@ mod tests {
             .collect();
         let emails: Vec<&str> = sent.iter().filter_map(|b| b["email"].as_str()).collect();
         assert_eq!(emails, vec!["pay@example.com", "mini@example.com"]);
+        db.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn кабинет_платит_без_чека_со_служебным_адресом_и_не_сохраняет_его() {
+        use sn_domain::payment::providers;
+        use wiremock::matchers::{method as http, path};
+        let kassa = wiremock::MockServer::start().await;
+        let issued = std::sync::atomic::AtomicU32::new(1);
+        wiremock::Mock::given(http("POST"))
+            .and(path("/v3/payments"))
+            .respond_with(move |_: &wiremock::Request| {
+                let n = issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                    "id": format!("2f3c9a1e-000f-5000-8000-{n:012}"),
+                    "status": "pending",
+                    "confirmation": {"type": "redirect", "confirmation_url": format!("https://pay.example.com/checkout/{n}")}
+                }))
+            })
+            .mount(&kassa)
+            .await;
+        let Some((db, state, tariff, period)) = paid_state(
+            vec![Arc::new(sn_payments::providers::YooKassa::with_api_base(
+                kassa.uri(),
+            ))],
+            vec![
+                (keys::CURRENCY.to_string(), json!("RUB")),
+                (
+                    keys::provider(providers::YOOKASSA),
+                    json!({
+                        "enabled": true,
+                        "config": {"shop_id": "504367", "vat_code": "1", "receipt_optional": true},
+                        "methods": [{"code": "bank_card"}]
+                    }),
+                ),
+            ],
+            &[(providers::YOOKASSA, "secret_key", "test_secret_key")],
+        )
+        .await
+        else {
+            return;
+        };
+        let cart = json!({"tariff_id": tariff, "period_id": period, "extra_devices": 0});
+        let token = telegram_session(&state, 5_093_118_503, SessionChannel::Cabinet).await;
+        let auth = format!("Bearer {token}");
+        let headers = [("authorization", auth.as_str())];
+        let (status, _, quote) = send(
+            &state,
+            Method::POST,
+            "/api/client/quote",
+            &headers,
+            Some(cart.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{quote}");
+        let offered = quote["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["provider"] == "yookassa")
+            .cloned()
+            .unwrap();
+        assert_eq!(offered["needs_email"], true, "{quote}");
+        assert_eq!(offered["receipt_optional"], true, "{quote}");
+        let (status, _, refused) = send(
+            &state,
+            Method::POST,
+            "/api/client/checkout",
+            &headers,
+            Some(json!({"cart": cart, "provider": "yookassa", "method": "bank_card"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(refused["error"]["code"], "payment.email_required");
+        let (status, _, paid) = send(
+            &state,
+            Method::POST,
+            "/api/client/checkout",
+            &headers,
+            Some(json!({"cart": cart, "provider": "yookassa", "method": "bank_card", "no_receipt": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{paid}");
+        assert_eq!(paid["type"], "redirect", "{paid}");
+        let (status, _, topped) = send(
+            &state,
+            Method::POST,
+            "/api/client/topup",
+            &headers,
+            Some(json!({"amount": "500.00", "provider": "yookassa", "method": "bank_card", "no_receipt": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{topped}");
+        let (_, _, me) = send(&state, Method::GET, "/api/client/me", &headers, None).await;
+        assert_eq!(
+            me["receipt_email"],
+            Value::Null,
+            "адрес клиенту не сохраняется"
+        );
+        let sent: Vec<Value> = kassa
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/v3/payments")
+            .filter_map(|r| serde_json::from_slice(&r.body).ok())
+            .collect();
+        let emails: Vec<&str> = sent
+            .iter()
+            .filter_map(|b| b["receipt"]["customer"]["email"].as_str())
+            .collect();
+        assert_eq!(emails.len(), 2, "{sent:?}");
+        for email in &emails {
+            assert!(sn_payments::stand_in::is_stand_in(email), "{email}");
+        }
+        assert_ne!(emails[0], emails[1], "у каждого счёта свой адрес");
         db.cleanup().await;
     }
 

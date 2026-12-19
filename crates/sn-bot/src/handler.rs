@@ -148,6 +148,7 @@ pub struct Turn<'a> {
     pub repeat: bool,
     pub data: Option<String>,
     pub follow: Option<Screen>,
+    pub no_receipt: bool,
 }
 
 impl Turn<'_> {
@@ -400,6 +401,7 @@ async fn run_with(
         repeat,
         data: None,
         follow: None,
+        no_receipt: false,
     };
     let screen = lang::scope(locale, process(&mut turn, action)).await?;
     if screen.spare {
@@ -830,8 +832,10 @@ pub(crate) async fn callback(
 ) -> Result<Screen, BotError> {
     let (head, rest) = data.split_once(':').unwrap_or((data, ""));
     turn.session.awaiting = None;
-    turn.session.receipt_resume = None;
-    turn.session.receipt_back = None;
+    if !matches!(head, buy::RECEIPT_NO | buy::RECEIPT_YES) {
+        turn.session.receipt_resume = None;
+        turn.session.receipt_back = None;
+    }
     turn.data = Some(data.to_string());
     let screen = match head {
         "subs" => apart(|| account::subscriptions(turn, client)).await?,
@@ -932,6 +936,8 @@ pub(crate) async fn callback(
         }
         "pay" => apart(|| buy::pay(turn, client, rest)).await?,
         "rcpt" => apart(|| buy::change_receipt_email(turn, client, rest)).await?,
+        buy::RECEIPT_NO => apart(|| buy::receipt_no(turn, client)).await?,
+        buy::RECEIPT_YES => apart(|| buy::receipt_yes(turn, client)).await?,
         "x" => apart(|| extras::entry(turn, client, rest)).await?,
         extras::DAYS_PICK => match id_arg(rest) {
             Some(id) => apart(|| extras::activate_days(turn, client, id, DaysFrom::Promo)).await?,

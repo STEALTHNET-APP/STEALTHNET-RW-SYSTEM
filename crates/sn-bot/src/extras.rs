@@ -1502,6 +1502,7 @@ pub async fn options_pay(
     let content = services.bot_content_in(lang::current());
     let result = services
         .checkout()
+        .no_receipt(turn.no_receipt)
         .start_item(
             client.id,
             &ItemCheckoutRequest {

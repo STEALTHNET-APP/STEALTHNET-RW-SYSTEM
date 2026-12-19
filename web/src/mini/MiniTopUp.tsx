@@ -141,7 +141,7 @@ export function MiniTopUp() {
     try {
       const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/topup', {
         method: 'POST',
-        body: { email: email ?? undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       if (res.type !== 'redirect') {
         await reload();
@@ -270,7 +270,7 @@ export function MiniTopUp() {
           ) : null}
         </div>
       ) : null}
-      {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} mini /> : null}
+      {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
       {options ? (
         <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || !sum || !chosen}>
           {busy ? t('Открываем оплату…') : sum ? (inTelegramWallet ? t('Пополнить на {amount} в Telegram', { amount: sum }) : t('Пополнить на {amount}', { amount: sum })) : t('Пополнить')}

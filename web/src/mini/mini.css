@@ -2787,6 +2787,22 @@ button.mn-tab {
   color: var(--muted);
 }
 
+.mn-receipt-ask {
+  gap: 10px;
+}
+
+.mn-receipt-ask > .mn-receipt-hint {
+  margin-top: -6px;
+}
+
+.mn-receipt-ask .mn-term {
+  min-height: 52px;
+}
+
+.mn-receipt-ask input {
+  scroll-margin-bottom: calc(180px + var(--mn-bottom));
+}
+
 .mn-desc {
   padding: 0 4px;
   color: var(--ink-2);

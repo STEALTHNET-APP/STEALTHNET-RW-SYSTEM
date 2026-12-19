@@ -7,6 +7,7 @@ mod md5;
 pub mod provider;
 pub mod providers;
 pub mod registry;
+pub mod stand_in;
 #[cfg(test)]
 mod test_support;
 mod util;

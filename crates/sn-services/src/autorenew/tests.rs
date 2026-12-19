@@ -1821,3 +1821,32 @@ async fn после_отсрочки_повтор_списания_с_карты
     );
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn автосписание_без_почты_идёт_со_служебным_адресом_только_с_настройкой() {
+    for (asks, telegram_id) in [(false, 331), (true, 332)] {
+        let Some(kit) = kit().await else { return };
+        *kit.pay.wants_email.lock().unwrap() = true;
+        *kit.pay.receipt_optional.lock().unwrap() = asks;
+        let client_id = client(&kit.services, telegram_id).await;
+        due_subscription(&kit, client_id, Days::hours(12), SubscriptionStatus::Active).await;
+        drain_to(&kit, client_id, 100).await;
+        save_card(&kit, client_id).await;
+        *kit.pay.charge.lock().unwrap() = Some(ProviderStatus::Paid);
+        let report = kit
+            .services
+            .autorenew()
+            .run_due(kit.services.now())
+            .await
+            .unwrap();
+        assert_eq!((report.charged, report.failed), (1, 0));
+        let email = kit.pay.charges.lock().unwrap()[0].0.client.email.clone();
+        if asks {
+            let email = email.unwrap();
+            assert!(sn_payments::stand_in::is_stand_in(&email), "{email}");
+        } else {
+            assert_eq!(email, None, "без настройки как раньше");
+        }
+        kit.db.cleanup().await;
+    }
+}
