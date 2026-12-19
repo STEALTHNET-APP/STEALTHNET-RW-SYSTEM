@@ -385,11 +385,23 @@ async fn при_лимите_категории_бот_продлевает_её
     let cart = Session::load(&services, 705).await.unwrap().cart.unwrap();
     assert_eq!(cart.subscription_id, Some(first));
     let second = give(&db, client.id, &standard, 84).await;
+    super::content::put_setting(
+        &services,
+        sn_services::bot_content::CONTENT_KEY,
+        serde_json::json!({
+            "buttons": {"buy.btn.extend_item": {"text": "{status_emoji} #{sub_index} {plan}"}}
+        }),
+    )
+    .await;
     handle_update(&ctx, callback_update(4, 705, "buy:new")).await;
     let screen = last_text(&server).await;
     assert!(
         screen.contains("В категории «С обходом» новую подписку оформить нельзя."),
         "{screen}"
+    );
+    assert_eq!(
+        &last_labels(&server).await[..2],
+        ["✅ #1 Стандарт", "✅ #2 Стандарт"]
     );
     let buttons = last_buttons(&server).await;
     assert!(
@@ -517,6 +529,62 @@ async fn строки_и_кнопки_подписок_показывают_ср
             "❌ #3 🌐 Базовый (истекла)"
         ]
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn выбор_продления_показывает_статус_и_дату_по_своему_шаблону() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let plan = tariff_in(&db, "Пакеты", "Базовый").await;
+    set_multi(&services, true).await;
+    super::content::put_setting(&services, sn_services::bot_content::CONTENT_KEY, serde_json::json!({
+        "texts": {"sub.list_item": "Не показывать при продлении"},
+        "buttons": {
+            "buy.btn.extend_item": {"text": "{status_emoji} #{sub_index} {plan} · {remaining} · {date_full}"},
+            "buy.btn.extend_item_open": {"text": "{mark} {tariff}"},
+            "sub.btn.item": {"text": "Карточка {sub_index}"}
+        }
+    })).await;
+    handle_update(&ctx, text_update(1, 777, "/start")).await;
+    let client = client_of(&services, 777).await.unwrap();
+    let now = services.now();
+    let mut actions = Vec::new();
+    for (user, days) in [(1, Some(4)), (2, Some(-1)), (3, None)] {
+        let id = give_mirror(
+            &db,
+            client.id,
+            &plan,
+            user,
+            RemnaMirror {
+                status: Some(SubscriptionStatus::Active),
+                expire_at: days.map(|n| now + Duration::days(n)),
+                ..Default::default()
+            },
+        )
+        .await;
+        actions.push(format!("buy:{id}"));
+    }
+    handle_update(&ctx, callback_update(2, 777, "buy:renew")).await;
+    let date = |days| {
+        (now + Duration::days(days))
+            .with_timezone(&services.settings().remna_offset())
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    assert_eq!(
+        &last_labels(&server).await[..3],
+        [
+            format!("✅ #1 Базовый · 4 дн. · {}", date(4)),
+            format!("❌ #2 Базовый · истекла · {}", date(-1)),
+            "🟢 Базовый · 3".to_string(),
+        ]
+    );
+    assert_eq!(&last_buttons(&server).await[..3], actions);
+    assert!(!last_text(&server).await.contains("Не показывать"));
+    handle_update(&ctx, callback_update(3, 777, "subs")).await;
+    assert_eq!(last_labels(&server).await[0], "Карточка 1");
     db.cleanup().await;
 }
 

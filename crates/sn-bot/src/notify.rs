@@ -1356,7 +1356,8 @@ impl NotifyHandler {
             };
             let params = named.as_ref().unwrap_or(params);
             let offset = settings.remna_offset();
-            let ready = if canonical(template, params) == templates::SUBSCRIPTION_READY {
+            let activated = canonical(template, params) == templates::SUBSCRIPTION_READY;
+            let ready = if activated {
                 let key = ready_key(notice_date(params, offset).as_deref());
                 let url_in_text = content.content.template(key).contains("{url}");
                 crate::connect::ready(services, &content.content, client, params, url_in_text).await
@@ -1385,6 +1386,14 @@ impl NotifyHandler {
                 rendered.keyboard = Keyboard::new()
                     .row(vec![button])
                     .rows(rendered.keyboard.inline_keyboard);
+            }
+            if activated && !client.is_blocked() {
+                rendered.keyboard = rendered.keyboard.push(crate::ui::button(
+                    &content,
+                    "notify.btn.ready_menu",
+                    &[],
+                    "m",
+                ));
             }
             let files = if template == templates::SUPPORT_REPLY {
                 crate::support_files::reply_files(params)
