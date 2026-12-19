@@ -1801,14 +1801,14 @@ pub static CATALOG: &[Entry] = &[
         Buy,
         "Кнопка продления подписки из списка",
         "Продлить {tariff} · до {date}",
-        &[TARIFF, DATE],
+        SUB_LIST_VARS,
     ),
     button(
         "buy.btn.extend_item_open",
         Buy,
         "Кнопка продления без даты",
         "Продлить {tariff}",
-        &[TARIFF],
+        SUB_LIST_VARS,
     ),
     button(
         "buy.btn.new",
