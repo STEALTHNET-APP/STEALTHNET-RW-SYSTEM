@@ -5078,6 +5078,12 @@ pub static CATALOG: &[Entry] = &[
         "Кнопка «Подключить» в сообщении «Подписка готова»",
         "Подключить",
     ),
+    extra(
+        "notify.btn.ready_menu",
+        Notify,
+        "Кнопка «Главное меню» в сообщении «Подписка готова»",
+        "Главное меню",
+    ),
     hideable(
         "notify.btn.buy_traffic",
         Notify,

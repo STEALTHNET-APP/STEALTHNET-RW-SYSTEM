@@ -970,6 +970,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.btn.subscription" => "Subscription",
         "notify.btn.connect" => "Connect",
+        "notify.btn.ready_menu" => "Main menu",
         "notify.btn.balance" => "Balance",
         "notify.btn.extend" => "Renew",
         "notify.btn.ticket" => "Open conversation",
