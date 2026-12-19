@@ -1,6 +1,7 @@
 use super::*;
 use crate::checkout::testkit::*;
 use crate::checkout::{Channel, CheckoutRequest, CheckoutResult};
+use crate::referral_links::SectionSees;
 use crate::remna_sync::RemnaWebhookResult;
 use sn_domain::ids::RemnaUserId;
 use sn_domain::payment::Payment;
@@ -185,7 +186,7 @@ async fn earnings(kit: &Kit, id: ClientId) -> (i64, i64, i64) {
     let section = kit
         .services
         .referral_links()
-        .section(id, true, None)
+        .section(id, SectionSees::ALL, None)
         .await
         .unwrap();
     let money = section.money.unwrap();
@@ -596,7 +597,7 @@ async fn удалённый_клиент_возвращается_новым_а_
     let section = kit
         .services
         .referral_links()
-        .section(inviter, true, None)
+        .section(inviter, SectionSees::ALL, None)
         .await
         .unwrap();
     let listed = section
@@ -609,7 +610,7 @@ async fn удалённый_клиент_возвращается_новым_а_
     let friends = kit
         .services
         .referral_links()
-        .section(friend, true, None)
+        .section(friend, SectionSees::ALL, None)
         .await
         .unwrap();
     let their = friends

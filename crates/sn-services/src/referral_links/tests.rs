@@ -364,7 +364,7 @@ async fn ручная_привязка_датируется_регистраци
     let section = kit
         .services
         .referral_links()
-        .section(client, true, None)
+        .section(client, SectionSees::ALL, None)
         .await
         .unwrap();
     let inviter = section.inviter.unwrap();
@@ -410,7 +410,7 @@ async fn раздел_показывает_пригласившего_пригл
         .unwrap();
 
     let ops = kit.services.referral_links();
-    let mine = ops.section(vera, true, None).await.unwrap();
+    let mine = ops.section(vera, SectionSees::ALL, None).await.unwrap();
     let inviter = mine.inviter.unwrap();
     assert_eq!(inviter.client.client_id, alice);
     assert_eq!(inviter.source.as_deref(), Some("bot"));
@@ -420,7 +420,7 @@ async fn раздел_показывает_пригласившего_пригл
 
     pay(&kit, vera, 10_000).await;
     pay(&kit, vera, 5_000).await;
-    let section = ops.section(alice, true, Some(2)).await.unwrap();
+    let section = ops.section(alice, SectionSees::ALL, Some(2)).await.unwrap();
     assert!(section.inviter.is_none());
     assert_eq!(section.invited_count, 3);
     let money = section.money.unwrap();
@@ -444,7 +444,10 @@ async fn раздел_показывает_пригласившего_пригл
     assert_eq!(rest.items[0].paid, Some(false));
     assert!(rest.next.is_none());
 
-    let hidden = ops.section(alice, false, None).await.unwrap();
+    let hidden = ops
+        .section(alice, SectionSees::default(), None)
+        .await
+        .unwrap();
     assert!(hidden.money.is_none());
     assert!(
         hidden
@@ -455,8 +458,49 @@ async fn раздел_показывает_пригласившего_пригл
     );
     let json = serde_json::to_value(&hidden).unwrap();
     assert!(json.get("money").is_none(), "{json}");
+    assert!(json.get("wallet").is_none(), "{json}");
     assert!(json["invited"]["items"][0].get("bonus").is_none(), "{json}");
-    let json = serde_json::to_value(ops.section(alice, true, None).await.unwrap()).unwrap();
+
+    let purse = ops
+        .section(
+            alice,
+            SectionSees {
+                money: false,
+                wallet: true,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(purse.money.is_none() && purse.gifts.is_none() && purse.percent.is_none());
+    assert!(
+        purse
+            .invited
+            .items
+            .iter()
+            .all(|i| i.paid.is_none() && i.bonus.is_none())
+    );
+    let wallet = purse.wallet.unwrap();
+    assert_eq!(
+        (
+            wallet.balance.minor,
+            wallet.free.minor,
+            wallet.main_balance.minor
+        ),
+        (4_500, 4_500, 0)
+    );
+    let json = serde_json::to_value(&purse).unwrap();
+    assert!(json.get("money").is_none(), "{json}");
+    assert_eq!(json["wallet"]["balance"]["minor"], 4_500, "{json}");
+    assert_eq!(
+        ops.section(alice, SectionSees::ALL, None)
+            .await
+            .unwrap()
+            .wallet,
+        Some(wallet)
+    );
+    let json =
+        serde_json::to_value(ops.section(alice, SectionSees::ALL, None).await.unwrap()).unwrap();
     assert!(json.get("gifts").is_none(), "{json}");
     assert!(json["invited"]["items"][0].get("gift").is_none(), "{json}");
 }
@@ -483,7 +527,12 @@ async fn раздел_показывает_подарки_за_друзей() {
     referral::terms::save(&mut tx, &draft, None).await.unwrap();
     tx.commit().await.unwrap();
 
-    let empty = ops.section(alice, true, None).await.unwrap().gifts.unwrap();
+    let empty = ops
+        .section(alice, SectionSees::ALL, None)
+        .await
+        .unwrap()
+        .gifts
+        .unwrap();
     assert!(empty.on && !empty.counts.any());
 
     let ctx = kit.services.module_context();
@@ -500,7 +549,7 @@ async fn раздел_показывает_подарки_за_друзей() {
             .await
             .unwrap()
     );
-    let section = ops.section(alice, true, None).await.unwrap();
+    let section = ops.section(alice, SectionSees::ALL, None).await.unwrap();
     let gifts = section.gifts.unwrap();
     assert_eq!((gifts.counts.waiting, gifts.counts.issued), (1, 0));
     let gift_of = |id: ClientId| {
@@ -515,7 +564,10 @@ async fn раздел_показывает_подарки_за_друзей() {
     assert_eq!((gift_of(vera), gift_of(gleb)), (Some(payment), None));
     assert_eq!(section.money.unwrap().earned.minor, 0);
 
-    let hidden = ops.section(alice, false, None).await.unwrap();
+    let hidden = ops
+        .section(alice, SectionSees::default(), None)
+        .await
+        .unwrap();
     assert!(hidden.gifts.is_none());
     assert!(hidden.invited.items.iter().all(|i| i.gift.is_none()));
 }
@@ -538,10 +590,10 @@ async fn после_смены_старые_бонусы_остаются_а_н�
     pay(&kit, client, 20_000).await;
     assert_eq!(credits(&kit, alice).await, 3_000);
     assert_eq!(credits(&kit, boris).await, 6_000);
-    let alice_view = ops.section(alice, true, None).await.unwrap();
+    let alice_view = ops.section(alice, SectionSees::ALL, None).await.unwrap();
     assert_eq!(alice_view.invited_count, 0);
     assert_eq!(alice_view.money.unwrap().earned.minor, 3_000);
-    let boris_view = ops.section(boris, true, None).await.unwrap();
+    let boris_view = ops.section(boris, SectionSees::ALL, None).await.unwrap();
     assert_eq!(boris_view.invited.items[0].bonus.unwrap().minor, 6_000);
 
     ops.remove_referrer(client, None, actor).await.unwrap();
@@ -786,7 +838,11 @@ async fn раздел_рефералов_отдаёт_процент_тольк�
     };
     let ops = kit.services.referral_links();
     let partner = person(&kit, 7_920_001, "Партнёр", None).await;
-    let percent = ops.section(partner, true, None).await.unwrap().percent;
+    let percent = ops
+        .section(partner, SectionSees::ALL, None)
+        .await
+        .unwrap()
+        .percent;
     assert_eq!(
         percent,
         Some(PersonalPercent {
@@ -797,10 +853,17 @@ async fn раздел_рефералов_отдаёт_процент_тольк�
     referral::set_percent(&kit.services.module_context(), partner, Some(55), admin)
         .await
         .unwrap();
-    let percent = ops.section(partner, true, None).await.unwrap().percent;
+    let percent = ops
+        .section(partner, SectionSees::ALL, None)
+        .await
+        .unwrap()
+        .percent;
     assert_eq!(percent.unwrap().personal, Some(55));
     assert_eq!(
-        ops.section(partner, false, None).await.unwrap().percent,
+        ops.section(partner, SectionSees::default(), None)
+            .await
+            .unwrap()
+            .percent,
         None
     );
 

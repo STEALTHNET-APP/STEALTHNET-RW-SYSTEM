@@ -11,7 +11,7 @@ use sn_domain::ids::ClientId;
 use sn_domain::paging::Page;
 use sn_services::referral_links::{
     BalanceAdjust, BalanceAdjusted, Candidate, FromMain, FromMainDone, Invited, ReferralLinks,
-    ReferralSection, ReferrerChange,
+    ReferralSection, ReferrerChange, SectionSees,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -46,7 +46,14 @@ async fn section(
         state
             .services
             .referral_links()
-            .section(ClientId(id), admin.can(Permission::Money), query.limit)
+            .section(
+                ClientId(id),
+                SectionSees {
+                    money: admin.can(Permission::Money),
+                    wallet: admin.can(Permission::Balance),
+                },
+                query.limit,
+            )
             .await?,
     ))
 }
@@ -57,7 +64,7 @@ async fn adjust_balance(
     Path(id): Path<i64>,
     ApiJson(body): ApiJson<BalanceAdjust>,
 ) -> ApiResult<Json<BalanceAdjusted>> {
-    admin.require(Permission::Money)?;
+    admin.require(Permission::Balance)?;
     Ok(Json(
         state
             .services
@@ -73,7 +80,7 @@ async fn from_main(
     Path(id): Path<i64>,
     ApiJson(body): ApiJson<FromMain>,
 ) -> ApiResult<Json<FromMainDone>> {
-    admin.require(Permission::Money)?;
+    admin.require(Permission::Balance)?;
     Ok(Json(
         state
             .services

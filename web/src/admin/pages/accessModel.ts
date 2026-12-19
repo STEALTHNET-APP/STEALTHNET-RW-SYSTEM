@@ -26,6 +26,7 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
       ['clients_login', 'Вход за клиента'],
       ['clients_export', 'Выгрузка в CSV и JSON'],
       ['discounts', 'Личные скидки'],
+      ['balance', 'Изменение баланса'],
     ],
   },
   { title: 'Поддержка', items: [['support', 'Обращения клиентов']] },
@@ -74,10 +75,12 @@ const NEEDS: Partial<Record<Permission, Permission[]>> = {
   clients_export: ['clients_read'],
   clients_delete: ['clients_read', 'clients_write'],
   discounts: ['clients_read'],
+  balance: ['clients_read'],
 };
 
 export const PART_OF: Partial<Record<Permission, [Permission, string]>> = {
   discounts: ['money', 'входят в «Деньги»'],
+  balance: ['money', 'входит в «Деньги»'],
 };
 
 export function toggled(access: Access, permission: Permission): Access {
@@ -113,9 +116,19 @@ const PAGE_ACCESS: Record<ModuleAccess, string> = { view: 'просмотр', fu
 
 export type PageRow = { id: string; title: string; access: ModuleAccess | null; note: string; installed: boolean };
 
-export function staffRights(role: AdminRole, discounts = false): Permission[] | null {
+export function staffRights(role: AdminRole, discounts = false, balance = false): Permission[] | null {
   const rights = STAFF_RIGHTS[role] ?? null;
-  return rights && discounts ? [...rights, 'discounts'] : rights;
+  if (!rights) {
+    return null;
+  }
+  const extra: Permission[] = [];
+  if (discounts) {
+    extra.push('discounts');
+  }
+  if (balance) {
+    extra.push('balance');
+  }
+  return [...rights, ...extra];
 }
 
 function holds(rights: Permission[], permission: Permission): boolean {

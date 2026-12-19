@@ -87,6 +87,26 @@ pub struct ReferralMoney {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReferralWallet {
+    pub balance: Money,
+    pub free: Money,
+    pub main_balance: Money,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SectionSees {
+    pub money: bool,
+    pub wallet: bool,
+}
+
+impl SectionSees {
+    pub const ALL: SectionSees = SectionSees {
+        money: true,
+        wallet: true,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ReferralGifts {
     pub on: bool,
     #[serde(flatten)]
@@ -100,6 +120,8 @@ pub struct ReferralSection {
     pub invited_count: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub money: Option<ReferralMoney>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<ReferralWallet>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gifts: Option<ReferralGifts>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,7 +258,7 @@ impl<'a> ReferralLinkOps<'a> {
     pub async fn section(
         &self,
         client: ClientId,
-        money: bool,
+        sees: SectionSees,
         limit: Option<u32>,
     ) -> ServiceResult<ReferralSection> {
         let currency = self.services.settings().currency;
@@ -255,19 +277,19 @@ impl<'a> ReferralLinkOps<'a> {
                 PageRequest::new(Some(limit.unwrap_or(FIRST_PAGE)), None),
             )
             .await?;
-        let invited = invited_page(&mut conn, client, page, money).await?;
-        let gifts = if money {
+        let invited = invited_page(&mut conn, client, page, sees.money).await?;
+        let gifts = if sees.money {
             gifts_of(&mut conn, client).await?
         } else {
             None
         };
         let module_enabled = self.services.modules().is_enabled(ModuleId::Referral);
-        let percent = if money && module_enabled {
+        let percent = if sees.money && module_enabled {
             referral::percent_of(&mut conn, client).await?
         } else {
             None
         };
-        let money = if money {
+        let wallet = if sees.money || sees.wallet {
             let balance = conn
                 .ledger()
                 .balance(client, Wallet::Referral, currency)
@@ -277,15 +299,7 @@ impl<'a> ReferralLinkOps<'a> {
                 .ledger()
                 .balance(client, Wallet::Main, currency)
                 .await?;
-            Some(ReferralMoney {
-                invited_paid: totals.invited_paid,
-                earned: totals.earned,
-                imported: totals.imported,
-                withdrawn: totals.withdrawn,
-                transferred: totals.transferred,
-                pending: totals.pending,
-                manual: totals.manual,
-                from_main: totals.from_main,
+            Some(ReferralWallet {
                 balance,
                 free: Money::new((balance.minor - unheld.minor).max(0), currency),
                 main_balance,
@@ -293,11 +307,25 @@ impl<'a> ReferralLinkOps<'a> {
         } else {
             None
         };
+        let money = wallet.filter(|_| sees.money).map(|wallet| ReferralMoney {
+            invited_paid: totals.invited_paid,
+            earned: totals.earned,
+            imported: totals.imported,
+            withdrawn: totals.withdrawn,
+            transferred: totals.transferred,
+            pending: totals.pending,
+            manual: totals.manual,
+            from_main: totals.from_main,
+            balance: wallet.balance,
+            free: wallet.free,
+            main_balance: wallet.main_balance,
+        });
         Ok(ReferralSection {
             module_enabled,
             inviter,
             invited_count: totals.invited,
             money,
+            wallet: wallet.filter(|_| sees.wallet),
             gifts,
             percent,
             invited,

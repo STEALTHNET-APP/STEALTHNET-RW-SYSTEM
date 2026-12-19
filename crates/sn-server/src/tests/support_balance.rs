@@ -163,7 +163,7 @@ async fn referral_credit(h: &Http, client: ClientId, minor: i64) {
         .unwrap();
 }
 
-async fn rich_client(h: &Http, owner: &str, telegram_id: i64) -> ClientId {
+pub(super) async fn rich_client(h: &Http, owner: &str, telegram_id: i64) -> ClientId {
     let client = h.client(telegram_id).await;
     add_balance(h, owner, client, 420, &format!("gift-{telegram_id}")).await;
     let payment = paid_topup(h, client, 300).await;
@@ -178,7 +178,7 @@ fn minor(body: &Value, field: &str) -> i64 {
         .unwrap_or_else(|| panic!("нет {field}: {body}"))
 }
 
-fn assert_balances(body: &Value) {
+pub(super) fn assert_balances(body: &Value) {
     assert_eq!(minor(body, "balance"), 620, "{body}");
     assert_eq!(minor(body, "balance_held"), 100, "{body}");
     assert_eq!(minor(body, "referral_balance"), 250, "{body}");
@@ -190,13 +190,13 @@ fn assert_no_balances(body: &Value) {
     }
 }
 
-fn assert_no_payments(body: &Value) {
+pub(super) fn assert_no_payments(body: &Value) {
     assert!(body["stats"].get("paid_total").is_none(), "{body}");
     assert!(body["stats"].get("payments_count").is_none(), "{body}");
     assert!(body["stats"].get("all_payments_count").is_none(), "{body}");
 }
 
-async fn row(h: &Http, token: &str, client: ClientId) -> Value {
+pub(super) async fn row(h: &Http, token: &str, client: ClientId) -> Value {
     let (status, page) = h.get("/api/admin/clients?limit=100", token).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     page["items"]

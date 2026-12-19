@@ -41,6 +41,7 @@ mod audit_clearing;
 mod audit_journal;
 mod backups;
 mod balance_off;
+mod balance_right;
 mod blocks;
 mod bot_connect;
 mod bot_content;

@@ -40,6 +40,7 @@ type AdminItem = {
   bot_management: boolean;
   clients_export: boolean;
   discounts: boolean;
+  balance: boolean;
   permissions?: Permission[];
   utm_links?: number[] | null;
   utm_sources?: string[] | null;
@@ -267,7 +268,7 @@ export function SettingsAdmins() {
           const status = statusLine(item);
           const open = ask?.id === item.id ? ask : null;
           const marks = item.module_pages ?? {};
-          const rights = editing?.id === item.id ? null : staffRights(item.role, item.discounts);
+          const rights = editing?.id === item.id ? null : staffRights(item.role, item.discounts, item.balance);
           const mark = marking?.id === item.id && !item.disabled ? marking : null;
           return (
             <div key={item.id} className="adm-item">
@@ -434,6 +435,17 @@ export function SettingsAdmins() {
                     on={item.discounts}
                     onToggle={() => void act(item.id, 'discounts', { on: !item.discounts })}
                     label={`Личные скидки для ${item.email}`}
+                    disabled={busy !== null}
+                  />
+                </div>
+              ) : null}
+              {item.role === 'support' && !self && !item.disabled ? (
+                <div className="row adm-grant">
+                  <span className="cap">Изменение баланса: пополнять и списывать основной и реферальный баланс в карточке клиента. Платежи и суммы при этом не открываются</span>
+                  <Switch
+                    on={item.balance}
+                    onToggle={() => void act(item.id, 'balance', { on: !item.balance })}
+                    label={`Изменение баланса для ${item.email}`}
                     disabled={busy !== null}
                   />
                 </div>

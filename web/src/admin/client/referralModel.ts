@@ -45,6 +45,12 @@ export type ReferralMoney = {
   main_balance?: Money;
 };
 
+export type ReferralWallet = {
+  balance: Money;
+  free: Money;
+  main_balance: Money;
+};
+
 export type InvitedPage = { items: InvitedRow[]; next: number | null };
 
 export type ReferralSection = {
@@ -52,6 +58,7 @@ export type ReferralSection = {
   inviter: Inviter | null;
   invited_count: number;
   money?: ReferralMoney;
+  wallet?: ReferralWallet;
   gifts?: RewardCounts & { on: boolean };
   percent?: { personal: number | null; general: number };
   invited: InvitedPage;

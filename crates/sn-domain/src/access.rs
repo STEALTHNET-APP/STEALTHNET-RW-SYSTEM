@@ -43,10 +43,11 @@ pub enum Permission {
     ClientsExport,
     ClientsDelete,
     Discounts,
+    Balance,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 26] = [
+    pub const ALL: [Permission; 27] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -73,6 +74,7 @@ impl Permission {
         Permission::ClientsExport,
         Permission::ClientsDelete,
         Permission::Discounts,
+        Permission::Balance,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -113,6 +115,7 @@ impl Permission {
             Permission::ClientsExport => "clients_export",
             Permission::ClientsDelete => "clients_delete",
             Permission::Discounts => "discounts",
+            Permission::Balance => "balance",
         }
     }
 
@@ -125,7 +128,7 @@ impl Permission {
             | Permission::Contests
             | Permission::Roulette
             | Permission::Utm => Some(Permission::Marketing),
-            Permission::Discounts => Some(Permission::Money),
+            Permission::Discounts | Permission::Balance => Some(Permission::Money),
             _ => None,
         }
     }
@@ -281,7 +284,7 @@ impl AdminPrincipal {
     }
 
     pub fn sees_client_balance(&self) -> bool {
-        self.can(Permission::Money) || self.can(Permission::Support)
+        self.can(Permission::Balance) || self.can(Permission::Support)
     }
 }
 
@@ -483,6 +486,58 @@ mod tests {
         assert!(
             !principal(AdminRole::Owner, &[Permission::ClientsWrite], Some(4))
                 .can(Permission::Discounts)
+        );
+    }
+
+    #[test]
+    fn изменение_баланса_входит_в_деньги_и_не_открывает_их() {
+        assert_eq!(Permission::parse("balance").unwrap(), Permission::Balance);
+        assert_eq!(Permission::Balance.as_str(), "balance");
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(is_allowed(role, &[], Permission::Balance), "{role:?}");
+        }
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert!(!is_allowed(role, &[], Permission::Balance), "{role:?}");
+            assert!(
+                is_allowed(role, &[Permission::Balance], Permission::Balance),
+                "{role:?}"
+            );
+            assert!(
+                is_allowed(role, &[Permission::Money], Permission::Balance),
+                "{role:?}"
+            );
+            for closed in [
+                Permission::Money,
+                Permission::Refunds,
+                Permission::Discounts,
+            ] {
+                assert!(
+                    !is_allowed(role, &[Permission::Balance], closed),
+                    "{role:?} {closed:?}"
+                );
+            }
+        }
+        let staff = principal(
+            AdminRole::Custom,
+            &[Permission::ClientsRead, Permission::Balance],
+            None,
+        );
+        assert!(staff.can(Permission::Balance));
+        assert!(staff.sees_client_balance());
+        assert!(!staff.can(Permission::Money));
+        assert!(!staff.sees_utm_sums());
+        assert!(
+            principal(AdminRole::Owner, &[Permission::Money], Some(4)).can(Permission::Balance)
+        );
+        assert!(
+            principal(AdminRole::Owner, &[Permission::Balance], Some(4)).can(Permission::Balance)
+        );
+        assert!(
+            !principal(AdminRole::Owner, &[Permission::Balance], Some(4)).can(Permission::Money)
+        );
+        assert!(
+            !principal(AdminRole::Owner, &[Permission::ClientsWrite], Some(4))
+                .can(Permission::Balance)
         );
     }
 
@@ -692,9 +747,13 @@ mod tests {
         assert!(!ads.sees_client_balance());
         assert!(custom(&[Permission::ClientsRead, Permission::Support]).sees_client_balance());
         assert!(custom(&[Permission::ClientsRead, Permission::Money]).sees_client_balance());
+        assert!(custom(&[Permission::ClientsRead, Permission::Balance]).sees_client_balance());
+        assert!(!custom(&[Permission::ClientsRead, Permission::Discounts]).sees_client_balance());
+        assert!(principal(AdminRole::Support, &[Permission::Balance], None).sees_client_balance());
         let key = |permissions: &[Permission]| principal(AdminRole::Owner, permissions, Some(5));
         assert!(key(&[Permission::ClientsRead, Permission::Support]).sees_client_balance());
         assert!(key(&[Permission::Money]).sees_client_balance());
+        assert!(key(&[Permission::ClientsRead, Permission::Balance]).sees_client_balance());
         assert!(!key(&[Permission::ClientsRead, Permission::ClientsWrite]).sees_client_balance());
         assert!(
             !key(&[

@@ -36,6 +36,7 @@ const NEED_TITLE: Record<Permission, string> = {
   clients_export: 'Клиенты: выгрузка',
   clients_delete: 'Клиенты: удаление',
   discounts: 'Личные скидки',
+  balance: 'Изменение баланса',
 };
 
 export function needText(need: Permission[]): string {

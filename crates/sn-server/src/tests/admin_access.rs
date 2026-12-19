@@ -804,6 +804,7 @@ async fn старые_администраторы_после_обновлени
                 "clients_export",
                 "clients_delete",
                 "discounts",
+                "balance",
             ]),
         ),
         (
@@ -824,6 +825,7 @@ async fn старые_администраторы_после_обновлени
                 "remna_sync",
                 "audit_log",
                 "discounts",
+                "balance",
             ]),
         ),
         (

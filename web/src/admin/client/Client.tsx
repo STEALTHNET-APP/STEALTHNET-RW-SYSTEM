@@ -61,7 +61,7 @@ function ClientDesktop() {
   const [params, setParams] = useSearchParams();
   const writable = can('clients_write');
   const loginOk = can('clients_login');
-  const moneyOk = can('money');
+  const balanceOk = can('balance');
   const deleteOk = can('clients_delete');
   const refundsOk = can('refunds');
   const [refundFor, setRefundFor] = useState<number | null>(null);
@@ -374,7 +374,7 @@ function ClientDesktop() {
               Написать
             </button>
           ) : null}
-          {moneyOk && balance ? (
+          {balanceOk && balance ? (
             <button type="button" className="b44 hov" onClick={() => setDialog('balance-add')}>
               Пополнить баланс
             </button>
@@ -511,7 +511,7 @@ function ClientDesktop() {
                   <span className="cc-small muted">Баланс</span>
                   <span className="cc-balance num">{money(balance)}</span>
                 </span>
-                {moneyOk ? (
+                {balanceOk ? (
                   <button type="button" className="b36 hov" onClick={() => setDialog('balance-edit')}>
                     Изменить
                   </button>

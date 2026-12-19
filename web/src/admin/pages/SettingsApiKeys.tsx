@@ -28,6 +28,7 @@ const GRANTS: Array<[Permission, string]> = [
   ['clients_delete', 'Клиенты: удаление'],
   ['clients_login', 'Вход за клиента'],
   ['discounts', 'Личные скидки'],
+  ['balance', 'Изменение баланса'],
   ['support', 'Поддержка'],
   ['money', 'Деньги'],
   ['refunds', 'Возвраты'],

@@ -535,7 +535,7 @@ async fn balance(
     Path(id): Path<i64>,
     ApiJson(body): ApiJson<BalanceRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    admin.require(Permission::Money)?;
+    admin.require(Permission::Balance)?;
     if body.comment.trim().is_empty() || body.idempotency_key.trim().is_empty() {
         return Err(ApiError::bad_request(
             "validation.balance",

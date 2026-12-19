@@ -233,3 +233,12 @@ test('перевод с основного баланса виден в итог
   const earned = section({ invited_count: 1, money: { invited_paid: 1, earned: rub(5000), withdrawn: rub(0), pending: rub(0), from_main: rub(80000), balance: rub(85000) } });
   assert.equal(leadText(earned, fmt, false), '1\u00a0приглашённый, у\u00a01 есть оплаты. Бонусов начислено 50 ₽: переведено с основного баланса 800 ₽.');
 });
+
+test('с одним кошельком без оборотов итоги не называют сумм', () => {
+  const wallet = { balance: rub(75000), free: rub(50000), main_balance: rub(30000) };
+  const staff = section({ money: undefined, wallet });
+  assert.equal(leadText(staff, fmt), '14\u00a0приглашённых.');
+  assert.equal(leadText(staff, fmt, false), '14\u00a0приглашённых.');
+  assert.equal(showBonuses(staff), false);
+  assert.equal(leadText(section({ invited_count: 0, money: undefined, wallet }), fmt), 'Приглашённых пока нет.');
+});

@@ -129,3 +129,20 @@ test('новому сотруднику уходят только отметки
   }
   assert.equal(staffRights('custom'), null);
 });
+
+test('изменение баланса отмечается в «Клиентах», тянет просмотр и входит в «Деньги»', () => {
+  assert.deepEqual(toggled(NO_ACCESS, 'balance'), access(['balance', 'clients_read']));
+  assert.deepEqual(toggled(access(['balance', 'clients_read']), 'clients_read'), NO_ACCESS);
+  assert.deepEqual(toggled(access(['balance', 'clients_read', 'discounts']), 'balance'), access(['clients_read', 'discounts']));
+  assert.equal(accessSummary(access(['clients_read', 'balance']), null), 'Клиенты: просмотр, изменение баланса');
+  assert.equal(accessSummary(access(['clients_read', 'discounts', 'balance']), null), 'Клиенты: просмотр, личные скидки, изменение баланса');
+  const offers = [{ ...GAME, permission: 'balance', permission_title: 'Изменение баланса' }];
+  assert.equal(notes(staffRights('support'), offers)['bonus-game'], '');
+  assert.equal(notes(staffRights('support', true), offers)['bonus-game'], '');
+  for (const rights of [staffRights('support', false, true), ['balance'], ['money']]) {
+    assert.equal(notes(rights, offers)['bonus-game'], 'уже открыта правом «Изменение баланса»');
+  }
+  assert.deepEqual(staffRights('support', true, true), ['clients_read', 'clients_write', 'support', 'discounts', 'balance']);
+  assert.deepEqual(staffRights('read_only', false, true), ['clients_read', 'balance']);
+  assert.equal(staffRights('admin', true, true), null);
+});

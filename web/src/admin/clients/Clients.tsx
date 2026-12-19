@@ -203,7 +203,8 @@ export function Clients() {
   const writable = can('clients_write');
   const moneyOk = can('money');
   const deleteOk = can('clients_delete');
-  const balanceOk = moneyOk || can('support');
+  const balanceEdit = can('balance');
+  const balanceOk = balanceEdit || can('support');
   const pickable = writable || moneyOk;
   const access = useMemo(() => ({ balance: balanceOk, money: moneyOk }), [balanceOk, moneyOk]);
   const sort = useMemo(() => parseSort(new URLSearchParams(paramsKey).get('sort'), access), [paramsKey, access]);
@@ -488,7 +489,7 @@ export function Clients() {
     if (writable && row.telegram_id) {
       items.push({ key: 'message', label: 'Написать', icon: 'send' });
     }
-    if (moneyOk && row.balance) {
+    if (balanceEdit && row.balance) {
       items.push({ key: 'balance', label: 'Пополнить баланс', icon: 'wallet' });
     }
     if (writable) {

@@ -78,7 +78,8 @@ export type Permission =
   | 'utm'
   | 'clients_export'
   | 'clients_delete'
-  | 'discounts';
+  | 'discounts'
+  | 'balance';
 
 export type AdminRole = 'owner' | 'admin' | 'support' | 'read_only' | 'custom';
 

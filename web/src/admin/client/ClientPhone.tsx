@@ -414,7 +414,7 @@ export function ClientPhone() {
   const heldBalance = positive(card.balance_held);
 
   const sheetItems: SheetItem[] = [];
-  if (can('money') && card.balance) {
+  if (can('balance') && card.balance) {
     sheetItems.push({ key: 'balance', icon: 'wallet', label: 'Пополнить или списать баланс' });
   }
   if (can('discounts') && discounts.view) {

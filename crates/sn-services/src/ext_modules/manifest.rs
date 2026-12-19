@@ -222,6 +222,7 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::ClientsExport => "Клиенты: выгрузка",
         Permission::ClientsDelete => "Клиенты: удаление",
         Permission::Discounts => "Личные скидки",
+        Permission::Balance => "Изменение баланса",
     }
 }
 
@@ -259,6 +260,7 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::ClientsExport => "выгружать список клиентов в CSV и JSON",
         Permission::ClientsDelete => "удалять клиентов и их подписки",
         Permission::Discounts => "выдавать клиентам личные скидки и отзывать их",
+        Permission::Balance => "пополнять и списывать основной и реферальный баланс клиентов",
     }
 }
 

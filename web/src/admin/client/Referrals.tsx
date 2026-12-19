@@ -201,7 +201,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const moreLabel = moreText(section, shown);
   const bonuses = showBonuses(section);
   const ask = chosen ? askSetText(chosen, !!inviter) : null;
-  const purse = section.module_enabled && can('money') ? (section.money ?? null) : null;
+  const purse = section.module_enabled && can('balance') ? (section.wallet ?? null) : null;
 
   const who = (person: ReferralPerson, line: string, small: string) => {
     const contact = personContact(person);
@@ -388,8 +388,8 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
 
   const capClass = phone ? 'pc-rf-cap' : 'cc-rf-cap';
   const purseBalance = purse ? (purse.balance as Money) : null;
-  const purseFree = purse ? ((purse.free ?? purse.balance) as Money) : null;
-  const purseMain = purse?.main_balance ? (purse.main_balance as Money) : null;
+  const purseFree = purse ? (purse.free as Money) : null;
+  const purseMain = purse ? (purse.main_balance as Money) : null;
   const movable = purseMain !== null && purseMain.minor > 0;
   const held = purseBalance && purseFree && purseFree.minor < purseBalance.minor ? `свободно ${money(purseFree)}, остальное ждёт вывода` : null;
   const purseRow = purseBalance ? (
