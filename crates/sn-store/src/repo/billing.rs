@@ -292,6 +292,18 @@ impl AttemptResult {
             AttemptResult::Reminded => "reminded",
         }
     }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            AttemptResult::Charged,
+            AttemptResult::Insufficient,
+            AttemptResult::Failed,
+            AttemptResult::Skipped,
+            AttemptResult::Reminded,
+        ]
+        .into_iter()
+        .find(|result| result.as_str() == value)
+    }
 }
 
 pub struct AutoRenewRepo<'c> {
@@ -340,6 +352,22 @@ impl<'c> AutoRenewRepo<'c> {
         .fetch_one(&mut *self.conn)
         .await?;
         Ok(count as u32)
+    }
+
+    pub async fn last_result(
+        &mut self,
+        subscription_id: SubscriptionId,
+        period_key: &str,
+    ) -> StoreResult<Option<AttemptResult>> {
+        let result: Option<String> = sqlx::query_scalar(
+            "SELECT result FROM autorenew_attempts WHERE subscription_id = $1 AND period_key = $2 \
+             ORDER BY attempt_no DESC LIMIT 1",
+        )
+        .bind(subscription_id.0)
+        .bind(period_key)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        Ok(result.as_deref().and_then(AttemptResult::parse))
     }
 
     pub async fn mark_notified(

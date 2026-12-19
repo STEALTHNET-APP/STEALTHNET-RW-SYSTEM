@@ -124,6 +124,26 @@ pub struct RemnaMirror {
 pub struct AutoRenewState {
     pub enabled: bool,
     pub period_id: Option<PeriodId>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+impl AutoRenewState {
+    pub const fn keeps_period(&self) -> bool {
+        self.pinned && self.period_id.is_some()
+    }
+
+    pub const fn bought(self, enabled: bool, period: PeriodId, same_tariff: bool) -> Self {
+        if same_tariff && self.keeps_period() {
+            AutoRenewState { enabled, ..self }
+        } else {
+            AutoRenewState {
+                enabled,
+                period_id: Some(period),
+                pinned: false,
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,6 +669,51 @@ mod tests {
         assert_eq!(described_free(&description), Some(id));
         assert_eq!(described_client(&description), None);
         assert_eq!(described_free(&remna_description(id)), None);
+    }
+
+    #[test]
+    fn закреплённый_срок_автопродления_не_меняет_ручная_покупка_того_же_тарифа() {
+        let base = PeriodId(3);
+        let bigger = PeriodId(12);
+        let pinned = AutoRenewState {
+            enabled: true,
+            period_id: Some(base),
+            pinned: true,
+        };
+        assert_eq!(pinned.bought(true, bigger, true), pinned);
+        assert_eq!(
+            pinned.bought(false, bigger, true),
+            AutoRenewState {
+                enabled: false,
+                ..pinned
+            }
+        );
+        assert_eq!(
+            pinned.bought(true, bigger, false),
+            AutoRenewState {
+                enabled: true,
+                period_id: Some(bigger),
+                pinned: false,
+            }
+        );
+        let free = AutoRenewState {
+            pinned: false,
+            ..pinned
+        };
+        assert_eq!(free.bought(true, bigger, true).period_id, Some(bigger));
+        let lost = AutoRenewState {
+            period_id: None,
+            ..pinned
+        };
+        assert!(!lost.keeps_period());
+        assert_eq!(
+            lost.bought(true, bigger, true),
+            AutoRenewState {
+                enabled: true,
+                period_id: Some(bigger),
+                pinned: false,
+            }
+        );
     }
 
     #[test]

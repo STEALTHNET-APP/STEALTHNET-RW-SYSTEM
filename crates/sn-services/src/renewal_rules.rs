@@ -146,6 +146,40 @@ pub(crate) async fn leftover_note(
     lapse: Option<Lapse>,
     now: DateTime<Utc>,
 ) -> ServiceResult<Option<LeftoverNote>> {
+    leftover(
+        db,
+        tariff,
+        policy,
+        current,
+        lapse,
+        now,
+        Some(Duration::hours(WARN_HOURS)),
+    )
+    .await
+}
+
+pub(crate) async fn burn_warning(
+    db: &mut impl Db,
+    tariff: &Tariff,
+    policy: &TrafficPolicy,
+    current: &Subscription,
+    lapse: Option<Lapse>,
+    now: DateTime<Utc>,
+) -> ServiceResult<Option<LeftoverNote>> {
+    Ok(leftover(db, tariff, policy, current, lapse, now, None)
+        .await?
+        .filter(|note| !note.burned))
+}
+
+async fn leftover(
+    db: &mut impl Db,
+    tariff: &Tariff,
+    policy: &TrafficPolicy,
+    current: &Subscription,
+    lapse: Option<Lapse>,
+    now: DateTime<Utc>,
+    window: Option<Duration>,
+) -> ServiceResult<Option<LeftoverNote>> {
     let mirror = &current.mirror;
     let (Some(limit), Some(used), Some(expire_at)) = (
         mirror.traffic_limit_bytes,
@@ -163,7 +197,7 @@ pub(crate) async fn leftover_note(
     let end = lapse.map_or(expire_at, |lapse| lapse.until.max(expire_at));
     let deadline = burn_deadline(expire_at, lapse);
     let burned = now > deadline;
-    if !burned && end > now + Duration::hours(WARN_HOURS) {
+    if !burned && window.is_some_and(|window| end > now + window) {
         return Ok(None);
     }
     let extra = db

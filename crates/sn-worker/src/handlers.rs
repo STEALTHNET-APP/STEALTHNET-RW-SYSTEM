@@ -141,6 +141,16 @@ impl JobHandler for CoreHandlers {
                     Err(err) => JobResult::from_error(err, attempt),
                 }
             }
+            JobPayload::AutoRenewTopUp { client_id } => {
+                match services
+                    .autorenew()
+                    .after_top_up(*client_id, services.now())
+                    .await
+                {
+                    Ok(_) => JobResult::Done,
+                    Err(err) => JobResult::from_error(err, attempt),
+                }
+            }
             JobPayload::BalanceOperation { operation_id } => {
                 match services
                     .clients()

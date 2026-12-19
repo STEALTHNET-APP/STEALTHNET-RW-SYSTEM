@@ -614,6 +614,15 @@ impl<'c> TariffsRepo<'c> {
         tariff_from(row.tariff, periods, squads)
     }
 
+    pub async fn period_tariff(&mut self, id: PeriodId) -> StoreResult<Option<TariffId>> {
+        let tariff: Option<i64> =
+            sqlx::query_scalar("SELECT tariff_id FROM tariff_periods WHERE id = $1")
+                .bind(id.0)
+                .fetch_optional(&mut *self.conn)
+                .await?;
+        Ok(tariff.map(TariffId))
+    }
+
     pub async fn create(&mut self, tariff: &NewTariff) -> StoreResult<Tariff> {
         check_periods(&tariff.periods)?;
         let mut tx = sqlx::Connection::begin(&mut *self.conn).await?;

@@ -103,6 +103,7 @@ async fn у_сроков_в_кнопках_объём_а_при_продлени
                 autorenew: AutoRenewState {
                     enabled: false,
                     period_id: Some(bought),
+                    pinned: false,
                 },
             })
             .await

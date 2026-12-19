@@ -804,11 +804,17 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.autorenew_failed_plain" => {
             "Couldn't renew your subscription. Top up your balance and we'll renew it automatically."
         }
+        "notify.autorenew_burn" => {
+            "Top up by {date}, or your {traffic} of unused traffic will expire."
+        }
         "notify.autorenew_pay" => {
             "Automatic renewal didn't go through. Renew by {date} to keep the VPN on."
         }
         "notify.autorenew_pay_plain" => {
             "Automatic renewal didn't go through. Renew by hand to keep the VPN on."
+        }
+        "notify.autorenew_pay_burn" => {
+            "Pay for the renewal by {date}, or your {traffic} of unused traffic will expire."
         }
         "notify.autorenew_disabled" => {
             "Auto-renewal is off because the payment failed. Renew the subscription by hand."

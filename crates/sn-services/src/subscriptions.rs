@@ -14,6 +14,7 @@ use sn_domain::subscription::{
     AdminStatus, AutoRenewState, PeriodProgress, Subscription, SubscriptionStatus, admin_status,
     period_progress,
 };
+use sn_domain::tariff::Tariff;
 use sn_modules::catalog::limits::quotas::offer::{self as quota_offer, SubQuota};
 use sn_remnawave::{
     DateRange, DropConnectionsRequest, HwidDevice, HwidDevices, RemnaError, RemnaUser,
@@ -83,7 +84,66 @@ pub mod actions {
     pub const QUOTA_ADDON: &str = "subscription.quota_addon";
     pub const QUOTA_ADDON_REVOKED: &str = "subscription.quota_addon_revoked";
     pub const AUTORENEW_STOPPED: &str = "subscription.autorenew_stopped";
+    pub const AUTORENEW_PERIOD: &str = "subscription.autorenew_period";
     pub const EXTRA_TRAFFIC_SETTLED: &str = "subscription.extra_traffic_settled";
+}
+
+pub const AUTORENEW_PERIOD_UNKNOWN: &str = "autorenew.period";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct AutoRenewChange {
+    pub enabled: bool,
+    #[serde(default)]
+    pub period_id: Option<PeriodId>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+pub fn period_title(tariff: &Tariff, id: PeriodId, currency: Currency) -> Option<String> {
+    let period = tariff.period(id)?;
+    let mut parts = vec![sn_domain::format::days(period.days)];
+    if let Some(bytes) = tariff.period_traffic(period).limit_bytes {
+        parts.push(sn_domain::format::traffic(bytes));
+    }
+    if let Some(price) = period.price(currency) {
+        parts.push(sn_domain::format::money_exact(price));
+    }
+    Some(parts.join(" · "))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoRenewPeriod {
+    pub id: PeriodId,
+    pub title: String,
+    pub offered: bool,
+}
+
+pub fn autorenew_periods(
+    tariff: &Tariff,
+    current: Option<PeriodId>,
+    currency: Currency,
+) -> Vec<AutoRenewPeriod> {
+    let mut periods: Vec<AutoRenewPeriod> = tariff
+        .offered_periods(currency)
+        .into_iter()
+        .filter_map(|period| {
+            Some(AutoRenewPeriod {
+                id: period.id,
+                title: period_title(tariff, period.id, currency)?,
+                offered: true,
+            })
+        })
+        .collect();
+    if let Some(id) = current.filter(|id| !periods.iter().any(|p| p.id == *id))
+        && let Some(title) = period_title(tariff, id, currency)
+    {
+        periods.push(AutoRenewPeriod {
+            id,
+            title,
+            offered: false,
+        });
+    }
+    periods
 }
 
 pub(crate) async fn with_subscription_lock<T, E, F>(
@@ -206,6 +266,7 @@ pub struct AdminSubscriptionView {
     pub usage: Option<UsageView>,
     pub remna_reachable: bool,
     pub remna_missing_at: Option<DateTime<Utc>>,
+    pub autorenew_periods: Vec<AutoRenewPeriod>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -450,7 +511,7 @@ pub(crate) async fn stop_autorenew(
             id,
             AutoRenewState {
                 enabled: false,
-                period_id: subscription.autorenew.period_id,
+                ..subscription.autorenew
             },
         )
         .await?;
@@ -965,6 +1026,8 @@ impl<'a> SubscriptionOps<'a> {
     ) -> ServiceResult<AdminSubscriptionView> {
         let subscription = self.owned(id, actor).await?;
         staff_only(actor)?;
+        let periods = self.autorenew_periods(&subscription).await?;
+        let kept = &periods;
         let stored = |reachable: bool| async move {
             let view = self.view_of(id, None, Vec::new()).await?;
             Ok::<AdminSubscriptionView, ServiceError>(AdminSubscriptionView {
@@ -975,6 +1038,7 @@ impl<'a> SubscriptionOps<'a> {
                 usage: None,
                 remna_reachable: reachable,
                 remna_missing_at: self.missing_since(id).await?,
+                autorenew_periods: kept.clone(),
             })
         };
         let Some(link) = &subscription.remna else {
@@ -1064,7 +1128,28 @@ impl<'a> SubscriptionOps<'a> {
             usage: usage.map(|usage| usage::usage_view(&usage, range)),
             remna_reachable: true,
             remna_missing_at: None,
+            autorenew_periods: periods,
         })
+    }
+
+    async fn autorenew_periods(
+        &self,
+        subscription: &Subscription,
+    ) -> ServiceResult<Vec<AutoRenewPeriod>> {
+        let Some(tariff) = subscription.tariff_id else {
+            return Ok(Vec::new());
+        };
+        let mut conn = self.services.store().conn().await?;
+        let tariff = match conn.tariffs().get(tariff).await {
+            Ok(tariff) => tariff,
+            Err(StoreError::NotFound(_)) => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        Ok(autorenew_periods(
+            &tariff,
+            subscription.autorenew.period_id,
+            self.services.settings().currency,
+        ))
     }
 
     pub async fn connections(
@@ -1237,7 +1322,29 @@ impl<'a> SubscriptionOps<'a> {
         period_id: Option<PeriodId>,
         actor: Actor,
     ) -> ServiceResult<()> {
+        self.change_autorenew(
+            id,
+            AutoRenewChange {
+                enabled,
+                period_id,
+                pinned: None,
+            },
+            actor,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn change_autorenew(
+        &self,
+        id: SubscriptionId,
+        change: AutoRenewChange,
+        actor: Actor,
+    ) -> ServiceResult<AutoRenewState> {
         let subscription = self.owned(id, actor).await?;
+        let staff = matches!(actor, Actor::Admin(_));
+        let enabled = change.enabled;
+        let (state, tariff) = self.autorenew_state(&subscription, change, staff).await?;
         let live = {
             let mut conn = self.services.store().conn().await?;
             crate::renewals::live_link(&mut conn, subscription.id).await?
@@ -1269,17 +1376,100 @@ impl<'a> SubscriptionOps<'a> {
                 .cancel_link(link.id, source, actor)
                 .await?;
         }
-        let mut conn = self.services.store().conn().await?;
-        conn.subscriptions()
-            .set_autorenew(
-                subscription.id,
-                AutoRenewState {
-                    enabled,
-                    period_id: period_id.or(subscription.autorenew.period_id),
-                },
-            )
+        let mut tx = self.services.store().begin().await?;
+        tx.subscriptions()
+            .set_autorenew(subscription.id, state)
             .await?;
-        Ok(())
+        let was = subscription.autorenew;
+        if staff && state != was {
+            let currency = self.services.settings().currency;
+            let title = |period: Option<PeriodId>| {
+                period.map(|id| {
+                    tariff
+                        .as_ref()
+                        .and_then(|tariff| period_title(tariff, id, currency))
+                        .unwrap_or_else(|| format!("срок {id}"))
+                })
+            };
+            tx.audit()
+                .record(&actor.audit(
+                    actions::AUTORENEW_PERIOD,
+                    sn_store::audit_entity::SUBSCRIPTION,
+                    Some(subscription.id.0),
+                    json!({
+                        "client_id": subscription.client_id,
+                        "enabled": state.enabled,
+                        "was_enabled": was.enabled,
+                        "from": title(was.period_id),
+                        "to": title(state.period_id),
+                        "from_id": was.period_id,
+                        "to_id": state.period_id,
+                        "pinned": state.pinned,
+                        "was_pinned": was.pinned,
+                    }),
+                ))
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(state)
+    }
+
+    async fn autorenew_state(
+        &self,
+        subscription: &Subscription,
+        change: AutoRenewChange,
+        staff: bool,
+    ) -> ServiceResult<(AutoRenewState, Option<Tariff>)> {
+        let current = subscription.autorenew;
+        let pinned = match change.pinned {
+            Some(pinned) if staff => pinned,
+            _ => current.pinned,
+        };
+        let requested = change
+            .period_id
+            .filter(|period| Some(*period) != current.period_id)
+            .filter(|_| staff || !current.keeps_period());
+        let tariff = match subscription.tariff_id {
+            Some(tariff) if staff || requested.is_some() => {
+                let mut conn = self.services.store().conn().await?;
+                match conn.tariffs().get(tariff).await {
+                    Ok(tariff) => Some(tariff),
+                    Err(StoreError::NotFound(_)) => None,
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            _ => None,
+        };
+        if let Some(period) = requested {
+            let currency = self.services.settings().currency;
+            let offered = tariff.as_ref().is_some_and(|tariff| {
+                tariff
+                    .offered_periods(currency)
+                    .iter()
+                    .any(|p| p.id == period)
+            });
+            if !offered {
+                return Err(ServiceError::rejected(
+                    AUTORENEW_PERIOD_UNKNOWN,
+                    "Такой срок не продаётся в тарифе этой подписки",
+                ));
+            }
+        }
+        let period_id = requested.or(current.period_id);
+        if staff && pinned && period_id.is_none() {
+            return Err(ServiceError::rejected(
+                AUTORENEW_PERIOD_UNKNOWN,
+                "Чтобы закрепить срок автопродления, выберите его",
+            ));
+        }
+        Ok((
+            AutoRenewState {
+                enabled: change.enabled,
+                period_id,
+                pinned,
+            },
+            tariff,
+        ))
     }
 
     pub async fn add_days(
@@ -1934,7 +2124,7 @@ impl<'a> SubscriptionOps<'a> {
                     subscription.id,
                     AutoRenewState {
                         enabled: false,
-                        period_id: subscription.autorenew.period_id,
+                        ..subscription.autorenew
                     },
                 )
                 .await?;
@@ -2077,7 +2267,7 @@ impl<'a> SubscriptionOps<'a> {
                     subscription.id,
                     AutoRenewState {
                         enabled: true,
-                        period_id: subscription.autorenew.period_id,
+                        ..subscription.autorenew
                     },
                 )
                 .await?;

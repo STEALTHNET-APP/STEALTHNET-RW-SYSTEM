@@ -1547,6 +1547,7 @@ async fn autorenew_off(kit: &Kit, id: SubscriptionId) {
             AutoRenewState {
                 enabled: false,
                 period_id: None,
+                pinned: false,
             },
         )
         .await

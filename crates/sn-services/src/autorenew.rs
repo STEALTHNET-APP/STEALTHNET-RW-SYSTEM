@@ -30,7 +30,11 @@ use sn_store::{AttemptResult, Db, DueCursor, InvoiceUpdate, LockSpace, Tx, audit
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod leftover_tests;
 mod notice;
+#[cfg(test)]
+mod pinned_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -97,11 +101,18 @@ enum Repeat {
     Unclear(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    Schedule,
+    TopUp,
+}
+
 struct Slot<'s> {
     subscription: &'s Subscription,
     cycle: String,
     number: u32,
     paid_until: DateTime<Utc>,
+    trigger: Trigger,
 }
 
 struct Card {
@@ -339,7 +350,10 @@ impl<'a> AutoRenew<'a> {
         now: DateTime<Utc>,
     ) {
         report.due += 1;
-        match self.renew(subscription, lapse, now).await {
+        match self
+            .renew(subscription, lapse, now, Trigger::Schedule)
+            .await
+        {
             Ok(Attempt::Charged) => report.charged += 1,
             Ok(Attempt::Reminded) => report.reminded += 1,
             Ok(Attempt::Skipped) => {}
@@ -348,6 +362,49 @@ impl<'a> AutoRenew<'a> {
                 report.failed += 1;
                 tracing::warn!(subscription = %subscription.id, error = %err, "автопродление не выполнено");
             }
+        }
+    }
+
+    pub async fn after_top_up(
+        &self,
+        client_id: ClientId,
+        now: DateTime<Utc>,
+    ) -> ServiceResult<AutoRenewReport> {
+        let mut report = AutoRenewReport::default();
+        if self.services.remna().is_err() {
+            return Ok(report);
+        }
+        let (subscriptions, lapses) = {
+            let mut conn = self.services.store().conn().await?;
+            let subscriptions: Vec<Subscription> = conn
+                .subscriptions()
+                .by_client(client_id)
+                .await?
+                .into_iter()
+                .filter(|s| s.autorenew.enabled && s.ended_at.is_none())
+                .collect();
+            let ids: Vec<_> = subscriptions.iter().map(|s| s.id).collect();
+            let lapses = crate::grace::open_for(&mut conn, &ids).await?;
+            (subscriptions, lapses)
+        };
+        let mut failure = None;
+        for subscription in &subscriptions {
+            report.due += 1;
+            let lapse = lapses.get(&subscription.id).copied();
+            match self.renew(subscription, lapse, now, Trigger::TopUp).await {
+                Ok(Attempt::Charged) => report.charged += 1,
+                Ok(Attempt::Failed) => report.failed += 1,
+                Ok(Attempt::Reminded | Attempt::Skipped) => {}
+                Err(err) => {
+                    report.failed += 1;
+                    tracing::warn!(subscription = %subscription.id, error = %err, "автопродление после пополнения не выполнено");
+                    failure.get_or_insert(err);
+                }
+            }
+        }
+        match failure {
+            Some(err) => Err(err),
+            None => Ok(report),
         }
     }
 
@@ -402,6 +459,7 @@ impl<'a> AutoRenew<'a> {
         subscription: &Subscription,
         lapse: Option<Lapse>,
         now: DateTime<Utc>,
+        trigger: Trigger,
     ) -> ServiceResult<Attempt> {
         let settings = self.services.settings();
         let Some(expire_at) = subscription.mirror.expire_at else {
@@ -410,16 +468,33 @@ impl<'a> AutoRenew<'a> {
         let paid_until = lapse.map_or(expire_at, |lapse| lapse.paid_until(expire_at));
         let cycle = cycle_key(paid_until);
         if now > paid_until + Duration::days(i64::from(settings.autorenew.retry_days)) {
-            self.disable(subscription, &cycle).await?;
+            if trigger == Trigger::Schedule {
+                self.disable(subscription, &cycle).await?;
+            }
             return Ok(Attempt::Skipped);
         }
         let window_start =
             paid_until - Duration::days(i64::from(settings.autorenew.charge_days_before));
+        if now < window_start && trigger == Trigger::TopUp {
+            return Ok(Attempt::Skipped);
+        }
         let day = u32::try_from((now - window_start).num_days().max(0)).unwrap_or(u32::MAX - 1);
-        let number = day + 1;
         let mut tx = self.services.store().begin().await?;
         tx.lock(LockSpace::AutoRenew, subscription.id.0).await?;
         let done = tx.autorenew().attempts(subscription.id, &cycle).await?;
+        let number = match trigger {
+            Trigger::Schedule => day + 1,
+            Trigger::TopUp => {
+                let last = tx.autorenew().last_result(subscription.id, &cycle).await?;
+                if !matches!(
+                    last,
+                    Some(AttemptResult::Insufficient | AttemptResult::Reminded)
+                ) {
+                    return Ok(Attempt::Skipped);
+                }
+                done + 1
+            }
+        };
         if done >= number {
             return Ok(Attempt::Skipped);
         }
@@ -433,23 +508,26 @@ impl<'a> AutoRenew<'a> {
         {
             return Ok(Attempt::Skipped);
         }
-        for missed in 1..number {
-            tx.autorenew()
-                .record_attempt(
-                    current.id,
-                    &cycle,
-                    missed,
-                    AttemptResult::Skipped,
-                    None,
-                    Some("попытка пропущена"),
-                )
-                .await?;
+        if trigger == Trigger::Schedule {
+            for missed in 1..number {
+                tx.autorenew()
+                    .record_attempt(
+                        current.id,
+                        &cycle,
+                        missed,
+                        AttemptResult::Skipped,
+                        None,
+                        Some("попытка пропущена"),
+                    )
+                    .await?;
+            }
         }
         let slot = Slot {
             subscription: &current,
             cycle,
             number,
             paid_until,
+            trigger,
         };
         let client = tx.clients().get(current.client_id).await?;
         if client.is_blocked() {
@@ -551,11 +629,18 @@ impl<'a> AutoRenew<'a> {
                 debit,
             )
             .await?;
-            let details = format!(
-                "списано с баланса {}, платёж {}",
-                format::money_exact(total),
-                paid.payment.public_id
-            );
+            let details = match trigger {
+                Trigger::Schedule => format!(
+                    "списано с баланса {}, платёж {}",
+                    format::money_exact(total),
+                    paid.payment.public_id
+                ),
+                Trigger::TopUp => format!(
+                    "списано с баланса {} сразу после пополнения, платёж {}",
+                    format::money_exact(total),
+                    paid.payment.public_id
+                ),
+            };
             return self
                 .close(
                     tx,
@@ -567,9 +652,16 @@ impl<'a> AutoRenew<'a> {
                 )
                 .await;
         }
+        if trigger == Trigger::TopUp {
+            tx.rollback().await?;
+            return Ok(Attempt::Skipped);
+        }
         if let Some(card) = self.saved_card(&mut tx, current.client_id).await? {
             return self.charge_card(tx, &slot, order, total, card).await;
         }
+        let burn = self
+            .burn_warning(&mut tx, &current, &order, lapse, now)
+            .await?;
         let reminded = tx
             .autorenew()
             .mark_notified(
@@ -594,6 +686,8 @@ impl<'a> AutoRenew<'a> {
                             "tariff": order.snapshot.as_ref().map(|s| &s.name),
                             "missing": total.checked_sub(balance)?,
                             "balance_off": !self.services.payments().balance_enabled(),
+                            "burn_at": burn.map(|note| note.until),
+                            "leftover_bytes": burn.map(|note| note.bytes),
                         }),
                     },
                     None,
@@ -637,6 +731,10 @@ impl<'a> AutoRenew<'a> {
         details: &str,
         attempt: Attempt,
     ) -> ServiceResult<Attempt> {
+        if slot.trigger == Trigger::TopUp && result != AttemptResult::Charged {
+            tx.rollback().await?;
+            return Ok(Attempt::Skipped);
+        }
         if tx
             .autorenew()
             .record_attempt(
@@ -655,6 +753,27 @@ impl<'a> AutoRenew<'a> {
             tx.rollback().await?;
             Ok(Attempt::Skipped)
         }
+    }
+
+    async fn burn_warning(
+        &self,
+        tx: &mut Tx,
+        current: &Subscription,
+        order: &NewOrder,
+        lapse: Option<Lapse>,
+        now: DateTime<Utc>,
+    ) -> ServiceResult<Option<crate::renewal_rules::LeftoverNote>> {
+        let PurchaseIntent::Subscription {
+            tariff_id,
+            period_id,
+            ..
+        } = &order.intent
+        else {
+            return Ok(None);
+        };
+        let tariff = tx.tariffs().get(*tariff_id).await?;
+        let policy = tariff.traffic_for(Some(*period_id));
+        crate::renewal_rules::burn_warning(tx, &tariff, &policy, current, lapse, now).await
     }
 
     async fn unfinished(
@@ -1339,7 +1458,7 @@ impl<'a> AutoRenew<'a> {
                 current.id,
                 AutoRenewState {
                     enabled: false,
-                    period_id: current.autorenew.period_id,
+                    ..current.autorenew
                 },
             )
             .await?;

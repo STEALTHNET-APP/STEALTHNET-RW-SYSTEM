@@ -16,6 +16,7 @@ use sn_services::client_export::{ExportFormat, ExportRequest, ExportSees};
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
 use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
+use sn_services::subscriptions::AutoRenewChange;
 use sn_store::{ClientConditions, ClientFilter, ClientListItem, ClientSort, ClientSortKey};
 
 pub fn routes() -> Router<AppState> {
@@ -46,6 +47,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/subscriptions/{id}", get(subscription))
         .route("/subscriptions/{id}/connection-keys", get(connection_keys))
+        .route("/subscriptions/{id}/autorenew", put(subscription_autorenew))
         .route(
             "/subscriptions/{id}/actions/{action}",
             post(subscription_action),
@@ -814,6 +816,21 @@ async fn connection_keys(
         .connection_keys(SubscriptionId(id), admin.actor())
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(keys)).into_response())
+}
+
+async fn subscription_autorenew(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<AutoRenewChange>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::ClientsWrite)?;
+    let autorenew = state
+        .services
+        .subscriptions()
+        .change_autorenew(SubscriptionId(id), body, admin.actor())
+        .await?;
+    Ok(Json(serde_json::json!({ "autorenew": autorenew })))
 }
 
 #[derive(Deserialize, Default)]

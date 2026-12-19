@@ -8,6 +8,7 @@ use std::borrow::Cow;
 
 const DEVICES_BY_PLACE: i64 = 1_590;
 const SUBSCRIPTION_DEVICE_PRICE: i64 = 1791;
+const AUTORENEW_PERIOD_PINNED: i64 = 1745;
 
 async fn subscriber(db: &mut impl Db) -> SubscriptionId {
     let client = client(db, &Person::NOBODY).await;
@@ -91,7 +92,10 @@ async fn при_обновлении_уходят_подозрения_по_од
         migrations: Cow::Owned(
             MIGRATOR
                 .iter()
-                .filter(|m| m.version < DEVICES_BY_PLACE || m.version == SUBSCRIPTION_DEVICE_PRICE)
+                .filter(|m| {
+                    m.version < DEVICES_BY_PLACE
+                        || [SUBSCRIPTION_DEVICE_PRICE, AUTORENEW_PERIOD_PINNED].contains(&m.version)
+                })
                 .cloned()
                 .collect(),
         ),

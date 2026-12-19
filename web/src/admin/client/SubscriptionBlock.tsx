@@ -4,6 +4,8 @@ import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, tr
 import { Icon } from '../../lib/icons';
 import { planWithTerm } from '../../lib/planTerm';
 import type { Grace, GraceTraffic, Renewal, Subscription } from '../clients/types';
+import { autoRenewFact } from './autoRenew';
+import { AutoRenewDialog } from './AutoRenewDialog';
 import { DevicePriceFact } from './DevicePrice';
 import { LimitsDialog, QrDialog } from './dialogs';
 import { historyWhen } from './history';
@@ -16,6 +18,7 @@ import { RemovedDevices } from './RemovedDevices';
 import { agentMark, PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
 import { UsageBlock } from './UsageBlock';
 import type { Connections, Device, PasswordsChanged, SubRequest, SubscriptionDetails, TariffBrief } from './types';
+import './email.css';
 import { hasUsage } from './usage';
 
 type View = { subscription: Subscription; subscription_url?: string | null } & Partial<SubscriptionDetails>;
@@ -124,6 +127,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
   const [usageOpen, setUsageOpen] = useState(false);
   const [limits, setLimits] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
   const [devicesKey, setDevicesKey] = useState(0);
 
   useEffect(() => {
@@ -134,6 +138,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
     setError(null);
     setUsageOpen(false);
     setKeys(false);
+    setAutoOpen(false);
   }, [sub.id]);
 
   const base = `/api/admin/subscriptions/${sub.id}/actions`;
@@ -328,6 +333,8 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
   const squads = details?.squads ?? [];
   const live = !sub.ended_at;
   const canAct = writable && live && !busy;
+  const periods = details?.autorenew_periods ?? [];
+  const autoFact = sub.kind !== 'trial' && !liveRenewal && periods.length > 0 ? autoRenewFact(sub.autorenew, periods) : null;
 
   return (
     <>
@@ -410,6 +417,26 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
                   {details.grace.limited ? ', пока работают только Telegram и оплата' : ''}, дни отсрочки войдут в следующее продление
                 </span>
                 {details.grace.traffic ? <span className="muted cc-renewal-note">{graceTrafficLine(details.grace.traffic)}</span> : null}
+              </span>
+            </div>
+          ) : null}
+          {autoFact ? (
+            <div className="cc-fact">
+              <span className="muted">{renewal ? 'Продление с баланса' : 'Автопродление'}</span>
+              <span className="cc-fact-v cc-renewal">
+                <span className="em-row">
+                  <span>{autoFact.line}</span>
+                  {writable && live ? (
+                    <button type="button" className="em-edit" aria-haspopup="dialog" aria-label="Изменить автопродление" onClick={() => setAutoOpen(true)} disabled={busy}>
+                      Изменить
+                    </button>
+                  ) : null}
+                </span>
+                {autoFact.notes.map((note) => (
+                  <span key={note} className="muted cc-renewal-note">
+                    {note}
+                  </span>
+                ))}
               </span>
             </div>
           ) : null}
@@ -580,6 +607,20 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             setLimits(false);
             onView(view as View);
             setMessage('Лимиты изменены');
+            onHistory();
+          }}
+        />
+      ) : null}
+      {autoOpen ? (
+        <AutoRenewDialog
+          subscriptionId={sub.id}
+          autorenew={sub.autorenew}
+          periods={periods}
+          onClose={() => setAutoOpen(false)}
+          onDone={(autorenew) => {
+            setAutoOpen(false);
+            onView({ subscription: { ...sub, autorenew } });
+            setMessage('Автопродление сохранено');
             onHistory();
           }}
         />

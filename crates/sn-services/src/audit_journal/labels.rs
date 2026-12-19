@@ -562,6 +562,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.autorenew_period",
+        "Автопродление подписки изменено",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.refund_action",
         "Действие с подпиской после возврата",
         Area::Subscriptions,
@@ -2375,6 +2380,38 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    (
+        "subscription.autorenew_period",
+        "from",
+        "Срок автопродления был",
+    ),
+    (
+        "subscription.autorenew_period",
+        "to",
+        "Срок автопродления стал",
+    ),
+    ("subscription.autorenew_period", "from_id", "Срок был, №"),
+    ("subscription.autorenew_period", "to_id", "Срок стал, №"),
+    (
+        "subscription.autorenew_period",
+        "enabled",
+        "Автопродление включено",
+    ),
+    (
+        "subscription.autorenew_period",
+        "was_enabled",
+        "Было включено",
+    ),
+    (
+        "subscription.autorenew_period",
+        "pinned",
+        "Срок не меняется при покупке",
+    ),
+    (
+        "subscription.autorenew_period",
+        "was_pinned",
+        "Был закреплён",
+    ),
     ("tariff.update", "prices", "Цены"),
     ("tariff.update", "category", "Категория"),
     ("tariff.update", "texts", "Изменены тексты"),

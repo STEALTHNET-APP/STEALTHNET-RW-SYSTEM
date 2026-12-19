@@ -76,6 +76,7 @@ async fn plan(
             autorenew: AutoRenewState {
                 enabled: autorenew,
                 period_id: None,
+                pinned: false,
             },
         })
         .await

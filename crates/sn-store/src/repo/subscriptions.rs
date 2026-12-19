@@ -146,6 +146,7 @@ struct SubscriptionRow {
     period_days: Option<i32>,
     autorenew_enabled: bool,
     autorenew_period_id: Option<i64>,
+    autorenew_period_pinned: bool,
     status: Option<String>,
     expire_at: Option<DateTime<Utc>>,
     traffic_used_bytes: Option<i64>,
@@ -166,7 +167,7 @@ struct SubscriptionRow {
 }
 
 const COLUMNS: &str = "id, public_id, client_id, tariff_id, kind, remna_user_id, remna_username, short_uuid, extra_devices, \
-                       period_started_at, period_days, autorenew_enabled, autorenew_period_id, status, expire_at, \
+                       period_started_at, period_days, autorenew_enabled, autorenew_period_id, autorenew_period_pinned, status, expire_at, \
                        traffic_used_bytes, traffic_limit_bytes, traffic_strategy, hwid_limit, devices_count, online_at, \
                        first_connected_at, last_node_uuid, remna_updated_at, synced_at, created_at, ended_at, device_limit, \
                        device_price_minor, device_price_currency";
@@ -199,6 +200,7 @@ impl TryFrom<SubscriptionRow> for Subscription {
             autorenew: AutoRenewState {
                 enabled: row.autorenew_enabled,
                 period_id: row.autorenew_period_id.map(PeriodId),
+                pinned: row.autorenew_period_pinned,
             },
             mirror: RemnaMirror {
                 status: row
@@ -269,8 +271,8 @@ impl<'c> SubscriptionsRepo<'c> {
 
     pub async fn create(&mut self, sub: &NewSubscription) -> StoreResult<Subscription> {
         let row: SubscriptionRow = sqlx::query_as(&format!(
-            "INSERT INTO subscriptions (client_id, tariff_id, kind, extra_devices, autorenew_enabled, autorenew_period_id) \
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING {COLUMNS}"
+            "INSERT INTO subscriptions (client_id, tariff_id, kind, extra_devices, autorenew_enabled, autorenew_period_id, \
+             autorenew_period_pinned) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
         ))
         .bind(sub.client_id.0)
         .bind(sub.tariff_id.map(|t| t.0))
@@ -278,6 +280,7 @@ impl<'c> SubscriptionsRepo<'c> {
         .bind(to_i32(sub.extra_devices, "extra_devices")?)
         .bind(sub.autorenew.enabled)
         .bind(sub.autorenew.period_id.map(|p| p.0))
+        .bind(sub.autorenew.pinned)
         .fetch_one(&mut *self.conn)
         .await?;
         row.try_into()
@@ -686,12 +689,16 @@ impl<'c> SubscriptionsRepo<'c> {
         id: SubscriptionId,
         state: AutoRenewState,
     ) -> StoreResult<()> {
-        sqlx::query("UPDATE subscriptions SET autorenew_enabled = $2, autorenew_period_id = $3 WHERE id = $1")
-            .bind(id.0)
-            .bind(state.enabled)
-            .bind(state.period_id.map(|p| p.0))
-            .execute(&mut *self.conn)
-            .await?;
+        sqlx::query(
+            "UPDATE subscriptions SET autorenew_enabled = $2, autorenew_period_id = $3, \
+             autorenew_period_pinned = $4 WHERE id = $1",
+        )
+        .bind(id.0)
+        .bind(state.enabled)
+        .bind(state.period_id.map(|p| p.0))
+        .bind(state.pinned)
+        .execute(&mut *self.conn)
+        .await?;
         Ok(())
     }
 

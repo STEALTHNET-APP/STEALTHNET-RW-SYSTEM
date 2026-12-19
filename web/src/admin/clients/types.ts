@@ -50,7 +50,7 @@ export type Subscription = {
   extra_devices: number;
   period_started_at: string | null;
   period_days: number | null;
-  autorenew: { enabled: boolean; period_id: number | null };
+  autorenew: { enabled: boolean; period_id: number | null; pinned?: boolean };
   mirror: Mirror;
   created_at: string;
   ended_at: string | null;

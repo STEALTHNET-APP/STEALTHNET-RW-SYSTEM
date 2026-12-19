@@ -6,6 +6,8 @@ import { Icon, type IconName } from '../../lib/icons';
 import type { Renewal, Subscription } from '../clients/types';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
+import { autoRenewFact } from './autoRenew';
+import { AutoRenewDialog } from './AutoRenewDialog';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, LimitsDialog, MessageDialog } from './dialogs';
 import { DevicePriceFact } from './DevicePrice';
 import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
@@ -36,6 +38,7 @@ import { ClientProtect } from '../protect/ClientProtect';
 import type { ClientCard, Device, HistoryPage, PasswordsChanged, SubscriptionDetails } from './types';
 import '../home/phone.css';
 import './phone.css';
+import './email.css';
 import { useClientUtm } from '../utm/ClientSource';
 import { Avatar } from '../Avatar';
 import { ExtendDialog } from './ExtendDialog';
@@ -59,6 +62,7 @@ type Dialogs =
   | 'app-links'
   | 'keys'
   | 'renewal'
+  | 'autorenew'
   | 'block'
   | 'reset-2fa'
   | 'delete-sub'
@@ -408,6 +412,9 @@ export function ClientPhone() {
       ? `${traffic(details.traffic_30d_bytes)} за 30${NBSP}дней, без лимита`
       : `${traffic(used)}, без лимита`;
   const trafficTail = limitBytes && reset ? `, сброс ${reset}` : '';
+  const liveRenewal = details?.renewal && (details.renewal.status === 'active' || details.renewal.status === 'cancelling');
+  const autoPeriods = details?.autorenew_periods ?? [];
+  const autoFact = sub && sub.kind !== 'trial' && !liveRenewal && autoPeriods.length > 0 ? autoRenewFact(sub.autorenew, autoPeriods) : null;
   const lines = (history?.items ?? []).map((item, index) => historyLine(item, index, { clientId: card.client.id, referrer: card.stats.referrer, referrerManual: card.stats.referrer_manual }));
   const deviceCount = devices ? devices.length : (mirror?.devices_count ?? 0);
   const referralBalance = positive(card.referral_balance);
@@ -823,6 +830,26 @@ export function ClientPhone() {
             <dd className="pc-muted">{blocked ? 'Нет, клиент заблокирован' : 'Нет активной подписки'}</dd>
           </div>
         ) : null}
+        {autoFact ? (
+          <div className="pc-fact pc-auto">
+            <dt>{details?.renewal ? 'Продление с баланса' : 'Автопродление'}</dt>
+            <dd>
+              <span className="em-row">
+                <span>{autoFact.line}</span>
+                {writable && sub && !sub.ended_at ? (
+                  <button type="button" className="em-edit" aria-haspopup="dialog" aria-label="Изменить автопродление" onClick={() => setDialog('autorenew')}>
+                    Изменить
+                  </button>
+                ) : null}
+              </span>
+              {autoFact.notes.map((note) => (
+                <span key={note} className="pc-small pc-muted" style={{ display: 'block' }}>
+                  {note}
+                </span>
+              ))}
+            </dd>
+          </div>
+        ) : null}
         {details?.renewal ? (
           <div className="pc-fact">
             <dt>Автопродление</dt>
@@ -1216,6 +1243,20 @@ export function ClientPhone() {
       ) : null}
       {dialog === 'keys' && sub ? <KeysDrawer subId={sub.id} onClose={closeDialog} /> : null}
       {dialog === 'app-links' && sub ? <AppLinkSheet subId={sub.id} onClose={() => setDialog('')} /> : null}
+      {dialog === 'autorenew' && sub && autoFact ? (
+        <AutoRenewDialog
+          subscriptionId={sub.id}
+          autorenew={sub.autorenew}
+          periods={details?.autorenew_periods ?? []}
+          onClose={() => setDialog('')}
+          onDone={(autorenew) => {
+            setDialog('');
+            applyView({ subscription: { ...sub, autorenew } });
+            show({ kind: 'info', head: 'Автопродление сохранено' });
+            void loadHistory();
+          }}
+        />
+      ) : null}
       {dialog === 'renewal' && sub && details?.renewal ? (
         <ConfirmDialog
           title="Отменить автопродление"

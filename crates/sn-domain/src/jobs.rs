@@ -16,10 +16,12 @@ pub enum JobKind {
     ModuleTask,
     RemnaContacts,
     BalanceOperation,
+    #[serde(rename = "autorenew_top_up")]
+    AutoRenewTopUp,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 8] = [
+    pub const ALL: [JobKind; 9] = [
         JobKind::FulfillOrder,
         JobKind::ProcessRemnaEvent,
         JobKind::SyncSubscription,
@@ -28,6 +30,7 @@ impl JobKind {
         JobKind::ModuleTask,
         JobKind::RemnaContacts,
         JobKind::BalanceOperation,
+        JobKind::AutoRenewTopUp,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -40,6 +43,7 @@ impl JobKind {
             JobKind::ModuleTask => "module_task",
             JobKind::RemnaContacts => "remna_contacts",
             JobKind::BalanceOperation => "balance_operation",
+            JobKind::AutoRenewTopUp => "autorenew_top_up",
         }
     }
 
@@ -56,7 +60,8 @@ impl JobKind {
             JobKind::ProcessRemnaEvent
             | JobKind::SyncSubscription
             | JobKind::RemnaContacts
-            | JobKind::BalanceOperation => 8,
+            | JobKind::BalanceOperation
+            | JobKind::AutoRenewTopUp => 8,
             JobKind::PollPayment => 20,
             JobKind::Notify => 6,
             JobKind::ModuleTask => 5,
@@ -95,6 +100,10 @@ pub enum JobPayload {
     BalanceOperation {
         operation_id: Uuid,
     },
+    #[serde(rename = "autorenew_top_up")]
+    AutoRenewTopUp {
+        client_id: ClientId,
+    },
 }
 
 impl JobPayload {
@@ -108,6 +117,7 @@ impl JobPayload {
             JobPayload::ModuleTask { .. } => JobKind::ModuleTask,
             JobPayload::RemnaContacts { .. } => JobKind::RemnaContacts,
             JobPayload::BalanceOperation { .. } => JobKind::BalanceOperation,
+            JobPayload::AutoRenewTopUp { .. } => JobKind::AutoRenewTopUp,
         }
     }
 
@@ -120,7 +130,8 @@ impl JobPayload {
             | JobPayload::Notify { .. }
             | JobPayload::ModuleTask { .. }
             | JobPayload::RemnaContacts { .. }
-            | JobPayload::BalanceOperation { .. } => None,
+            | JobPayload::BalanceOperation { .. }
+            | JobPayload::AutoRenewTopUp { .. } => None,
         }
     }
 }
@@ -185,6 +196,29 @@ mod tests {
         assert_eq!(payload.kind().as_str(), "fulfill_order");
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["kind"], "fulfill_order");
+    }
+
+    #[test]
+    fn продление_после_пополнения_читается_обратно_под_одним_именем() {
+        let payload = JobPayload::AutoRenewTopUp {
+            client_id: ClientId(42),
+        };
+        assert_eq!(payload.dedupe_key(), None);
+        assert_eq!(payload.kind(), JobKind::AutoRenewTopUp);
+        assert_eq!(
+            JobKind::parse("autorenew_top_up").unwrap(),
+            JobKind::AutoRenewTopUp
+        );
+        assert_eq!(
+            serde_json::to_value(JobKind::AutoRenewTopUp).unwrap(),
+            "autorenew_top_up"
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "autorenew_top_up", "client_id": 42})
+        );
+        assert_eq!(serde_json::from_value::<JobPayload>(json).unwrap(), payload);
     }
 
     #[test]

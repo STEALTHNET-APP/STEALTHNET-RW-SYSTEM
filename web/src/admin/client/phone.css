@@ -326,11 +326,13 @@
   line-height: 20px;
 }
 
-.pc-prof .em-edit {
+.pc-prof .em-edit,
+.pc-auto .em-edit {
   position: relative;
 }
 
-.pc-prof .em-edit::after {
+.pc-prof .em-edit::after,
+.pc-auto .em-edit::after {
   content: '';
   position: absolute;
   inset: -12px -8px;

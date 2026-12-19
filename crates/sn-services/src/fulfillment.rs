@@ -14,7 +14,7 @@ use sn_domain::devices::{CurrentDevices, DeviceChoice};
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
 use sn_domain::ids::{
-    CategoryId, ClientId, JobId, OrderId, RemnaUserId, SquadId, SubscriptionId, TariffId,
+    CategoryId, ClientId, JobId, OrderId, PeriodId, RemnaUserId, SquadId, SubscriptionId, TariffId,
 };
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::Wallet;
@@ -395,6 +395,24 @@ impl From<sqlx::Error> for Halt {
 
 fn same_moment(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
     a.timestamp_millis() == b.timestamp_millis()
+}
+
+pub(crate) async fn autorenew_after_purchase(
+    db: &mut impl Db,
+    current: &Subscription,
+    enabled: bool,
+    period: PeriodId,
+    tariff: TariffId,
+) -> ServiceResult<AutoRenewState> {
+    let same_tariff = match current
+        .autorenew
+        .period_id
+        .filter(|_| current.autorenew.pinned)
+    {
+        Some(pinned) => db.tariffs().period_tariff(pinned).await? == Some(tariff),
+        None => false,
+    };
+    Ok(current.autorenew.bought(enabled, period, same_tariff))
 }
 
 async fn client_blocked(tx: &mut Tx, client_id: ClientId) -> Result<bool, Halt> {
@@ -1271,14 +1289,11 @@ impl<'a> Fulfillment<'a> {
             } else {
                 current.autorenew.enabled
             };
+            let state =
+                autorenew_after_purchase(tx, &current, enabled, *period_id, snapshot.tariff_id)
+                    .await?;
             tx.subscriptions()
-                .set_autorenew(
-                    subscription.id,
-                    AutoRenewState {
-                        enabled,
-                        period_id: Some(*period_id),
-                    },
-                )
+                .set_autorenew(subscription.id, state)
                 .await?;
         } else if custom && subscription.autorenew.enabled {
             tx.subscriptions()
@@ -1886,6 +1901,7 @@ impl<'a> Fulfillment<'a> {
                 AutoRenewState {
                     enabled: false,
                     period_id: *period_id,
+                    pinned: false,
                 },
                 0,
             ),
@@ -1899,6 +1915,7 @@ impl<'a> Fulfillment<'a> {
                 AutoRenewState {
                     enabled: settings.autorenew.enable_for_new,
                     period_id: Some(*period_id),
+                    pinned: false,
                 },
                 *extra_devices,
             ),
@@ -1915,6 +1932,7 @@ impl<'a> Fulfillment<'a> {
                 AutoRenewState {
                     enabled: false,
                     period_id: *period_id,
+                    pinned: false,
                 },
                 0,
             ),
@@ -2670,14 +2688,16 @@ impl<'a> Fulfillment<'a> {
                 } else {
                     current.autorenew.enabled
                 };
+                let state = autorenew_after_purchase(
+                    &mut tx,
+                    &current,
+                    enabled,
+                    *period_id,
+                    snapshot.tariff_id,
+                )
+                .await?;
                 tx.subscriptions()
-                    .set_autorenew(
-                        subscription.id,
-                        AutoRenewState {
-                            enabled,
-                            period_id: Some(*period_id),
-                        },
-                    )
+                    .set_autorenew(subscription.id, state)
                     .await?;
                 if enabled {
                     None

@@ -1083,10 +1083,46 @@ pub fn render(
         ),
         _ => (param(params, "text")?, None),
     };
+    let text = match burn_note(content, template, params, offset) {
+        Some(note) => format!("{text}\n\n{note}"),
+        None => text,
+    };
     Some(Rendered {
         text,
         keyboard: keyboard(content, button),
     })
+}
+
+fn burn_moment(params: &serde_json::Value, offset: FixedOffset) -> Option<(String, String)> {
+    let at = DateTime::parse_from_rfc3339(params.get("burn_at")?.as_str()?)
+        .ok()?
+        .with_timezone(&Utc);
+    let bytes = params
+        .get("leftover_bytes")?
+        .as_u64()
+        .filter(|bytes| *bytes > 0)?;
+    Some((
+        sn_services::renewal_rules::moment(at, offset, lang::current()),
+        text::traffic(bytes),
+    ))
+}
+
+fn burn_note(
+    content: &Content,
+    template: &str,
+    params: &serde_json::Value,
+    offset: FixedOffset,
+) -> Option<String> {
+    if template != templates::AUTORENEW_FAILED {
+        return None;
+    }
+    let (date, traffic) = burn_moment(params, offset)?;
+    let key = if params["balance_off"].as_bool() == Some(true) {
+        "notify.autorenew_pay_burn"
+    } else {
+        "notify.autorenew_burn"
+    };
+    Some(content.text(key, &[("date", Text(&date)), ("traffic", Text(&traffic))]))
 }
 
 pub struct NotifyHandler {
@@ -1460,15 +1496,27 @@ pub fn letter_of(
                 .maybe("term", raw_term(params)),
         ),
         templates::AUTORENEW_REMINDER if balance_off => {
-            (LetterId::RenewalManual, Values::new().maybe("date", date))
+            let (until, traffic) = burn_moment(params, offset).unzip();
+            (
+                LetterId::RenewalManual,
+                Values::new()
+                    .maybe("date", date)
+                    .maybe("until", until)
+                    .maybe("traffic", traffic),
+            )
         }
-        templates::AUTORENEW_REMINDER => (
-            LetterId::RenewalShort,
-            Values::new()
-                .maybe("date", date)
-                .maybe("missing", raw(params, "missing"))
-                .maybe("amount", amount()),
-        ),
+        templates::AUTORENEW_REMINDER => {
+            let (until, traffic) = burn_moment(params, offset).unzip();
+            (
+                LetterId::RenewalShort,
+                Values::new()
+                    .maybe("date", date)
+                    .maybe("missing", raw(params, "missing"))
+                    .maybe("amount", amount())
+                    .maybe("until", until)
+                    .maybe("traffic", traffic),
+            )
+        }
         templates::AUTORENEW_CHARGE_FAILED | templates::AUTORENEW_FAILED if balance_off => {
             (LetterId::RenewalManual, Values::new().maybe("date", date))
         }

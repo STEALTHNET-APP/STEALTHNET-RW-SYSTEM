@@ -714,6 +714,7 @@ async fn давно_истёкшая_подписка_завершается_п�
                 autorenew: AutoRenewState {
                     enabled: true,
                     period_id: None,
+                    pinned: false,
                 },
             })
             .await
@@ -1617,6 +1618,7 @@ async fn задания_выполняются_пока_идёт_долгая_с
                 autorenew: AutoRenewState {
                     enabled: false,
                     period_id: None,
+                    pinned: false,
                 },
             })
             .await
@@ -1909,5 +1911,46 @@ async fn воркер_запускает_каждую_периодическую
         missing.is_empty(),
         "периодические работы не запускались: {missing:?}"
     );
+    setup.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn пополнение_баланса_ставит_задачу_продления_и_воркер_её_выполняет() {
+    let Some(setup) = setup(Vec::new()).await else {
+        return;
+    };
+    let services = &setup.services;
+    let client_id = client(services, 506).await;
+    services
+        .change_balance(BalanceChange {
+            client_id,
+            wallet: Wallet::Main,
+            amount: Money::new(500, Currency::Usd),
+            kind: LedgerKind::TopUp,
+            comment: None,
+            idempotency_key: "test:topup:506".into(),
+            order_id: None,
+            payment_id: None,
+        })
+        .await
+        .unwrap();
+    services.events().dispatch_pending(100).await.unwrap();
+    let queued: Vec<String> = sqlx::query_scalar("SELECT kind FROM jobs WHERE status = 'queued'")
+        .fetch_all(services.store().pool())
+        .await
+        .unwrap();
+    assert!(
+        queued.iter().any(|kind| kind == "autorenew_top_up"),
+        "{queued:?}"
+    );
+    let worker = Worker::new(services.clone(), WorkerConfig::default());
+    worker.tick().await.unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE kind = 'autorenew_top_up' AND status <> 'done'",
+    )
+    .fetch_one(services.store().pool())
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
     setup.db.cleanup().await;
 }

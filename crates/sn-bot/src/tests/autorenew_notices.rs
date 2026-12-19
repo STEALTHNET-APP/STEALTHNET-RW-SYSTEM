@@ -277,6 +277,7 @@ async fn до_списания_бот_предупреждает_только_о
             AutoRenewState {
                 enabled: true,
                 period_id: Some(tariff.periods[0].id),
+                pinned: false,
             },
         )
         .await
@@ -360,4 +361,77 @@ fn старые_задания_без_тарифа_и_тексты_по_умол
         show(&own, templates::AUTORENEW_REMINDER, &old).replace('\u{a0}', " "),
         "Подписка: не хватает 399 ₽"
     );
+}
+
+#[test]
+fn напоминание_говорит_до_какого_часа_пополнить_чтобы_остаток_не_сгорел() {
+    let base = json!({
+        "subscription_id": 7,
+        "expire_at": "2027-02-18T14:00:00Z",
+        "amount": {"minor": 29900, "currency": "RUB"},
+        "balance": {"minor": 10000, "currency": "RUB"},
+        "missing": {"minor": 19900, "currency": "RUB"},
+        "balance_off": false
+    });
+    let mut burning = base.clone();
+    burning["burn_at"] = json!("2027-02-18T15:00:00Z");
+    burning["leftover_bytes"] = json!(60u64 << 30);
+    let standard = Content::default();
+    let plain = show(&standard, templates::AUTORENEW_REMINDER, &base).replace('\u{a0}', " ");
+    assert_eq!(
+        show(&standard, templates::AUTORENEW_REMINDER, &burning).replace('\u{a0}', " "),
+        format!(
+            "{plain}\n\nПополните баланс до 18 февраля 2027 в 15:00 (UTC), иначе остаток трафика 60 ГБ сгорит."
+        )
+    );
+    let mut spent = burning.clone();
+    spent["leftover_bytes"] = json!(0);
+    assert_eq!(
+        show(&standard, templates::AUTORENEW_REMINDER, &spent).replace('\u{a0}', " "),
+        plain
+    );
+    let mut manual = burning.clone();
+    manual["balance_off"] = json!(true);
+    let manual_text =
+        show(&standard, templates::AUTORENEW_REMINDER, &manual).replace('\u{a0}', " ");
+    assert!(
+        manual_text.ends_with("\n\nОплатите продление до 18 февраля 2027 в 15:00 (UTC), иначе остаток трафика 60 ГБ сгорит."),
+        "{manual_text}"
+    );
+    let en = sn_services::bot_content::BotContent::default().in_locale(Locale::En);
+    let english = sn_domain::lang::sync_scope(Locale::En, || {
+        show(&en.content, templates::AUTORENEW_REMINDER, &burning).replace('\u{a0}', " ")
+    });
+    assert!(
+        english.ends_with("\n\nTop up by February 18, 2027 at 15:00 (UTC), or your 60 GB of unused traffic will expire."),
+        "{english}"
+    );
+    let mut cfg = ContentConfig::default();
+    cfg.texts.insert(
+        "notify.autorenew_burn".into(),
+        "Успейте до {date}: {traffic}".into(),
+    );
+    let own = Content::new(cfg);
+    assert!(
+        show(&own, templates::AUTORENEW_REMINDER, &burning)
+            .replace('\u{a0}', " ")
+            .ends_with("\n\nУспейте до 18 февраля 2027 в 15:00 (UTC): 60 ГБ")
+    );
+    let utc = FixedOffset::east_opt(0).unwrap();
+    let (letter, values) =
+        crate::notify::letter_of(templates::AUTORENEW_REMINDER, &burning, utc).unwrap();
+    assert_eq!(letter, sn_domain::mail_letters::LetterId::RenewalShort);
+    let spaced = |value: Option<&str>| value.map(|v| v.replace('\u{a0}', " "));
+    assert_eq!(
+        spaced(values.get("until")).as_deref(),
+        Some("18 февраля 2027 в 15:00 (UTC)")
+    );
+    assert_eq!(spaced(values.get("traffic")).as_deref(), Some("60 ГБ"));
+    let (letter, values) =
+        crate::notify::letter_of(templates::AUTORENEW_REMINDER, &manual, utc).unwrap();
+    assert_eq!(letter, sn_domain::mail_letters::LetterId::RenewalManual);
+    assert_eq!(spaced(values.get("traffic")).as_deref(), Some("60 ГБ"));
+    let (_, values) = crate::notify::letter_of(templates::AUTORENEW_REMINDER, &base, utc).unwrap();
+    assert_eq!(values.get("until"), None);
+    assert_eq!(values.get("traffic"), None);
 }

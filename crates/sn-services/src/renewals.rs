@@ -834,7 +834,7 @@ async fn mark_autorenew(tx: &mut Tx, id: SubscriptionId, enabled: bool) -> Servi
             id,
             AutoRenewState {
                 enabled,
-                period_id: subscription.autorenew.period_id,
+                ..subscription.autorenew
             },
         )
         .await?;

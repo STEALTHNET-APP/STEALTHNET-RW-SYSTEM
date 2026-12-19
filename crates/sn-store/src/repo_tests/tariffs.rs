@@ -47,6 +47,7 @@ async fn правка_тарифа_выключает_исчезнувший_с�
             autorenew: AutoRenewState {
                 enabled: true,
                 period_id: Some(quarter.id),
+                pinned: false,
             },
         })
         .await
@@ -635,6 +636,7 @@ async fn сроки_с_одними_днями_живут_по_своим_ном
             autorenew: AutoRenewState {
                 enabled: true,
                 period_id: Some(ids[2]),
+                pinned: false,
             },
         })
         .await

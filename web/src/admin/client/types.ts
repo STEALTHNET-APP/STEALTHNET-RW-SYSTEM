@@ -78,7 +78,10 @@ export type SubscriptionDetails = {
   remna_page?: string | null;
   renewal?: Renewal | null;
   grace?: Grace | null;
+  autorenew_periods?: AutoRenewPeriod[];
 };
+
+export type AutoRenewPeriod = { id: number; title: string; offered: boolean };
 
 export type AgentFlag = 'script' | 'preview' | 'empty';
 

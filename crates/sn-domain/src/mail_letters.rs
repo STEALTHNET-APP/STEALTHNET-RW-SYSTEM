@@ -347,6 +347,19 @@ const UNTIL: Var = var(
 );
 
 const LEFT: Var = var("left", "сколько осталось", Sample::Text("20 ГБ", "20 GB"));
+const BURN_UNTIL: Var = maybe(
+    "until",
+    "до какого времени пополнить, чтобы остаток трафика не сгорел",
+    Sample::Text(
+        "14 февраля 2027 в 18:00 (UTC+3)",
+        "14 February 2027 at 18:00 (UTC+3)",
+    ),
+);
+const BURN_TRAFFIC: Var = maybe(
+    "traffic",
+    "остаток трафика, который сгорит",
+    Sample::Text("20 ГБ", "20 GB"),
+);
 
 const SERVERS: Var = var(
     "title",
@@ -723,12 +736,13 @@ pub const CATALOG: [Spec; 47] = [
         group: Group::Renewal,
         title: "Не хватает на автопродление",
         when: "Продление скоро, а на балансе меньше его цены",
-        vars: &[DATE, MISSING, PRICE],
+        vars: &[DATE, MISSING, PRICE, BURN_UNTIL, BURN_TRAFFIC],
         required: &[],
         path: &["/cabinet/topup"],
         ru: Texts {
             subject: &["Пополните баланс для автопродления"],
             text: &[
+                "Подписка действует до {date}. Для автопродления на балансе не хватает {missing}. Пополните его до {until}, иначе остаток трафика {traffic} сгорит.",
                 "Подписка действует до {date}. Для автопродления на балансе не хватает {missing} — пополните его, и подписка продлится сама.",
             ],
             button: "Пополнить баланс",
@@ -736,6 +750,7 @@ pub const CATALOG: [Spec; 47] = [
         en: Texts {
             subject: &["Top up your balance for auto-renewal"],
             text: &[
+                "Your subscription runs until {date}. Auto-renewal needs {missing} more on your balance. Top it up by {until}, or your {traffic} of unused traffic will expire.",
                 "Your subscription runs until {date}. Auto-renewal needs {missing} more on your balance — top it up and the subscription renews by itself.",
             ],
             button: "Top up balance",
@@ -769,19 +784,23 @@ pub const CATALOG: [Spec; 47] = [
         group: Group::Renewal,
         title: "Продлите вручную",
         when: "Автопродление не сработает: оплата с баланса выключена",
-        vars: &[DATE],
+        vars: &[DATE, BURN_UNTIL, BURN_TRAFFIC],
         required: &[],
         path: RENEWAL,
         ru: Texts {
             subject: &["Продлите подписку вручную"],
             text: &[
+                "Продлить подписку автоматически не получилось. Продлите её до {date}, чтобы VPN не отключился. Если не успеете до {until}, остаток трафика {traffic} сгорит.",
                 "Продлить подписку автоматически не получилось. Продлите её до {date}, чтобы VPN не отключился.",
             ],
             button: "Продлить",
         },
         en: Texts {
             subject: &["Renew your subscription by hand"],
-            text: &["Automatic renewal didn't go through. Renew by {date} to keep the VPN on."],
+            text: &[
+                "Automatic renewal didn't go through. Renew by {date} to keep the VPN on. If you don't by {until}, your {traffic} of unused traffic will expire.",
+                "Automatic renewal didn't go through. Renew by {date} to keep the VPN on.",
+            ],
             button: "Renew",
         },
     },

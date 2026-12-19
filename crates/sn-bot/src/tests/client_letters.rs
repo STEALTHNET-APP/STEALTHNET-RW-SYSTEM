@@ -500,6 +500,10 @@ async fn напоминание_до_автопродления_приходит
             notify::templates::AUTORENEW_REMINDER,
             serde_json::json!({"expire_at": "2027-02-14T10:00:00Z", "amount": price, "missing": short, "balance_off": true}),
         ),
+        (
+            notify::templates::AUTORENEW_REMINDER,
+            serde_json::json!({"expire_at": "2027-02-14T10:00:00Z", "amount": price, "missing": short, "balance_off": false, "burn_at": "2027-02-14T11:00:00Z", "leftover_bytes": 60u64 << 30}),
+        ),
     ];
     for (template, params) in cases {
         assert_eq!(
@@ -508,7 +512,7 @@ async fn напоминание_до_автопродления_приходит
         );
     }
     let sent_mail = letters.lock().unwrap().clone();
-    assert_eq!(sent_mail.len(), 3);
+    assert_eq!(sent_mail.len(), 4);
     assert_eq!(
         subject_of(&sent_mail[0]),
         "Пополните баланс для автопродления"
@@ -517,6 +521,14 @@ async fn напоминание_до_автопродления_приходит
     assert!(
         reminder.contains("на балансе не хватает 200\u{a0}₽"),
         "{reminder}"
+    );
+    assert!(!reminder.contains("сгорит"), "{reminder}");
+    let burning = decoded(&sent_mail[3]).replace('\u{a0}', " ");
+    assert!(
+        burning.contains(
+            "Пополните его до 14 февраля 2027 в 11:00 (UTC), иначе остаток трафика 60 ГБ сгорит."
+        ),
+        "{burning}"
     );
     assert!(
         reminder.contains("https://vpn.example.com/cabinet/topup"),

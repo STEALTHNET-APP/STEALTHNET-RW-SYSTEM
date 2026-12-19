@@ -180,7 +180,7 @@ pub(crate) async fn flaky_kit(pay: Arc<FlakyPay>) -> Option<Kit> {
     })
 }
 
-async fn drain_to(kit: &Kit, client_id: ClientId, keep: i64) {
+pub(crate) async fn drain_to(kit: &Kit, client_id: ClientId, keep: i64) {
     let current = balance(&kit.services, client_id).await;
     kit.services
         .change_balance(BalanceChange {
@@ -227,7 +227,7 @@ pub(crate) async fn renewals(kit: &Kit, subscription: &Subscription) -> Vec<(Ord
     out
 }
 
-async fn attempts(kit: &Kit, subscription: &Subscription) -> u32 {
+pub(crate) async fn attempts(kit: &Kit, subscription: &Subscription) -> u32 {
     let cycle = subscription
         .mirror
         .expire_at
@@ -1415,6 +1415,7 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
         autorenew: AutoRenewState {
             enabled: true,
             period_id: Some(sn_domain::ids::PeriodId(12)),
+            pinned: false,
         },
         mirror: Default::default(),
         created_at: chrono::Utc::now(),
@@ -1609,7 +1610,7 @@ async fn при_выключенном_балансе_тратится_оста�
     kit.db.cleanup().await;
 }
 
-fn notices(queued: &[JobPayload], name: &str) -> Vec<(ClientId, serde_json::Value)> {
+pub(crate) fn notices(queued: &[JobPayload], name: &str) -> Vec<(ClientId, serde_json::Value)> {
     queued
         .iter()
         .filter_map(|job| match job {

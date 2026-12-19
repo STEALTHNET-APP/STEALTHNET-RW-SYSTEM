@@ -421,6 +421,19 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const note = details.reason === 'chargeback' ? 'После чарджбэка' : item.actor_kind === 'admin' ? `${actor}: возврат денег` : 'При возврате денег';
           return { ...base, what: 'Автопродление выключено', note, sum: '' };
         }
+        case 'subscription.autorenew_period': {
+          const enabled = details.enabled === true;
+          const switched = enabled !== (details.was_enabled === true);
+          const pinned = details.pinned === true;
+          const to = str(details.to);
+          const from = str(details.from);
+          const notes = [
+            actor,
+            to && to !== from ? (from ? `срок ${to}, было ${from}` : `срок ${to}`) : null,
+            pinned !== (details.was_pinned === true) ? (pinned ? 'срок закреплён' : 'закрепление снято') : null,
+          ];
+          return { ...base, what: switched ? (enabled ? 'Автопродление включено' : 'Автопродление выключено') : 'Автопродление изменено', note: notes.filter(Boolean).join(', '), sum: '' };
+        }
         case 'subscription.remove_days': {
           const n = num(details.days);
           return { ...base, what: n ? `Убрано ${days(n)}` : 'Убраны дни', note: actor, sum: '' };

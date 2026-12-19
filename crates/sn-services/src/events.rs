@@ -1,7 +1,10 @@
 use crate::error::ServiceResult;
 use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
+use sn_domain::events::DomainEvent;
 use sn_domain::ids::{ClientId, EventId};
+use sn_domain::jobs::JobPayload;
+use sn_domain::ledger::Wallet;
 use sn_domain::module::ModuleId;
 use sn_modules::ModuleContext;
 use sn_store::{ActorKind, AuditEntry, Db, Delivery, DeliveryStatus, StoredEvent, Tx};
@@ -18,6 +21,18 @@ const ERROR_LENGTH: usize = 500;
 pub fn retry_delay(attempts: u32) -> Duration {
     let shift = attempts.saturating_sub(1).min(20);
     Duration::seconds((FIRST_RETRY_SECONDS << shift).min(LONGEST_RETRY_SECONDS))
+}
+
+fn topped_up(event: &DomainEvent) -> Option<ClientId> {
+    match event {
+        DomainEvent::BalanceChanged {
+            client_id,
+            wallet: Wallet::Main,
+            delta,
+            ..
+        } if delta.minor > 0 => Some(*client_id),
+        _ => None,
+    }
 }
 
 fn earliest(current: Option<DateTime<Utc>>, next: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
@@ -65,6 +80,7 @@ impl<'a> EventDispatcher<'a> {
             waiting: tx.events().waiting_modules().await?.into_iter().collect(),
         };
         let mut finished = Vec::new();
+        let mut topped = HashSet::new();
         for stored in &events {
             let (fresh, targets) = match known.remove(&stored.id) {
                 None => (
@@ -83,6 +99,14 @@ impl<'a> EventDispatcher<'a> {
                         .collect(),
                 ),
             };
+            if fresh
+                && let Some(client_id) = topped_up(&stored.event)
+                && topped.insert(client_id)
+            {
+                tx.jobs()
+                    .enqueue(&JobPayload::AutoRenewTopUp { client_id }, None)
+                    .await?;
+            }
             let mut next = None;
             for delivery in targets {
                 let delivery = self.attempt(&mut tx, &round, stored, delivery).await?;

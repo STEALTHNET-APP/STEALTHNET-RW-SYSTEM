@@ -138,6 +138,25 @@ test('выключенное автопродление объясняет, по
   assert.equal(disputed.note, 'После чарджбэка');
 });
 
+test('смена срока автопродления видна со сроками и закреплением', () => {
+  const pinned = purse('subscription.autorenew_period', {
+    enabled: true,
+    was_enabled: true,
+    from: '30 дней · 100 ГБ · 299 ₽',
+    to: '30 дней · 50 ГБ · 199 ₽',
+    pinned: true,
+    was_pinned: false,
+  });
+  assert.equal(pinned.what, 'Автопродление изменено');
+  assert.equal(pinned.note, 'owner@example.com, срок 30 дней · 50 ГБ · 199 ₽, было 30 дней · 100 ГБ · 299 ₽, срок закреплён');
+  const off = purse('subscription.autorenew_period', { enabled: false, was_enabled: true, from: '30 дней', to: '30 дней', pinned: false, was_pinned: false });
+  assert.equal(off.what, 'Автопродление выключено');
+  assert.equal(off.note, 'owner@example.com');
+  const unpinned = purse('subscription.autorenew_period', { enabled: true, was_enabled: false, from: null, to: '30 дней', pinned: false, was_pinned: true });
+  assert.equal(unpinned.what, 'Автопродление включено');
+  assert.equal(unpinned.note, 'owner@example.com, срок 30 дней, закрепление снято');
+});
+
 test('перевод с основного баланса на реферальный виден с суммой, администратором и причиной', () => {
   const flat = (text) => text.replaceAll(' ', ' ');
   const row = purse('client.referral_from_main', {

@@ -4464,6 +4464,13 @@ pub static CATALOG: &[Entry] = &[
         &[],
     ),
     text(
+        "notify.autorenew_burn",
+        Notify,
+        "Автопродление не прошло: когда сгорит остаток трафика",
+        "Пополните баланс до {date}, иначе остаток трафика {traffic} сгорит.",
+        &[DATE, LEFTOVER],
+    ),
+    text(
         "notify.autorenew_pay",
         Notify,
         "Продлите вручную (баланс выключен)",
@@ -4476,6 +4483,13 @@ pub static CATALOG: &[Entry] = &[
         "Продлите вручную, без даты",
         "Продлить подписку автоматически не получилось. Продлите её вручную, чтобы VPN не отключился.",
         &[],
+    ),
+    text(
+        "notify.autorenew_pay_burn",
+        Notify,
+        "Продлите вручную: когда сгорит остаток трафика",
+        "Оплатите продление до {date}, иначе остаток трафика {traffic} сгорит.",
+        &[DATE, LEFTOVER],
     ),
     text(
         "notify.autorenew_disabled",
