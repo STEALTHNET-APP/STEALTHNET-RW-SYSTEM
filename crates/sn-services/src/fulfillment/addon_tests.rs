@@ -45,6 +45,7 @@ async fn limited(kit: &Kit, reset: TrafficReset, leftover: TrafficLeftover) -> T
                         rub: Some(4_900),
                     },
                     monthly_stars: Some(Stars(50)),
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy {

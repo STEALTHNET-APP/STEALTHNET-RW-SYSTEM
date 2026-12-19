@@ -182,7 +182,19 @@ fn input_of(tariff: &Tariff) -> crate::tariffs::TariffInput {
         description: tariff.description.clone(),
         on_sale: tariff.on_sale,
         sort: tariff.sort,
-        devices: tariff.devices.clone(),
+        devices: crate::tariffs::DevicesInput {
+            included: tariff.devices.included,
+            extra: tariff
+                .devices
+                .extra
+                .as_ref()
+                .map(|extra| crate::tariffs::ExtraDevicesInput {
+                    max: extra.max,
+                    monthly: extra.monthly,
+                    monthly_stars: extra.monthly_stars,
+                    offer_new: Some(extra.offer_new),
+                }),
+        },
         traffic: tariff.traffic,
         traffic_addon: tariff.traffic_addon.clone(),
         squads: tariff.squads.clone(),

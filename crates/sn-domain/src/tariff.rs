@@ -108,11 +108,21 @@ impl TariffPeriod {
     }
 }
 
+const fn offered() -> bool {
+    true
+}
+
+const fn is_offered(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtraDevices {
     pub max: u32,
     pub monthly: CurrencyPrices,
     pub monthly_stars: Option<Stars>,
+    #[serde(default = "offered", skip_serializing_if = "is_offered")]
+    pub offer_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,6 +350,13 @@ pub struct Tariff {
 }
 
 impl Tariff {
+    pub fn for_new_subscription(mut self) -> Self {
+        if self.devices.extra.as_ref().is_some_and(|e| !e.offer_new) {
+            self.devices.extra = None;
+        }
+        self
+    }
+
     pub fn device_discount(&self, extra: u32) -> Option<DeviceDiscount> {
         self.devices.extra.as_ref()?;
         device_discount(&self.device_discounts, extra)
@@ -771,6 +788,7 @@ pub(crate) mod fixtures {
                 rub: Some(4900),
             },
             monthly_stars: Some(Stars(50)),
+            offer_new: true,
         })
     }
 
@@ -951,6 +969,27 @@ mod tests {
         );
         assert_eq!(devices.max_total(), 5);
     }
+
+    #[test]
+    fn предложение_доп_устройств_новой_подписке_включено_если_не_выключено_явно() {
+        let stored = serde_json::json!({ "max": 2, "monthly": { "usd": 99, "rub": null }, "monthly_stars": null });
+        let extra: ExtraDevices = serde_json::from_value(stored.clone()).unwrap();
+        assert!(extra.offer_new);
+        assert_eq!(serde_json::to_value(&extra).unwrap(), stored);
+        let quiet = ExtraDevices {
+            offer_new: false,
+            ..extra
+        };
+        assert_eq!(serde_json::to_value(&quiet).unwrap()["offer_new"], false);
+        let mut tariff = standard();
+        assert_eq!(tariff.clone().for_new_subscription(), tariff);
+        tariff.devices.extra = Some(quiet);
+        let fresh = tariff.clone().for_new_subscription();
+        assert_eq!(fresh.devices.extra, None);
+        assert_eq!(fresh.devices.included, 3);
+        assert_eq!(tariff.devices.max_total(), 5);
+    }
+
     #[test]
     fn скидка_за_устройства_берётся_по_самой_большой_подходящей_ступени() {
         let mut tariff = standard();

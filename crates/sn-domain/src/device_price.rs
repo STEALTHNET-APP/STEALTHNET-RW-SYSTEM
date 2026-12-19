@@ -37,6 +37,7 @@ pub fn devices_for(
     if max == 0 {
         return devices;
     }
+    let offer_new = devices.extra.as_ref().is_none_or(|extra| extra.offer_new);
     let mut monthly = CurrencyPrices::default();
     monthly.set(currency, Some(price.minor));
     DevicePolicy {
@@ -45,6 +46,7 @@ pub fn devices_for(
             max,
             monthly,
             monthly_stars: None,
+            offer_new,
         }),
     }
 }
@@ -97,6 +99,7 @@ mod tests {
                     rub: Some(9_000),
                 },
                 monthly_stars: Some(Stars(50)),
+                offer_new: true,
             }),
         }
     }

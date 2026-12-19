@@ -38,6 +38,7 @@ pub(super) async fn with_extra(db: &TestDb, category: &str, name: &str, max: u32
                         rub: Some(9_000),
                     },
                     monthly_stars: None,
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy::UNLIMITED,

@@ -1435,14 +1435,17 @@ async fn personal(
     tariff: &Tariff,
 ) -> Result<Tariff, BotError> {
     let Some(target) = target else {
-        return Ok(tariff.clone());
+        return Ok(tariff.clone().for_new_subscription());
     };
     let mut conn = services.store().conn().await?;
     let subscription = match conn.subscriptions().get(target).await {
         Ok(subscription) if subscription.client_id == client.id => subscription,
-        Ok(_) | Err(StoreError::NotFound(_)) => return Ok(tariff.clone()),
+        Ok(_) | Err(StoreError::NotFound(_)) => return Ok(tariff.clone().for_new_subscription()),
         Err(err) => return Err(err.into()),
     };
+    if subscription.kind == SubscriptionKind::Trial {
+        return Ok(tariff.clone().for_new_subscription());
+    }
     Ok(device_price::tariff_for(
         tariff.clone(),
         Some(&subscription),

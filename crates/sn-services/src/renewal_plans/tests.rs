@@ -82,6 +82,7 @@ async fn plan(kit: &Kit, category_id: CategoryId, name: &str, gb: u64, days: &[u
                         rub: Some(10_000),
                     },
                     monthly_stars: None,
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy {

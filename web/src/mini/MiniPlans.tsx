@@ -17,7 +17,7 @@ import { methodKey } from '../lib/methods';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, withOwnDevices, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 
@@ -87,7 +87,7 @@ export function MiniPlans() {
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
   const plain = useMemo(() => plansFor(common, rule, target, subs), [common, rule, target, subs]);
-  const offers = useMemo(() => withOwnDevices(plain, view, options), [plain, view, options]);
+  const offers = useMemo(() => offeredDevices(plain, view, options), [plain, view, options]);
   const chosenOffer = offerById(offers, tariffId);
   const [period, setPeriod] = useState<number | null>(null);
   const [devices, setDevices] = useState(0);
@@ -252,7 +252,7 @@ export function MiniPlans() {
   const forced = full && typeof target === 'number' && target !== wanted ? target : null;
   useEffect(() => {
     const held = forced === null ? undefined : subs.find((v) => v.subscription.id === forced);
-    const heldOffer = offerById(withOwnDevices(common, held, options), tariffId);
+    const heldOffer = offerById(offeredDevices(common, held, options), tariffId);
     if (held && heldOffer) {
       const kept = deviceChoice(heldOffer, ownOf(held));
       setDevices(kept.free + kept.suggested);
@@ -275,7 +275,7 @@ export function MiniPlans() {
     }
     setPicked(next);
     const nextView = targetView(subs, next, multi);
-    apply(targetPick(withOwnDevices(plansFor(common, rule, next, subs), nextView, options), ownOf(nextView), choice, featured));
+    apply(targetPick(offeredDevices(plansFor(common, rule, next, subs), nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       choose(next);
     }

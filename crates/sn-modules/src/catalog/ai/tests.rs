@@ -203,6 +203,7 @@ async fn tariff(store: &Store) {
                         rub: Some(5_000),
                     },
                     monthly_stars: None,
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy::UNLIMITED,

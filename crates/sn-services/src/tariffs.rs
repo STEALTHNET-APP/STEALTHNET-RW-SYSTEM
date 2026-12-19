@@ -8,9 +8,9 @@ use sn_domain::ids::{AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, Tariff
 use sn_domain::money::{Currency, Stars};
 use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
 use sn_domain::tariff::{
-    Category, CurrencyPrices, DeviceDiscount, DevicePolicy, Tariff, TariffChannels, TariffPeriod,
-    TrafficAddon, check_device_discounts, check_subscription_limit, clean_description,
-    same_term_reason,
+    Category, CurrencyPrices, DeviceDiscount, DevicePolicy, ExtraDevices, Tariff, TariffChannels,
+    TariffPeriod, TrafficAddon, check_device_discounts, check_subscription_limit,
+    clean_description, same_term_reason,
 };
 use sn_domain::tariff_texts::TariffTexts;
 use sn_domain::traffic::TrafficPolicy;
@@ -224,7 +224,7 @@ pub struct TariffInput {
     pub on_sale: bool,
     #[serde(default)]
     pub sort: i32,
-    pub devices: DevicePolicy,
+    pub devices: DevicesInput,
     #[serde(default)]
     pub traffic: TrafficPolicy,
     #[serde(default)]
@@ -248,6 +248,34 @@ pub struct RenewalInput {
     pub after_end: TrafficAfterEnd,
     pub min_days: Option<u32>,
     pub from_other: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DevicesInput {
+    pub included: u32,
+    pub extra: Option<ExtraDevicesInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ExtraDevicesInput {
+    pub max: u32,
+    pub monthly: CurrencyPrices,
+    pub monthly_stars: Option<Stars>,
+    pub offer_new: Option<bool>,
+}
+
+impl DevicesInput {
+    fn policy(&self, offered: bool) -> DevicePolicy {
+        DevicePolicy {
+            included: self.included,
+            extra: self.extra.as_ref().map(|extra| ExtraDevices {
+                max: extra.max,
+                monthly: extra.monthly,
+                monthly_stars: extra.monthly_stars,
+                offer_new: extra.offer_new.unwrap_or(offered),
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -548,7 +576,7 @@ impl TariffInput {
                     active: p.active,
                 })
                 .collect(),
-            devices: self.devices.clone(),
+            devices: self.devices.policy(true),
             traffic: self.traffic,
             squads: self.squads.clone(),
             external_squad: self.external_squad,
@@ -618,7 +646,7 @@ impl TariffInput {
                 .and_then(|d| clean_description(d).ok().flatten()),
             on_sale: self.on_sale,
             sort: self.sort,
-            devices: self.devices.clone(),
+            devices: self.devices.policy(true),
             traffic: self.traffic,
             squads: self.squads.clone(),
             external_squad: self.external_squad,
@@ -1075,6 +1103,9 @@ impl<'a> TariffAdmin<'a> {
         let current = tx.tariffs().get(id).await?;
         let renewal = input.renewal_over(current.renewal)?;
         let mut next = input.to_new();
+        next.devices = input
+            .devices
+            .policy(current.devices.extra.as_ref().is_none_or(|e| e.offer_new));
         let moved = if input.category_id == current.category_id {
             None
         } else {
@@ -1286,7 +1317,6 @@ impl<'a> TariffAdmin<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sn_domain::tariff::ExtraDevices;
     use uuid::Uuid;
 
     #[test]
@@ -1319,15 +1349,16 @@ mod tests {
             description: None,
             on_sale: true,
             sort: 0,
-            devices: DevicePolicy {
+            devices: DevicesInput {
                 included: 3,
-                extra: Some(ExtraDevices {
+                extra: Some(ExtraDevicesInput {
                     max: 2,
                     monthly: CurrencyPrices {
                         usd: Some(99),
                         rub: Some(4_900),
                     },
                     monthly_stars: Some(Stars(50)),
+                    offer_new: None,
                 }),
             },
             traffic: TrafficPolicy::UNLIMITED,
@@ -1511,6 +1542,30 @@ mod tests {
             update_details("Плюс", &before, &before, Currency::Rub, None),
             serde_json::json!({ "name": "Плюс" })
         );
+    }
+
+    #[test]
+    fn без_поля_в_запросе_предложение_доп_устройств_новой_подписке_остаётся_прежним() {
+        let offered = |input: &TariffInput, saved: bool| {
+            input
+                .devices
+                .policy(saved)
+                .extra
+                .map(|extra| extra.offer_new)
+        };
+        let mut input = input();
+        assert_eq!(offered(&input, false), Some(false));
+        assert_eq!(offered(&input, true), Some(true));
+        assert_eq!(
+            input.to_new().devices.extra.map(|e| e.offer_new),
+            Some(true)
+        );
+        if let Some(extra) = input.devices.extra.as_mut() {
+            extra.offer_new = Some(true);
+        }
+        assert_eq!(offered(&input, false), Some(true));
+        input.devices.extra = None;
+        assert_eq!(offered(&input, false), None);
     }
 
     #[test]

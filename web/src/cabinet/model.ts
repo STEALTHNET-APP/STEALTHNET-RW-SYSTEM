@@ -22,7 +22,7 @@ export type TariffBrief = {
   category_id?: number;
   name: string;
   on_sale: boolean;
-  devices: { included: number; extra: { max: number; monthly: { usd?: number; rub?: number }; monthly_stars: number | null } | null };
+  devices: { included: number; extra: { max: number; monthly: { usd?: number; rub?: number }; monthly_stars: number | null; offer_new?: boolean } | null };
   traffic: { limit_bytes: number | null; reset: TrafficReset };
   sells_traffic?: boolean;
 };

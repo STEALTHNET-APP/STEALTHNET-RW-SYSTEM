@@ -100,6 +100,7 @@ fn new_tariff(
                     rub: Some(4_900),
                 },
                 monthly_stars: None,
+                offer_new: true,
             }),
         },
         traffic,

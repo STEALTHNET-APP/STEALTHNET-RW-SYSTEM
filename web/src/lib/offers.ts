@@ -96,7 +96,7 @@ export function flatOffers<T extends OfferLike>(offers: T[], terms: (offer: T) =
 
 export type TermsLike = {
   tariff: {
-    devices: { included: number; extra: { max: number; monthly: { rub?: number; usd?: number }; monthly_stars: number | null } | null };
+    devices: { included: number; extra: { max: number; monthly: { rub?: number; usd?: number }; monthly_stars: number | null; offer_new?: boolean } | null };
     traffic: { limit_bytes: number | null; reset: string };
     device_discounts?: Array<{ from: number; percent: number }>;
   };
@@ -143,7 +143,7 @@ export function forSale<T extends TermsLike>(offers: T[], currency: string, opti
 }
 
 export type OwnDevicesView = {
-  subscription: { tariff_id: number | null };
+  subscription: { tariff_id: number | null; kind?: string };
   tariff: { devices: TermsLike['tariff']['devices'] } | null;
   own_devices?: { applies: boolean } | null;
 };
@@ -154,6 +154,14 @@ export function withOwnDevices<T extends OfferLike & TermsLike>(offers: T[], vie
     return offers;
   }
   return offers.map((offer) => (offer.tariff.id === view.subscription.tariff_id ? { ...offer, tariff: { ...offer.tariff, devices } } : offer));
+}
+
+export function offeredDevices<T extends OfferLike & TermsLike>(offers: T[], view: OwnDevicesView | null | undefined, options: boolean): T[] {
+  const mine = withOwnDevices(offers, view, options);
+  if (view && view.subscription.kind !== 'trial') {
+    return mine;
+  }
+  return mine.map((offer) => (offer.tariff.devices.extra?.offer_new === false ? { ...offer, tariff: { ...offer.tariff, devices: { ...offer.tariff.devices, extra: null } } } : offer));
 }
 
 export function ownOf(view: OwnView | null | undefined): OwnTariff | null {

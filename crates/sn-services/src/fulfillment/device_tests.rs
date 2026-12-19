@@ -174,6 +174,7 @@ async fn ручной_лимит_не_переходит_на_другой_та�
                             rub: Some(4_900),
                         },
                         monthly_stars: None,
+                        offer_new: true,
                     }),
                 },
                 traffic: TrafficPolicy::UNLIMITED,
@@ -272,6 +273,72 @@ async fn автопродление_берёт_доп_устройства_в_п
     )
     .await;
     assert!(subscription.autorenew.enabled);
+    let report = kit
+        .services
+        .autorenew()
+        .run_due(kit.services.now())
+        .await
+        .unwrap();
+    assert_eq!(report.charged, 1, "{report:?}");
+    let renewal = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.orders()
+            .for_client(client_id, Default::default())
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|o| o.kind == OrderKind::Renewal)
+            .unwrap()
+    };
+    assert!(matches!(
+        renewal.intent,
+        PurchaseIntent::Subscription {
+            extra_devices: 2,
+            ..
+        }
+    ));
+    kit.services.fulfillment().run(renewal.id).await.unwrap();
+    assert_eq!(hwid(&kit, &subscription).await, Some(7));
+    assert_eq!(stored(&kit, subscription.id).await.extra_devices, 4);
+    kit.db.cleanup().await;
+}
+
+async fn not_offered(kit: &Kit, tariff: &Tariff) {
+    sqlx::query("UPDATE tariffs SET extra_devices_offer_new = false WHERE id = $1")
+        .bind(tariff.id.0)
+        .execute(kit.services.store().pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn продление_берёт_доп_устройства_и_без_предложения_новым_подпискам() {
+    let Some(kit) = kit().await else { return };
+    let (client_id, tariff, subscription) = held(&kit, 257, 4).await;
+    not_offered(&kit, &tariff).await;
+    let renewal = renew_with(&kit, client_id, &tariff, &subscription, 2).await;
+    assert_eq!(
+        order(&kit.services, renewal.id).await.quote.total.minor,
+        299 + 2 * 99
+    );
+    assert_eq!(hwid(&kit, &subscription).await, Some(7));
+    assert_eq!(stored(&kit, subscription.id).await.extra_devices, 4);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn автопродление_берёт_доп_устройства_и_без_предложения_новым_подпискам() {
+    let Some(kit) = kit().await else { return };
+    let (client_id, tariff, subscription) = held(&kit, 258, 4).await;
+    not_offered(&kit, &tariff).await;
+    let subscription = expire_in(
+        &kit,
+        &subscription,
+        moment(Days::hours(12)),
+        SubscriptionStatus::Active,
+    )
+    .await;
     let report = kit
         .services
         .autorenew()

@@ -45,6 +45,7 @@ fn sample_tariff(category: sn_domain::ids::CategoryId) -> NewTariff {
                     rub: Some(4_900),
                 },
                 monthly_stars: Some(Stars(50)),
+                offer_new: true,
             }),
         },
         traffic: TrafficPolicy {

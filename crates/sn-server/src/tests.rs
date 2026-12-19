@@ -102,6 +102,7 @@ mod module_packages;
 mod module_pages_access;
 mod multi_bots;
 mod multi_subscriptions;
+mod new_devices_offer;
 mod oauth;
 mod old_tab;
 mod onepayment;

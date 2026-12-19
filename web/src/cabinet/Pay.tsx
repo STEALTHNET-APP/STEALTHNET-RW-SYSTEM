@@ -21,7 +21,7 @@ import { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } from './r
 import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import type { PayState } from '../lib/payWatch';
-import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, withOwnDevices, type OfferPick } from '../lib/offers';
+import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 
@@ -193,7 +193,7 @@ export function Pay() {
 
   const live = subs.list === undefined || target === null ? undefined : targetView(list, target, multi);
   const plain = useMemo(() => plansFor(common, rule, target, list), [common, rule, target, list]);
-  const offers = useMemo(() => withOwnDevices(plain, live, options), [plain, live, options]);
+  const offers = useMemo(() => offeredDevices(plain, live, options), [plain, live, options]);
   const picked = offerById(offers, tariffId);
 
   const categories = useMemo(() => offerCategories(offers), [offers]);
@@ -281,7 +281,7 @@ export function Pay() {
     }
     setTarget(next);
     const nextView = targetView(list, next, multi);
-    apply(targetPick(withOwnDevices(plansFor(common, rule, next, list), nextView, options), ownOf(nextView), choice, featured));
+    apply(targetPick(offeredDevices(plansFor(common, rule, next, list), nextView, options), ownOf(nextView), choice, featured));
     if (typeof next === 'number') {
       remember(CABINET_SUB_KEY, next);
     }
@@ -290,7 +290,7 @@ export function Pay() {
   const moveTo = (next: PayTarget) => {
     const nextView = targetView(list, next, multi);
     setTarget(next);
-    const nextOffer = offerById(withOwnDevices(common, nextView, options), tariffId);
+    const nextOffer = offerById(offeredDevices(common, nextView, options), tariffId);
     if (nextOffer) {
       const kept = deviceChoice(nextOffer, ownOf(nextView));
       setDevices(kept.free + kept.suggested);

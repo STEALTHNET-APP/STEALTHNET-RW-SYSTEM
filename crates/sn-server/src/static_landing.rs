@@ -1655,6 +1655,7 @@ mod tests {
                 rub: Some(9_900),
             },
             monthly_stars: None,
+            offer_new: true,
         });
         let mut offers = vec![
             offer(1, "Месяц", &[], vec![period(1, 30, 1, 19_900, 19_900)]),

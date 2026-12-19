@@ -1367,6 +1367,7 @@ mod tests {
                             rub: Some(4_900),
                         },
                         monthly_stars: Some(Stars(50)),
+                        offer_new: true,
                     }),
                 },
                 traffic,

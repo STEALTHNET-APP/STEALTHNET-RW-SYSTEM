@@ -105,6 +105,7 @@ pub fn tariff(category: CategoryId, periods: Vec<NewPeriod>, squads: &[u128]) ->
                     rub: Some(4_900),
                 },
                 monthly_stars: Some(Stars(50)),
+                offer_new: true,
             }),
         },
         traffic: TrafficPolicy {

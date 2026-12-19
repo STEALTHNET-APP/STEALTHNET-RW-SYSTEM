@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, ownOf, planTerms, plansNote, renewsCurrent, tariffPick, targetPick, termNote, withOwnDevices } from './offers.ts';
+import { categoryOffers, categoryPick, defaultPeriod, deviceChoice, devicesNow, firstPick, flatDefault, flatFirst, flatOffers, flatPlans, flatTerm, forSale, offerCategories, offeredDevices, ownOf, planTerms, plansNote, renewsCurrent, tariffPick, targetPick, termNote, withOwnDevices } from './offers.ts';
 
 const period = (id, months) => ({ period_id: id, months, days: months * 30 });
 const offer = (id, category, included, max, periods) => ({
@@ -290,6 +290,22 @@ test('своя цена устройств видна только на тари
   assert.equal(withOwnDevices(offers, { ...view, own_devices: null }, true), offers);
   assert.equal(withOwnDevices(offers, view, false), offers);
   assert.equal(withOwnDevices(offers, null, true), offers);
+});
+
+test('без предложения новым подпискам доп. устройства убираются при новой покупке и после пробной', () => {
+  const quiet = { ...first, tariff: { ...first.tariff, devices: { included: 3, extra: { max: 5, offer_new: false } } } };
+  const list = [quiet, second];
+  const fresh = offeredDevices(list, null, true);
+  assert.equal(fresh[0].tariff.devices.extra, null);
+  assert.equal(fresh[0].tariff.devices.included, 3);
+  assert.equal(fresh[1], second);
+  assert.deepEqual(firstPick(fresh, null), { tariffId: 1, periodId: 11, devices: 3 });
+  assert.deepEqual(deviceChoice(fresh[0], null), { free: 3, sellable: 0, suggested: 0 });
+  const trial = { subscription: { tariff_id: 2, kind: 'trial' }, tariff: null };
+  assert.equal(offeredDevices(list, trial, true)[0].tariff.devices.extra, null);
+  const paid = { subscription: { tariff_id: 1, kind: 'paid' }, tariff: null };
+  assert.equal(offeredDevices(list, paid, true)[0], quiet);
+  assert.equal(offeredDevices([first, second], null, true)[0], first);
 });
 
 test('при продлении выбран купленный срок, даже если сроков по 30 дней несколько', () => {

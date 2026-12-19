@@ -98,6 +98,7 @@ struct TariffRow {
     extra_device_usd_minor: Option<i64>,
     extra_device_rub_minor: Option<i64>,
     extra_device_stars: Option<i64>,
+    extra_devices_offer_new: bool,
     traffic_limit_bytes: Option<i64>,
     traffic_reset: String,
     external_squad_uuid: Option<Uuid>,
@@ -122,8 +123,8 @@ struct PeriodRow {
 
 const TARIFF_COLUMNS: &str = "id, category_id, name, description, on_sale, sort, devices_included, extra_devices_enabled, \
                               extra_devices_max, extra_device_usd_minor, extra_device_rub_minor, extra_device_stars, \
-                              traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, \
-                              device_discounts, renewal";
+                              extra_devices_offer_new, traffic_limit_bytes, traffic_reset, external_squad_uuid, \
+                              traffic_addon, device_discounts, renewal";
 
 const PERIOD_COLUMNS: &str = "id, tariff_id, days, price_usd_minor, price_rub_minor, stars, sort, active, traffic_limit_bytes";
 
@@ -137,7 +138,8 @@ struct FullTariffRow {
 
 const FULL_TARIFF: &str = "SELECT id, category_id, name, description, on_sale, sort, devices_included, \
      extra_devices_enabled, extra_devices_max, extra_device_usd_minor, extra_device_rub_minor, extra_device_stars, \
-     traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, device_discounts, renewal, \
+     extra_devices_offer_new, traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, \
+     device_discounts, renewal, \
      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'tariff_id', p.tariff_id, 'days', p.days, \
          'price_usd_minor', p.price_usd_minor, 'price_rub_minor', p.price_rub_minor, 'stars', p.stars, \
          'sort', p.sort, 'active', p.active, 'traffic_limit_bytes', p.traffic_limit_bytes) ORDER BY p.sort, p.days, p.id) \
@@ -176,6 +178,7 @@ fn tariff_from(
             rub: row.extra_device_rub_minor,
         },
         monthly_stars: row.extra_device_stars.map(Stars),
+        offer_new: row.extra_devices_offer_new,
     });
     Ok(Tariff {
         id: TariffId(row.id),
@@ -246,7 +249,8 @@ fn with_tariff<'q>(query: TariffQuery<'q>, tariff: &'q NewTariff) -> StoreResult
         )
         .bind(tariff.traffic.reset.as_str())
         .bind(tariff.external_squad.map(|s| s.0))
-        .bind(tariff.traffic_addon.clone().map(Json)))
+        .bind(tariff.traffic_addon.clone().map(Json))
+        .bind(extra.is_none_or(|e| e.offer_new)))
 }
 
 fn check_periods(periods: &[NewPeriod]) -> StoreResult<()> {
@@ -617,8 +621,9 @@ impl<'c> TariffsRepo<'c> {
             sqlx::query_scalar(
                 "INSERT INTO tariffs (category_id, name, description, on_sale, sort, devices_included, \
                  extra_devices_enabled, extra_devices_max, extra_device_usd_minor, extra_device_rub_minor, \
-                 extra_device_stars, traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+                 extra_device_stars, traffic_limit_bytes, traffic_reset, external_squad_uuid, traffic_addon, \
+                 extra_devices_offer_new) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
             ),
             tariff,
         )?
@@ -639,7 +644,8 @@ impl<'c> TariffsRepo<'c> {
                  devices_included = $6, extra_devices_enabled = $7, extra_devices_max = $8, \
                  extra_device_usd_minor = $9, extra_device_rub_minor = $10, extra_device_stars = $11, \
                  traffic_limit_bytes = $12, traffic_reset = $13, external_squad_uuid = $14, \
-                 traffic_addon = $15 WHERE id = $16 AND deleted_at IS NULL RETURNING id",
+                 traffic_addon = $15, extra_devices_offer_new = $16 WHERE id = $17 AND deleted_at IS NULL \
+                 RETURNING id",
             ),
             tariff,
         )?

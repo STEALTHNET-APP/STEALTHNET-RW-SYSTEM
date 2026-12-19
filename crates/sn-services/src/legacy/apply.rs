@@ -556,6 +556,7 @@ impl<'a> Applier<'a> {
                     max: tariff.extra_devices_max,
                     monthly: price(Some(monthly)),
                     monthly_stars: None,
+                    offer_new: true,
                 });
             let new = NewTariff {
                 traffic_addon: None,

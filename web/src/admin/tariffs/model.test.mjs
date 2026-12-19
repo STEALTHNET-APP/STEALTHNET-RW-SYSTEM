@@ -116,6 +116,20 @@ test('правила продления проходят форму туда и 
   assert.deepEqual([old.renewalTraffic, old.afterEnd, old.minDays], ['grow', 'keep', '']);
 });
 
+test('предложение доп. устройств новой подписке проходит форму туда и обратно', () => {
+  const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', extraOn: true, extraPrice: '49' };
+  draft.periods[0].price = '199';
+  assert.equal(draft.offerNew, true);
+  assert.equal(inputOf(draft, 'RUB').body.devices.extra.offer_new, true);
+  const { body } = inputOf({ ...draft, offerNew: false }, 'RUB');
+  assert.equal(body.devices.extra.offer_new, false);
+  const channels = { bot: true, cabinet: true, miniapp: true };
+  assert.equal(draftOf({ ...body, id: 5, periods: [] }, channels, 'RUB').offerNew, false);
+  const { offer_new: _, ...older } = body.devices.extra;
+  assert.equal(draftOf({ ...body, devices: { ...body.devices, extra: older }, id: 5, periods: [] }, channels, 'RUB').offerNew, true);
+  assert.equal(draftOf({ ...body, devices: { included: 3, extra: null }, id: 5, periods: [] }, channels, 'RUB').offerNew, true);
+});
+
 test('перенос с другого тарифа сохраняется только вместе с переносом остатка', () => {
   const draft = { ...blankDraft(1, [{ uuid: 'a', name: 'EU', nodes: 1 }], 'RUB'), name: 'Стандарт', gb: '90', fromOther: true };
   draft.periods[0].price = '199';

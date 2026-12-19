@@ -4,7 +4,7 @@ use crate::limits::{RATE_LIMITED, rules};
 use crate::login::TelegramLoginStatus;
 use crate::settings::{CoreUpdate, ModuleConfigUpdate, ProviderUpdate};
 use crate::support::{OpenTicket, ReplyRequest};
-use crate::tariffs::{PeriodInput, TariffInput};
+use crate::tariffs::{DevicesInput, PeriodInput, TariffInput};
 use crate::*;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, TimeZone, Utc};
@@ -2337,7 +2337,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
         description: None,
         on_sale: true,
         sort: 0,
-        devices: DevicePolicy {
+        devices: DevicesInput {
             included: 3,
             extra: None,
         },
@@ -2427,7 +2427,7 @@ async fn описание_тарифа_с_оформлением_сохраня�
         ),
         on_sale: true,
         sort: 0,
-        devices: DevicePolicy {
+        devices: DevicesInput {
             included: 4,
             extra: None,
         },
@@ -2515,7 +2515,7 @@ async fn тексты_тарифа_для_бота_и_сайта_сохраня�
         description: Some("Общее описание".into()),
         on_sale: true,
         sort: 0,
-        devices: DevicePolicy {
+        devices: DevicesInput {
             included: 3,
             extra: None,
         },

@@ -3277,6 +3277,7 @@ pub(crate) mod tests {
                             rub: Some(4_900),
                         },
                         monthly_stars: None,
+                        offer_new: true,
                     }),
                 },
                 traffic: TrafficPolicy {

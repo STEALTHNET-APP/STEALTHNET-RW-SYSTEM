@@ -118,6 +118,7 @@ fn standard(
                     rub: None,
                 },
                 monthly_stars: Some(Stars(50)),
+                offer_new: true,
             }),
         },
         traffic: TrafficPolicy {

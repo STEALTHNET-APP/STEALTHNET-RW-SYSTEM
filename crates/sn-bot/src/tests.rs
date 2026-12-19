@@ -51,6 +51,7 @@ mod menu_mode;
 mod miniapp;
 mod module_screen;
 mod multi_bot;
+mod new_devices_offer;
 mod notify_web;
 mod photos;
 mod promo_days;

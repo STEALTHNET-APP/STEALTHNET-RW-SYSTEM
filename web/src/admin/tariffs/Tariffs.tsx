@@ -1071,6 +1071,17 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
           ) : null}
         </div>
         {draft.extraOn ? (
+          <div className="tf-col" style={{ gap: 4, marginTop: 8 }}>
+            <span className="tf-switchrow">
+              <Switch on={draft.offerNew} onToggle={() => onEdit({ offerNew: !draft.offerNew })} label="Предлагать дополнительные устройства при покупке новой подписки" />
+              <span style={{ fontWeight: 600 }} aria-hidden="true">
+                Предлагать дополнительные устройства при покупке новой подписки
+              </span>
+            </span>
+            <span className="muted">Выключено — после выбора срока клиент сразу переходит к оплате с устройствами тарифа. Докупка в подписке и продление не меняются.</span>
+          </div>
+        ) : null}
+        {draft.extraOn ? (
           <span className="muted">
             Разрешить клиентам убирать докупленное устройство можно в{' '}
             <Link to="/admin/modules/options" className="tf-link">

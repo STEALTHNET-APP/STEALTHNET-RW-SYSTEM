@@ -3,7 +3,7 @@ import type { Currency } from '../../lib/types';
 
 export type Prices = { usd: number | null; rub: number | null };
 export type Period = { id: number; days: number; prices: Prices; stars: number | null; sort: number; active: boolean; traffic_limit_bytes?: number | null };
-export type Devices = { included: number; extra: { max: number; monthly: Prices; monthly_stars: number | null } | null };
+export type Devices = { included: number; extra: { max: number; monthly: Prices; monthly_stars: number | null; offer_new?: boolean } | null };
 export type TrafficReset = 'no_reset' | 'day' | 'week' | 'month' | 'month_rolling' | 'on_payment';
 export type Traffic = { limit_bytes: number | null; reset: TrafficReset };
 export type Leftover = 'burn' | 'carry';
@@ -236,6 +236,7 @@ export type Draft = {
   extraOther: number | null;
   extraStars: string;
   extraMax: string;
+  offerNew: boolean;
   discounts: DraftDiscount[];
   gb: string;
   reset: TrafficReset;
@@ -286,6 +287,7 @@ export function draftOf(tariff: Tariff, channels: Channels, currency: Currency, 
     extraOther: tariff.devices.extra ? other(tariff.devices.extra.monthly) : null,
     extraStars: tariff.devices.extra?.monthly_stars ? String(tariff.devices.extra.monthly_stars) : '',
     extraMax: tariff.devices.extra ? String(tariff.devices.extra.max) : '2',
+    offerNew: tariff.devices.extra?.offer_new !== false,
     discounts: (tariff.device_discounts ?? []).map((d) => ({ key: nextKey(), from: String(d.from), percent: String(d.percent) })),
     gb: tariff.traffic.limit_bytes ? String(Math.round(tariff.traffic.limit_bytes / GIB)) : '',
     reset: tariff.traffic.reset,
@@ -367,6 +369,7 @@ export function blankDraft(categoryId: number, squads: Squad[], currency: Curren
     extraOther: null,
     extraStars: '',
     extraMax: '2',
+    offerNew: true,
     discounts: [],
     gb: '',
     reset: 'no_reset',
@@ -440,7 +443,7 @@ export function inputOf(draft: Draft, currency: Currency): { body: unknown; erro
       return { body: null, error: 'Цена устройства в звёздах: целое число больше нуля' };
     }
     const monthly = currency === 'RUB' ? { rub: price, usd: draft.extraOther } : { usd: price, rub: draft.extraOther };
-    extra = { max, monthly, monthly_stars: stars };
+    extra = { max, monthly, monthly_stars: stars, offer_new: draft.offerNew };
     for (const d of draft.discounts) {
       const from = Number(d.from);
       const percent = Number(d.percent);

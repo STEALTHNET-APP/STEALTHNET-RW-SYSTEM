@@ -592,6 +592,7 @@ async fn tariff(env: &Env, name: &str, squad: Uuid) -> i64 {
                         rub: Some(4_900),
                     },
                     monthly_stars: None,
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy {

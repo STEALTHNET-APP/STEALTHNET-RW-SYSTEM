@@ -43,6 +43,7 @@ async fn subscription(
                         rub: Some(5_000),
                     },
                     monthly_stars: Some(Stars(40)),
+                    offer_new: true,
                 }),
             },
             traffic: TrafficPolicy {
@@ -241,6 +242,7 @@ async fn отказ_от_докупленного_устройства_в_бот
                             rub: Some(5_000),
                         },
                         monthly_stars: None,
+                        offer_new: true,
                     }),
                 },
                 traffic: TrafficPolicy::UNLIMITED,
