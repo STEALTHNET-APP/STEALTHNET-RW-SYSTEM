@@ -158,6 +158,14 @@ fn raw_reward(params: &serde_json::Value) -> Option<String> {
     ))
 }
 
+fn gift_volume(params: &serde_json::Value) -> String {
+    crate::text::gift_volume(
+        params
+            .get("package_bytes")
+            .and_then(serde_json::Value::as_u64),
+    )
+}
+
 fn term_param(params: &serde_json::Value) -> Option<String> {
     raw_term(params).map(|v| escape(&v))
 }
@@ -692,6 +700,7 @@ pub fn render(
             let mut lines = vec![t(
                 "notify.gift_ready",
                 &[
+                    ("traffic", Text(&gift_volume(params))),
                     ("tariff", Html(&tariff)),
                     ("term", Html(&term)),
                     ("code", Html(&code)),
@@ -719,6 +728,7 @@ pub fn render(
             t(
                 "notify.gift_redeemed",
                 &[
+                    ("traffic", Text(&gift_volume(params))),
                     ("code", Html(&param(params, "code")?)),
                     ("tariff", Html(&param(params, "tariff")?)),
                     ("term", Html(&term_param(params)?)),

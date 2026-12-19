@@ -346,3 +346,54 @@ async fn сумма_в_сообщении_равна_счёту_после_ск�
     }
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn перед_оплатой_подарка_видны_выбранный_пакет_и_итог() {
+    let api = MockServer::start().await;
+    let Some((db, services, server, ctx)) = hotpay_bot(&api).await else {
+        return;
+    };
+    services
+        .modules()
+        .set_enabled(
+            services.store(),
+            sn_domain::module::ModuleId::Gifts,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    super::content::put_setting(
+        &services,
+        sn_services::bot_content::CONTENT_KEY,
+        serde_json::json!({
+            "texts": {
+                "pay.what_gift": "{traffic} за {total}",
+                "pay.ready": "{what}\nТрафик {traffic}\nУстройства {devices}\nИтого {total}"
+            }
+        }),
+    )
+    .await;
+    services.set_remna(Some(Arc::new(sn_remnawave::fake::FakeRemnawave::new())));
+    let tariff = super::term_traffic::terms(&db).await;
+    let period = tariff.periods[2].id;
+    handle_update(&ctx, text_update(1, 7600, "/start")).await;
+    handle_update(
+        &ctx,
+        callback_update(2, 7600, &format!("gy:{}:{period}:hotpay", tariff.id)),
+    )
+    .await;
+    assert_eq!(
+        last_text(&server).await.replace('\u{a0}', " "),
+        "250 ГБ за $3.49\nТрафик 250 ГБ\nИтого $3.49"
+    );
+    let payments = payments_of(&services, 7600).await;
+    assert_eq!(payments[0].amount.minor, 349);
+    assert!(
+        last_urls(&server)
+            .await
+            .iter()
+            .any(|url| url.ends_with(&payments[0].public_id.to_string()))
+    );
+    db.cleanup().await;
+}

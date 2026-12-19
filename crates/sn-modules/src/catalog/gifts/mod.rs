@@ -178,6 +178,9 @@ pub struct Gift {
     pub period_id: PeriodId,
     pub days: u32,
     pub tariff_name: String,
+    /// The selected period, including legacy gifts. Zero means unlimited, None means unknown.
+    #[serde(skip)]
+    pub package_bytes: Option<u64>,
     pub status: GiftStatus,
     pub expires_at: Option<DateTime<Utc>>,
     pub redeemed_by: Option<ClientId>,
@@ -670,6 +673,7 @@ pub async fn issue(ctx: &ModuleContext, order: &Order) -> Result<Gift, ModuleErr
                                 "tariff": gift.tariff_name,
                                 "term": gift.term(),
                                 "days": gift.days,
+                                "package_bytes": gift.package_bytes,
                                 "bot_link": links.bot,
                                 "cabinet_link": links.cabinet,
                                 "expire_at": gift.expires_at,
@@ -763,6 +767,8 @@ fn check_open(gift: &Gift, client_id: ClientId) -> Result<(), GiftError> {
 pub struct GiftCard {
     pub code: String,
     pub tariff: String,
+    #[serde(skip)]
+    pub package_bytes: Option<u64>,
     pub days: u32,
     pub term: String,
     pub expires_at: Option<DateTime<Utc>>,
@@ -774,6 +780,7 @@ impl GiftCard {
         GiftCard {
             code: gift.code.clone(),
             tariff: gift.tariff_name.clone(),
+            package_bytes: gift.package_bytes,
             days: gift.days,
             term: gift.term(),
             expires_at: gift.expires_at,
@@ -900,6 +907,7 @@ pub async fn redeem(
                         "tariff": gift.tariff_name,
                         "term": gift.term(),
                         "days": gift.days,
+                        "package_bytes": gift.package_bytes,
                     }),
                 },
             )

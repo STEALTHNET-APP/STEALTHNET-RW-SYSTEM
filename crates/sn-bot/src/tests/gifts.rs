@@ -1047,3 +1047,144 @@ async fn неиспользованный_подарок_отменяется_в
     assert!(!last_buttons(&server).await.contains(&ask));
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn пакеты_одинакового_срока_различимы_до_и_после_активации_подарка() {
+    use sn_domain::traffic::GIB;
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    super::content::put_setting(
+        &services,
+        sn_services::bot_content::CONTENT_KEY,
+        serde_json::json!({
+            "texts": {
+                "gift.quote": "{label} · {traffic} · {total}",
+                "gift.paid_balance": "Куплено {traffic} · {total}",
+                "gift.mine_item": "{code} · {traffic}",
+                "gift.preview": "В подарок {traffic}",
+                "gift.redeemed": "Получено {traffic}",
+                "notify.gift_ready": "Код {code} · {traffic}",
+                "notify.gift_redeemed": "Активирован {code} · {traffic}"
+            }
+        }),
+    )
+    .await;
+    services.set_remna(Some(remnawave()));
+    let tariff = super::term_traffic::terms(&db).await;
+    sqlx::query("UPDATE tariffs SET traffic_limit_bytes = $1 WHERE id = $2")
+        .bind((150 * GIB) as i64)
+        .bind(tariff.id.0)
+        .execute(db.store.pool())
+        .await
+        .unwrap();
+    let content = services.bot_content();
+    let render = |key, params: &serde_json::Value| {
+        crate::notify::render(
+            &content.content,
+            key,
+            params,
+            services.settings().remna_offset(),
+        )
+        .unwrap()
+        .text
+        .replace('\u{a0}', " ")
+    };
+    for (i, gb) in [90_u64, 150, 200].into_iter().enumerate() {
+        let period = &tariff.periods[i];
+        assert_eq!(period.days, 30);
+        let price =
+            crate::text::money_exact(period.price(sn_domain::money::Currency::Usd).unwrap());
+        sqlx::query("UPDATE tariff_periods SET traffic_limit_bytes = $1 WHERE id = $2")
+            .bind((gb != 150).then_some((gb * GIB) as i64))
+            .bind(period.id.0)
+            .execute(db.store.pool())
+            .await
+            .unwrap();
+        let chat = 7800 + i as i64;
+        let receiver = chat + 100;
+        let pack = format!("{gb} ГБ");
+        handle_update(&ctx, text_update(1, chat, "/start")).await;
+        let giver = client_of(&services, chat).await.unwrap();
+        top_up(&db, giver.id, 1000).await;
+        let selection = format!("{}:{}", tariff.id, period.id);
+        handle_update(&ctx, callback_update(2, chat, &format!("gp:{selection}"))).await;
+        let quote = last_text(&server).await.replace('\u{a0}', " ");
+        assert!(quote.contains(&format!("· {pack} · {price}")), "{quote}");
+        handle_update(
+            &ctx,
+            callback_update(3, chat, &format!("gy:{selection}:balance")),
+        )
+        .await;
+        assert_eq!(
+            last_text(&server).await.replace('\u{a0}', " "),
+            format!("Куплено {pack} · {price}")
+        );
+        let order = orders_of(&db, giver.id).await.remove(0);
+        services.fulfillment().run(order.id).await.unwrap();
+        let (_, ready) = notifications(&db, TEMPLATE_READY)
+            .await
+            .into_iter()
+            .find(|(id, _)| *id == giver.id)
+            .unwrap();
+        let code = ready["code"].as_str().unwrap();
+        assert!(render(TEMPLATE_READY, &ready).contains(&format!("Код {code} · {pack}")));
+        handle_update(&ctx, callback_update(4, chat, "gl")).await;
+        assert!(
+            last_text(&server)
+                .await
+                .replace('\u{a0}', " ")
+                .contains(&format!("{code} · {pack}"))
+        );
+        handle_update(
+            &ctx,
+            text_update(5, receiver, &format!("/start gift_{code}")),
+        )
+        .await;
+        assert!(
+            last_text(&server)
+                .await
+                .replace('\u{a0}', " ")
+                .contains(&format!("В подарок {pack}"))
+        );
+        handle_update(&ctx, callback_update(6, receiver, "gr")).await;
+        assert_eq!(
+            last_text(&server).await.replace('\u{a0}', " "),
+            format!("Получено {pack}")
+        );
+        let friend = client_of(&services, receiver).await.unwrap();
+        let granted = orders_of(&db, friend.id).await.remove(0);
+        assert_eq!(
+            granted.snapshot.unwrap().traffic.limit_bytes,
+            Some(gb * GIB)
+        );
+        let outcome = services.fulfillment().run(granted.id).await.unwrap();
+        assert!(
+            matches!(
+                outcome,
+                sn_services::fulfillment::FulfillmentOutcome::Done { .. }
+            ),
+            "{outcome:?}"
+        );
+        let issued = services
+            .subscriptions()
+            .list_for_client(friend.id)
+            .await
+            .unwrap();
+        assert_eq!(issued.len(), 1);
+        assert_eq!(
+            issued[0].subscription.mirror.traffic_limit_bytes,
+            Some(gb * GIB)
+        );
+        let (_, redeemed) = notifications(&db, TEMPLATE_REDEEMED)
+            .await
+            .into_iter()
+            .find(|(id, _)| *id == giver.id)
+            .unwrap();
+        assert!(
+            render(TEMPLATE_REDEEMED, &redeemed).contains(&format!("Активирован {code} · {pack}"))
+        );
+    }
+    db.cleanup().await;
+}

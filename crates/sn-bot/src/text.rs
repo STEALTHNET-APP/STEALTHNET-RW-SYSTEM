@@ -128,6 +128,10 @@ pub(crate) fn volume(bytes: Option<u64>) -> String {
         .unwrap_or_else(|| lang::pick("без лимита", "unlimited").to_owned())
 }
 
+pub(crate) fn gift_volume(bytes: Option<u64>) -> String {
+    bytes.map(|n| volume(Some(n))).unwrap_or_default()
+}
+
 pub fn devices(n: u32) -> String {
     format::devices_in(n, lang::current())
 }

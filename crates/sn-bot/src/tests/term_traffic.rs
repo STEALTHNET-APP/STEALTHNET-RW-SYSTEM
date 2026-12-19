@@ -8,7 +8,7 @@ use sn_domain::tariff::Tariff;
 use sn_domain::traffic::{GIB, TrafficReset};
 use sn_store::NewSubscription;
 
-async fn terms(db: &TestDb) -> Tariff {
+pub(super) async fn terms(db: &TestDb) -> Tariff {
     let mut conn = db.store.conn().await.unwrap();
     let category = conn
         .tariffs()

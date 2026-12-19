@@ -3528,7 +3528,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Расчёт",
         "{label} — {total}{stars}.\nКод для друга придёт сюда сразу после оплаты. Как оплатить?",
-        &[LABEL, TOTAL, STARS],
+        &[LABEL, TOTAL, STARS, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.stars",
@@ -3556,7 +3556,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Подарок в списке",
         "<code>{code}</code> — «{tariff}» на {term}\n{status}",
-        &[GIFT_CODE, TARIFF, TERM, STATUS],
+        &[GIFT_CODE, TARIFF, TERM, STATUS, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.mine_link",
@@ -3655,7 +3655,7 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Что в подарке",
         "<b>Подарок:</b> подписка «{tariff}» на {term}.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.plan_new",
@@ -3761,14 +3761,14 @@ pub static CATALOG: &[Entry] = &[
         Gifts,
         "Подарок оплачен с баланса",
         "Оплачено с баланса. Код подарка придёт сюда через минуту.",
-        &[PAY_TOTAL],
+        &[PAY_TOTAL, PACKAGE_TRAFFIC],
     ),
     text(
         "gift.redeemed",
         Gifts,
         "Подарок активирован",
         "Подарок активирован: «{tariff}» на {term}. Подписка будет готова через минуту — пришлём сообщение.",
-        &[TARIFF, TERM],
+        &[TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     text(
         "pl.done",
@@ -3859,7 +3859,7 @@ pub static CATALOG: &[Entry] = &[
         Payment,
         "Что оплачивается: подарок",
         "подарок: «{tariff}» на {term}",
-        &[TARIFF, TERM, PAY_TOTAL],
+        &[TARIFF, TERM, PAY_TOTAL, PACKAGE_TRAFFIC],
     ),
     text(
         "pay.what_traffic",
@@ -4679,7 +4679,7 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подарок оплачен",
         "Подарок оплачен: «{tariff}» на {term}.\nКод: <code>{code}</code>",
-        &[TARIFF, TERM, GIFT_CODE],
+        &[TARIFF, TERM, GIFT_CODE, PACKAGE_TRAFFIC],
     ),
     line(
         "notify.gift_ready_link",
@@ -4707,7 +4707,7 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подарок активирован",
         "Ваш подарок <code>{code}</code> активировали: «{tariff}» на {term}.",
-        &[GIFT_CODE, TARIFF, TERM],
+        &[GIFT_CODE, TARIFF, TERM, PACKAGE_TRAFFIC],
     ),
     hideable(
         "notify.btn.gifts",
