@@ -32,14 +32,7 @@ async fn save(services: &Services, admin: AdminId, screen: &str, layout: Option<
         .update(
             &LayoutUpdate {
                 layouts: BTreeMap::from([(screen.to_string(), layout)]),
-                hidden: BTreeMap::new(),
-                menu_mode: None,
-                links: None,
-                show: BTreeMap::new(),
-                connect: None,
-                buy_ask: None,
-                commands: None,
-                withdraw_always: None,
+                ..Default::default()
             },
             admin,
         )
@@ -294,14 +287,7 @@ async fn в_ряду_бота_не_больше_трёх_кнопок() {
                         "menu.btn.gifts",
                     ]])),
                 )]),
-                hidden: BTreeMap::new(),
-                menu_mode: None,
-                links: None,
-                show: BTreeMap::new(),
-                connect: None,
-                buy_ask: None,
-                commands: None,
-                withdraw_always: None,
+                ..Default::default()
             },
             admin,
         )

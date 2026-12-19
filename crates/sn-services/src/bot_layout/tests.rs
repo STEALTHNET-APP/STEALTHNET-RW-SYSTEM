@@ -39,14 +39,7 @@ fn screen(view: &LayoutView, key: Screen) -> &ScreenView {
 fn update(screen: &str, layout: Option<Rows>) -> LayoutUpdate {
     LayoutUpdate {
         layouts: BTreeMap::from([(screen.to_string(), layout)]),
-        hidden: BTreeMap::new(),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     }
 }
 
@@ -264,15 +257,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
     };
     let ops = services.bot_layout();
     let hide = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), true)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     let view = ops.update(&hide, admin).await.unwrap();
     let support = screen(&view, Screen::Menu)
@@ -290,15 +276,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
             .is_none()
     );
     let show = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("menu.btn.support".to_string(), false)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     ops.update(&show, admin).await.unwrap();
     assert!(
@@ -310,15 +289,8 @@ async fn кнопку_можно_скрыть_и_вернуть_из_раскл�
             .contains_key("menu.btn.support")
     );
     let fixed = LayoutUpdate {
-        layouts: BTreeMap::new(),
         hidden: BTreeMap::from([("common.btn.menu".to_string(), true)]),
-        menu_mode: None,
-        links: None,
-        show: BTreeMap::new(),
-        connect: None,
-        buy_ask: None,
-        commands: None,
-        withdraw_always: None,
+        ..Default::default()
     };
     assert_eq!(
         ops.update(&fixed, admin).await.unwrap_err().code(),

@@ -56,7 +56,11 @@ export type ScreenView = {
   links: LinkButton[];
 };
 
+export type ModuleLabels = Record<string, { ru: string; en: string }>;
+
 export type LayoutView = {
+  module_buttons?: Array<{ module: string; button: string }>;
+  module_labels?: ModuleLabels;
   screens: ScreenView[];
   menu_mode: MenuMode;
   web_off: string | null;
@@ -236,6 +240,23 @@ export function linkSlot(link: LinkButton, states: ClientState[]): Slot {
   };
 }
 
+export function moduleChanges(saved: ModuleLabels = {}, draft: ModuleLabels): ModuleLabels {
+  return Object.fromEntries(Object.entries(draft).filter(([id, label]) =>
+    label.ru.trim() !== (saved[id]?.ru ?? '') || label.en.trim() !== (saved[id]?.en ?? ''),
+  ));
+}
+
+export function withModuleLabels(screen: ScreenView, buttons: LayoutView['module_buttons'], labels: ModuleLabels): ScreenView {
+  if (screen.key !== 'menu' || !buttons?.length) return screen;
+  const parts = buttons.map(({ module, button }) => ({
+    text: labels[module]?.ru.trim() || button,
+    text_en: labels[module]?.en.trim() || button,
+  }));
+  const text = parts.map((part) => part.text).join(' · ');
+  const text_en = parts.map((part) => part.text_en).join(' · ');
+  return { ...screen, slots: screen.slots.map((slot) => slot.key === 'menu.btn.modules' ? { ...slot, text, text_en, parts } : slot) };
+}
+
 export function withLinks(screen: ScreenView, links: LinkButton[]): ScreenView {
   const own = links.filter((link) => link.screen === screen.key);
   return { ...screen, slots: [...screen.slots, ...own.map((link) => linkSlot(link, screen.states))], links: own };
@@ -409,10 +430,16 @@ export function withReferral(screen: ScreenView, always: boolean): ScreenView {
   return { ...screen, slots: screen.slots.map((slot) => (slot.key === WITHDRAW ? { ...slot, when: 'Если вывод включён, и при пустом балансе тоже' } : slot)) };
 }
 
-export function splitParts(rows: Slot[][]): Slot[][] {
+export function splitParts(rows: Slot[][], packed: number | null = null): Slot[][] {
+  const expand = (slot: Slot): Slot[] => slot.parts && slot.parts.length > 1
+    ? slot.parts.map((part, index) => ({ ...slot, ...part, part: index }))
+    : [slot];
+  if (packed !== null) {
+    return pack<Slot>(rows.flat().flatMap(expand).map((slot) => [slot.key, slot]), packed);
+  }
   return rows.flatMap((row) => {
-    const line = row.flatMap((slot) => (slot.parts ?? []).length > 1 ? (slot.parts ?? []).map((part, index) => ({ ...slot, ...part, part: index })) : [slot]);
-    if (row.length === 1) {
+    const line = row.flatMap(expand);
+    if (row.length === 1 && row[0]?.key !== 'menu.btn.modules') {
       return line.map((slot) => [slot]);
     }
     const out: Slot[][] = [];

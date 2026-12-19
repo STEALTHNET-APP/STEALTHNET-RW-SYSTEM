@@ -6,6 +6,7 @@ import {
   filledView,
   linkChanges,
   linkProblem,
+  moduleChanges,
   newLinkKey,
   removeKey,
   sameConnect,
@@ -17,6 +18,7 @@ import {
   type LayoutView,
   type LinkButton,
   type MenuMode,
+  type ModuleLabels,
   type Rows,
   type ScreenKey,
   type ScreenView,
@@ -43,6 +45,7 @@ function linksOf(view: LayoutView): LinkButton[] {
 
 export function useLayoutEditor() {
   const [view, setView] = useState<LayoutView | null>(null);
+  const [moduleLabels, setModuleLabels] = useState<ModuleLabels>({});
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [shows, setShows] = useState<Record<string, Audience>>({});
@@ -59,6 +62,7 @@ export function useLayoutEditor() {
   const apply = useCallback((raw: LayoutView) => {
     const data = filledView(raw);
     setView(data);
+    setModuleLabels(data.module_labels ?? {});
     setDrafts(draftsOf(data));
     setHidden({});
     setShows({});
@@ -144,7 +148,10 @@ export function useLayoutEditor() {
   const withdrawAlways = always ?? view?.referral.withdraw_always ?? false;
   const alwaysChanged = view !== null && withdrawAlways !== view.referral.withdraw_always;
 
+  const moduleEdits = useMemo(() => moduleChanges(view?.module_labels, moduleLabels), [view, moduleLabels]);
+  const moduleCount = Object.keys(moduleEdits).length;
   const unsaved =
+    moduleCount +
     changedScreens.length +
     new Set([...Object.keys(hiddenChanges), ...Object.keys(showChanges)]).size +
     (modeChanged ? 1 : 0) +
@@ -284,6 +291,7 @@ export function useLayoutEditor() {
         hidden: hiddenChanges,
         ...(Object.keys(showChanges).length > 0 ? { show: showChanges } : {}),
         ...(modeChanged ? { menu_mode: menuMode } : {}),
+        ...(moduleCount ? { module_labels: moduleEdits } : {}),
         ...(linksChanged ? { links } : {}),
         ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
         ...(askChanged ? { buy_ask: buyAsk } : {}),
@@ -298,9 +306,15 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, moduleCount, moduleEdits, apply]);
 
   return {
+    moduleLabels,
+    moduleCount,
+    setModuleLabel: (id: string, lang: 'ru' | 'en', value: string) => {
+      setModuleLabels((current) => ({ ...current, [id]: { ...(current[id] ?? { ru: '', en: '' }), [lang]: value } }));
+      setStatus(null);
+    },
     view,
     drafts,
     error,

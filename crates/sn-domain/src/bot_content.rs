@@ -1183,7 +1183,7 @@ pub static CATALOG: &[Entry] = &[
     hideable(
         "menu.btn.modules",
         Menu,
-        "Кнопки внешних модулей: надпись задаёт модуль",
+        "Кнопки внешних модулей (подписи в настройках главного меню)",
         "Модуль",
     ),
     hideable(
@@ -5266,6 +5266,8 @@ pub struct ContentConfig {
     pub texts: BTreeMap<String, String>,
     #[serde(default)]
     pub buttons: BTreeMap<String, ButtonOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_labels: BTreeMap<String, crate::connect::Text>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_columns: Option<u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -5577,6 +5579,18 @@ impl Content {
 
     pub fn locale(&self) -> Locale {
         self.locale
+    }
+
+    pub fn module_label<'a>(&'a self, module: &str, original: &'a str) -> &'a str {
+        self.config
+            .module_labels
+            .get(module)
+            .map(|text| match self.locale {
+                Locale::Ru => text.ru.as_str(),
+                Locale::En => text.en.as_str(),
+            })
+            .filter(|label| !label.is_empty())
+            .unwrap_or(original)
     }
 
     pub fn config(&self) -> &ContentConfig {

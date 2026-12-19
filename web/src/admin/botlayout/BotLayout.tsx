@@ -48,6 +48,7 @@ import {
   webOn,
   withConnect,
   withLinks,
+  withModuleLabels,
   withReferral,
 } from './model';
 import { BuySection } from './BuySection';
@@ -208,7 +209,8 @@ export function SettingsBotLayout() {
 
   const { view, drafts } = editor;
   const saved = view?.screens.find((s) => s.key === screenKey) ?? null;
-  const screen = saved && view ? withReferral(withConnect(withLinks(saved, editor.links), view.connect, editor.connect), editor.withdrawAlways) : null;
+  const layout = saved && view ? withReferral(withConnect(withLinks(saved, editor.links), view.connect, editor.connect), editor.withdrawAlways) : null;
+  const screen = layout ? withModuleLabels(layout, view?.module_buttons, editor.moduleLabels) : null;
   const draft = drafts?.[screenKey] ?? null;
 
   useEffect(() => {
@@ -263,7 +265,7 @@ export function SettingsBotLayout() {
   };
   const web = webOn(view, editor.menuMode);
   const marked = screenKey === 'menu' ? keyboard.map((row) => row.map((slot) => ({ ...slot, kind: kindIn(slot, web) }))) : keyboard;
-  const preview = splitParts(marked);
+  const preview = splitParts(marked, draft.custom ? null : screen.packed);
   const previewKeys = preview.map((row) => row.map((slot) => slot.key));
   const modeText = MENU_MODES.find((item) => item.mode === editor.menuMode)?.text ?? '';
   const projection = project(draft.rows, visible);
@@ -274,6 +276,7 @@ export function SettingsBotLayout() {
     draft.custom !== screen.custom ||
     !sameRows(draft.rows, screen.rows) ||
     editor.modeChanged ||
+    (screenKey === 'menu' && editor.moduleCount > 0) ||
     (screenKey === 'connect' && editor.connectChanged) ||
     (screenKey === 'referral' && editor.alwaysChanged) ||
     JSON.stringify(screen.links) !== JSON.stringify(saved?.links ?? []) ||
@@ -488,6 +491,24 @@ export function SettingsBotLayout() {
         <span className="cap">{pickShown ? placeText(shownKeys, pick.key) : 'Этому клиенту не видна'}</span>
       </div>
       {moves(pick)}
+      {pick.key === 'menu.btn.modules' && view.module_buttons?.length ? (
+        <>
+          {view.module_buttons.map(({ module, button }) => (
+            <label className="kb-field" key={module}>
+              <span>Подпись «{button}»{english ? (shownLang === 'ru' ? ' на русском' : ' на английском') : ''}</span>
+              <input
+                className="field"
+                disabled={editor.busy}
+                maxLength={view.link_text_max}
+                placeholder={button}
+                value={editor.moduleLabels[module]?.[shownLang] ?? ''}
+                onChange={(e) => editor.setModuleLabel(module, shownLang, e.target.value)}
+              />
+            </label>
+          ))}
+          <span className="cap">Оставьте поле пустым, чтобы вернуть подпись из модуля.</span>
+        </>
+      ) : null}
       {pick.hideable ? (
         <>
           <label className="kb-show" data-locked={pickTwin ? true : undefined}>
@@ -526,7 +547,7 @@ export function SettingsBotLayout() {
         ) : null}
         {screenKey === 'menu' && web && pick.web === null && pick.web_note ? <span className="kb-off">{pick.web_note}</span> : null}
       </div>
-      {phone ? null : (
+      {phone || pick.key === 'menu.btn.modules' ? null : (
         <Link to={`/admin/settings/bot/texts?section=${screenKey}`} className="kb-link">
           Надпись, цвет и премиум-эмодзи — в «Тексты и кнопки»
         </Link>

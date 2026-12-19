@@ -1182,7 +1182,10 @@ fn module_buttons(c: &BotContent, install: &Install) -> Vec<Button> {
     install
         .module_buttons
         .iter()
-        .map(|b| Button::callback(b.button.clone(), ext_bot::callback(&b.module)).look(None, style))
+        .map(|b| {
+            let label = c.content.module_label(&b.module, &b.button);
+            Button::callback(label.to_string(), ext_bot::callback(&b.module)).look(None, style)
+        })
         .collect()
 }
 

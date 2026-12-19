@@ -4,7 +4,7 @@ use sn_services::settings::write_secret;
 use sn_services::updates::{BuildInfo, UpdateConfig};
 use wiremock::matchers::path;
 
-async fn install_module(services: &Services, port: u16) {
+async fn install_module(services: &Services, port: u16) -> sn_domain::ids::AdminId {
     let owner = services
         .auth()
         .upsert_owner("owner@example.com", "пароль-владельца-модуля")
@@ -57,6 +57,7 @@ async fn install_module(services: &Services, port: u16) {
     let mut config = UpdateConfig::new(BuildInfo::new(None, None));
     config.modules_host = Some("127.0.0.1".into());
     services.set_update_config(Some(config));
+    owner
 }
 
 fn module_port(server: &MockServer) -> u16 {
@@ -72,6 +73,53 @@ fn web_apps(body: &serde_json::Value) -> Vec<String> {
         .flat_map(|row| row.as_array().cloned().unwrap_or_default())
         .filter_map(|b| b["web_app"]["url"].as_str().map(str::to_string))
         .collect()
+}
+
+#[tokio::test]
+async fn своя_подпись_модуля_сохраняет_его_действие_и_сбрасывается() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let module = MockServer::start().await;
+    let owner = install_module(&services, module_port(&module)).await;
+    let labels = |id: &str, ru: &str, en: &str| sn_services::bot_layout::LayoutUpdate {
+        module_labels: std::collections::BTreeMap::from([(
+            id.to_string(),
+            sn_domain::connect::Text::new(ru, en),
+        )]),
+        ..Default::default()
+    };
+    let ops = services.bot_layout();
+    assert!(
+        ops.update(&labels("missing", "Неизвестный", ""), owner)
+            .await
+            .is_err()
+    );
+    assert!(
+        ops.update(&labels("game", "в две\nстроки", ""), owner)
+            .await
+            .is_err()
+    );
+    let view = ops
+        .update(&labels("game", "🌙 Лавка", "Shop"), owner)
+        .await
+        .unwrap();
+    assert_eq!(view.module_buttons[0].button, "🎮 Игра");
+    let slot = view
+        .screens
+        .iter()
+        .flat_map(|s| &s.slots)
+        .find(|s| s.key == "menu.btn.modules")
+        .unwrap();
+    assert_eq!(slot.text, "🌙 Лавка");
+    assert_eq!(slot.text_en, "Shop");
+    handle_update(&ctx, text_update(1, 7103, "/start")).await;
+    assert!(last_labels(&server).await.contains(&"🌙 Лавка".to_string()));
+    assert!(last_buttons(&server).await.contains(&"xm:game".to_string()));
+    ops.update(&labels("game", "", ""), owner).await.unwrap();
+    handle_update(&ctx, text_update(2, 7103, "/start")).await;
+    assert!(last_labels(&server).await.contains(&"🎮 Игра".to_string()));
+    db.cleanup().await;
 }
 
 #[tokio::test]
