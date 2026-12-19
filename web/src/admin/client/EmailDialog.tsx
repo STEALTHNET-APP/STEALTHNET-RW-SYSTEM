@@ -22,23 +22,6 @@ function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-export function EmailRow({ email, editable, onEdit }: { email: Identity | undefined; editable: boolean; onEdit: () => void }) {
-  return (
-    <div className="cc-prof">
-      <span className="muted">Email</span>
-      <span className="em-row">
-        <span>{email ? email.value : 'нет'}</span>
-        {email && !email.verified ? <span className="em-note">не подтверждена</span> : null}
-        {editable ? (
-          <button type="button" className="em-edit" onClick={onEdit}>
-            {email ? 'Изменить' : 'Указать'}
-          </button>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-
 type Props = {
   clientId: number;
   current: Identity | undefined;
@@ -102,7 +85,7 @@ export function EmailDialog({ clientId, current, canMove, clientName, onClose, o
   if (owner) {
     return (
       <Dialog title="Почта уже у другого клиента" busy={busy} onClose={onClose} wide>
-        <p className="lo-note">
+        <p className="lo-note em-text">
           Почта <b>{address}</b> сейчас указана в этом аккаунте:
         </p>
         <OwnerCard owner={owner} kind="email" target={clientName} onOpen={onClose} />
@@ -133,7 +116,7 @@ export function EmailDialog({ clientId, current, canMove, clientName, onClose, o
   if (removing && email) {
     return (
       <Dialog title="Отвязать почту" busy={busy} onClose={onClose}>
-        <p className="muted">
+        <p className="muted em-text">
           Почта {email} и пароль для сайта отвяжутся от клиента, войти по почте будет нельзя. Входы в кабинет на сайте закроются, мини-приложение в Telegram продолжит работать. Клиенту придёт сообщение в бот.
         </p>
         {errorLine}
@@ -159,7 +142,7 @@ export function EmailDialog({ clientId, current, canMove, clientName, onClose, o
 
   return (
     <Dialog title={email ? 'Почта клиента' : 'Указать почту'} busy={busy} onClose={onClose}>
-      <p className="muted">
+      <p className="muted em-text">
         {email
           ? `Новая почта заменит ${email}. Кода подтверждения не будет: панель считает почту подтверждённой, поэтому проверьте адрес. Пароль для сайта останется прежним, входы в кабинет на сайте закроются. Клиенту придёт сообщение в бот, на прежний адрес — письмо.`
           : 'Клиент сможет входить по этой почте на сайт и восстанавливать пароль кодом из письма. Кода подтверждения не будет: панель считает почту подтверждённой, поэтому проверьте адрес. Входы в кабинет на сайте закроются, клиенту придёт сообщение в бот.'}

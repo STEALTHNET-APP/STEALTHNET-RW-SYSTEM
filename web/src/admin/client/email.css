@@ -12,6 +12,10 @@
   font-weight: 500;
 }
 
+.em-text {
+  overflow-wrap: anywhere;
+}
+
 .em-edit,
 .em-remove {
   padding: 0;

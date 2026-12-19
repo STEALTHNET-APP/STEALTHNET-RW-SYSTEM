@@ -10,8 +10,9 @@ import type { Subscription } from '../clients/types';
 import { ClientPhone } from './ClientPhone';
 import { BalanceDialog, BlockDialog, ConfirmDialog, GrantDialog, MessageDialog } from './dialogs';
 import { ClientDiscounts, DiscountDialog, useDiscounts } from './Discounts';
-import { EmailDialog, EmailRow } from './EmailDialog';
-import { TelegramDialog, TelegramRow } from './TelegramDialog';
+import { EmailDialog } from './EmailDialog';
+import { TelegramDialog } from './TelegramDialog';
+import { ClientProfile } from './Profile';
 import { eventsCount, historyLine } from './history';
 import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
@@ -22,13 +23,13 @@ import { ClientReferrals } from './Referrals';
 import { ClientTariffBlocks, TariffBlockDialog, useTariffBlocks } from './TariffBlocks';
 import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
-import { emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, sinceText, tariffOf, telegramOf, visitText } from './model';
+import { emailOf, liveSubscriptions, nextReset, personName, positive, seenText, sinceText, tariffOf, telegramOf } from './model';
 import { SubscriptionBlock } from './SubscriptionBlock';
 import { askedSubscription, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import type { ClientCard, HistoryPage, SubscriptionDetails } from './types';
 import './client.css';
-import { registrationText, useClientUtm, UtmValue } from '../utm/ClientSource';
+import { useClientUtm } from '../utm/ClientSource';
 import { Avatar } from '../Avatar';
 import { ExtendDialog } from './ExtendDialog';
 import { FreeAccess } from './FreeAccess';
@@ -335,7 +336,6 @@ function ClientDesktop() {
   };
   const lines = (history?.items ?? []).map((item, index) => historyLine(item, index, { clientId: card.client.id, referrer: card.stats.referrer, referrerManual: card.stats.referrer_manual }));
   const stats = card.stats;
-  const locale = card.client.locale === 'en' ? 'English' : 'Русский';
 
   return (
     <div className="cc">
@@ -556,55 +556,7 @@ function ClientDesktop() {
             }}
           />
 
-          <section aria-labelledby="prof-h" className="cc-sec cc-box">
-            <h2 id="prof-h" className="cc-h2" style={{ marginBottom: 6 }}>
-              Профиль
-            </h2>
-            <TelegramRow telegram={tg} editable={loginOk && writable} onEdit={() => setDialog('telegram')} />
-            <EmailRow email={email} editable={loginOk} onEdit={() => setDialog('email')} />
-            {card.receipt_email ? (
-              <div className="cc-prof">
-                <span className="muted">Почта для чеков</span>
-                <span>{card.receipt_email}</span>
-              </div>
-            ) : null}
-            {card.access_code ? (
-              <div className="cc-prof">
-                <span className="muted">Код доступа</span>
-                <span>со старого сайта, ещё не использован</span>
-              </div>
-            ) : null}
-            {oauthLogins(card).map((login) => (
-              <div className="cc-prof" key={login.title}>
-                <span className="muted">{login.title}</span>
-                <span>{login.account}</span>
-              </div>
-            ))}
-            <div className="cc-prof">
-              <span className="muted">Язык</span>
-              <span>{locale}</span>
-            </div>
-            <div className="cc-prof">
-              <span className="muted">Регистрация</span>
-              <span>{registrationText(card.client.registration_source, card.client.created_at)}</span>
-            </div>
-            {utm ? (
-              <div className="cc-prof">
-                <span className="muted">Метка</span>
-                <UtmValue found={utm} />
-              </div>
-            ) : null}
-            <div className="cc-prof">
-              <span className="muted">Вход в кабинет</span>
-              <span>{visitText(stats.cabinet_seen_at)}</span>
-            </div>
-            {stats.miniapp_seen_at ? (
-              <div className="cc-prof">
-                <span className="muted">Мини-приложение</span>
-                <span>{visitText(stats.miniapp_seen_at)}</span>
-              </div>
-            ) : null}
-          </section>
+          <ClientProfile card={card} utm={utm} onTelegram={() => setDialog('telegram')} onEmail={() => setDialog('email')} />
 
           <ClientConsents records={card.consents} />
 

@@ -18,6 +18,7 @@ import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
 import { EmailDialog } from './EmailDialog';
 import { TelegramDialog } from './TelegramDialog';
+import { ClientProfile } from './Profile';
 import { RefundDialog } from './RefundDialog';
 import { LINKS_SILENT, ReissueAllDialog } from './ReissueAllDialog';
 import { devicesWord, emailOf, liveSubscriptions, nextReset, oauthLogins, personName, positive, seenText, tariffOf, telegramOf } from './model';
@@ -35,7 +36,7 @@ import { ClientProtect } from '../protect/ClientProtect';
 import type { ClientCard, Device, HistoryPage, PasswordsChanged, SubscriptionDetails } from './types';
 import '../home/phone.css';
 import './phone.css';
-import { registrationText, useClientUtm, UtmValue } from '../utm/ClientSource';
+import { useClientUtm } from '../utm/ClientSource';
 import { Avatar } from '../Avatar';
 import { ExtendDialog } from './ExtendDialog';
 import { UsageBlock } from './UsageBlock';
@@ -816,30 +817,6 @@ export function ClientPhone() {
             </dd>
           </div>
         ) : null}
-        <div className="pc-fact">
-          <dt>Регистрация</dt>
-          <dd>{registrationText(card.client.registration_source, card.client.created_at)}</dd>
-        </div>
-        {card.receipt_email ? (
-          <div className="pc-fact">
-            <dt>Почта для чеков</dt>
-            <dd>{card.receipt_email}</dd>
-          </div>
-        ) : null}
-        {card.access_code ? (
-          <div className="pc-fact">
-            <dt>Код доступа</dt>
-            <dd>со старого сайта, ещё не использован</dd>
-          </div>
-        ) : null}
-        {utm ? (
-          <div className="pc-fact">
-            <dt>Метка</dt>
-            <dd>
-              <UtmValue found={utm} />
-            </dd>
-          </div>
-        ) : null}
         {!sub ? (
           <div className="pc-fact">
             <dt>Подписка</dt>
@@ -944,6 +921,7 @@ export function ClientPhone() {
           void loadHistory();
         }}
       />
+      <ClientProfile phone card={card} utm={utm} onTelegram={() => setDialog('telegram')} onEmail={() => setDialog('email')} />
       <ClientReferrals phone clientId={clientId} botNote={blockedReason} onChanged={() => void loadHistory()} onBalance={() => void loadCard()} />
       <ModuleCards phone clientId={clientId} onChanged={() => void loadHistory()} />
 

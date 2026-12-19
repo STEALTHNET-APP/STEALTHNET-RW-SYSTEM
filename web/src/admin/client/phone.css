@@ -321,6 +321,21 @@
   font-weight: 400;
 }
 
+.pc-prof {
+  margin: 0;
+  line-height: 20px;
+}
+
+.pc-prof .em-edit {
+  position: relative;
+}
+
+.pc-prof .em-edit::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
+}
+
 .pc-link {
   margin-left: 16px;
   padding: 12px 10px 8px 0;

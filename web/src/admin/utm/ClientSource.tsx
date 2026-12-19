@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { dateLong } from '../../lib/format';
 import './utm.css';
 
-type ClientUtm = {
+export type ClientUtm = {
   utm: { source: string | null; medium: string | null; campaign: string | null; content: string | null; term: string | null };
   link?: { id: number; title: string; archived?: boolean };
 };

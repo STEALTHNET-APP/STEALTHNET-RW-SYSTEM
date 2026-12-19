@@ -17,22 +17,6 @@ export function telegramTitle(tg: Identity): string {
   return tg.meta?.username ? `@${tg.meta.username}` : tg.value;
 }
 
-export function TelegramRow({ telegram, editable, onEdit }: { telegram: Identity | undefined; editable: boolean; onEdit: () => void }) {
-  return (
-    <div className="cc-prof">
-      <span className="muted">Telegram</span>
-      <span className="em-row">
-        <span>{telegram ? telegramTitle(telegram) : 'нет'}</span>
-        {editable ? (
-          <button type="button" className="em-edit" onClick={onEdit}>
-            {telegram ? 'Изменить' : 'Указать'}
-          </button>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-
 function doneText(saved: Saved): string {
   if (saved.closed_client) {
     return `Telegram ${saved.telegram_id} перенесён, пустой аккаунт №${saved.closed_client} закрыт`;
@@ -137,7 +121,7 @@ export function TelegramDialog({ clientId, current, hasOtherLogin, hasEmail, cli
     return (
       <Dialog title="Отвязать Telegram" busy={busy} onClose={onClose}>
         {hasOtherLogin ? (
-          <p className="muted">
+          <p className="muted em-text">
             Telegram {telegramTitle(current)} отвяжется от клиента: бот и мини-приложение под ним перестанут открывать этот аккаунт, а при следующем входе в бот создастся новый. Все входы закроются{hasEmail ? ', клиенту придёт письмо на почту' : ''}.
           </p>
         ) : (
@@ -160,7 +144,7 @@ export function TelegramDialog({ clientId, current, hasOtherLogin, hasEmail, cli
 
   return (
     <Dialog title={current ? 'Telegram клиента' : 'Указать Telegram'} busy={busy} onClose={onClose}>
-      <p className="muted">
+      <p className="muted em-text">
         {current
           ? `Новый Telegram заменит ${telegramTitle(current)}: бот и мини-приложение будут открывать этот аккаунт под новым Telegram, прежний перестанет в него пускать. Все входы закроются, ${notice}.`
           : `Клиент сможет входить в бот и мини-приложение под этим Telegram. Входы в кабинет на сайте закроются, ${notice}.`}
