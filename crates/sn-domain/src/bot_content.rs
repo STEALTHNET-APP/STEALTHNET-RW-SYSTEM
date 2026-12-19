@@ -4448,14 +4448,14 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Подписка готова",
         "Подписка готова и действует до {date}. Ссылка — в разделе «Подписка».",
-        &[DATE],
+        &[DATE, URL],
     ),
     text(
         "notify.subscription_ready_plain",
         Notify,
         "Подписка готова, без даты",
         "Подписка готова. Ссылка — в разделе «Подписка».",
-        &[],
+        &[URL],
     ),
     text(
         "notify.subscription_renewed",

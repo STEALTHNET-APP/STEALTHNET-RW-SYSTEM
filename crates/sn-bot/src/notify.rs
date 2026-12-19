@@ -421,16 +421,39 @@ fn ticket_button(
     )
 }
 
+fn notice_date(params: &serde_json::Value, offset: FixedOffset) -> Option<String> {
+    date_param(params, "date", offset).or_else(|| date_param(params, "expire_at", offset))
+}
+
+fn ready_key(date: Option<&str>) -> &'static str {
+    if date.is_some() {
+        "notify.subscription_ready"
+    } else {
+        "notify.subscription_ready_plain"
+    }
+}
+
 pub fn render(
     content: &Content,
     template: &str,
     params: &serde_json::Value,
     offset: FixedOffset,
 ) -> Option<Rendered> {
+    render_with_url(content, template, params, offset, None)
+}
+
+// Персональную ссылку получаем только для отправки в Telegram.
+// В задание и сохранённую копию уведомления на сайте она не попадает.
+fn render_with_url(
+    content: &Content,
+    template: &str,
+    params: &serde_json::Value,
+    offset: FixedOffset,
+    ready_url: Option<&str>,
+) -> Option<Rendered> {
     let template = canonical(template, params);
     let amount = param(params, "amount");
-    let date =
-        date_param(params, "date", offset).or_else(|| date_param(params, "expire_at", offset));
+    let date = notice_date(params, offset);
     let t = |key: &str, vars: &[(&str, Value<'_>)]| content.text(key, vars);
     let reply = match params.get("ticket_id").and_then(serde_json::Value::as_i64) {
         Some(id) if id > 0 => format!("sup:{id}"),
@@ -469,13 +492,23 @@ pub fn render(
             },
             Some(("notify.btn.balance", "bal")),
         ),
-        templates::SUBSCRIPTION_READY => (
-            match &date {
-                Some(date) => t("notify.subscription_ready", &[("date", Text(date))]),
-                None => t("notify.subscription_ready_plain", &[]),
-            },
-            Some(("notify.btn.subscription", "subs")),
-        ),
+        templates::SUBSCRIPTION_READY => {
+            let key = ready_key(date.as_deref());
+            let template = content.template(key);
+            let body = if ready_url.is_none() && template.contains("{url}") {
+                default_text(key, content.locale()).unwrap_or_default()
+            } else {
+                template
+            };
+            let text = fill_html(
+                body,
+                &[
+                    ("date", Text(date.as_deref().unwrap_or_default())),
+                    ("url", Text(ready_url.unwrap_or_default())),
+                ],
+            );
+            (text, Some(("notify.btn.subscription", "subs")))
+        }
         templates::SUBSCRIPTION_RENEWED => {
             let body = if params["autorenew"] == true
                 && let (Some(date), Some(amount), Some(balance), Some(from_balance)) = (
@@ -1288,9 +1321,21 @@ impl NotifyHandler {
                 Err(err) => return retry(err.to_string()),
             };
             let params = named.as_ref().unwrap_or(params);
-            let Some(mut rendered) =
-                render(&content.content, template, params, settings.remna_offset())
-            else {
+            let offset = settings.remna_offset();
+            let ready = if canonical(template, params) == templates::SUBSCRIPTION_READY {
+                let key = ready_key(notice_date(params, offset).as_deref());
+                let url_in_text = content.content.template(key).contains("{url}");
+                crate::connect::ready(services, &content.content, client, params, url_in_text).await
+            } else {
+                Default::default()
+            };
+            let Some(mut rendered) = render_with_url(
+                &content.content,
+                template,
+                params,
+                offset,
+                ready.url.as_deref(),
+            ) else {
                 return JobResult::Fail(format!("уведомление «{template}» без нужных параметров"));
             };
             rendered.keyboard = crate::ui::in_app(&Install::app_links(services), rendered.keyboard);
@@ -1302,10 +1347,7 @@ impl NotifyHandler {
                     .row(vec![button])
                     .rows(rendered.keyboard.inline_keyboard);
             }
-            if canonical(template, params) == templates::SUBSCRIPTION_READY
-                && let Some(button) =
-                    crate::connect::ready_button(services, &content.content, client, params).await
-            {
+            if let Some(button) = ready.button {
                 rendered.keyboard = Keyboard::new()
                     .row(vec![button])
                     .rows(rendered.keyboard.inline_keyboard);
@@ -1396,8 +1438,7 @@ pub fn letter_of(
     params: &serde_json::Value,
     offset: FixedOffset,
 ) -> Option<(LetterId, Values)> {
-    let date =
-        date_param(params, "date", offset).or_else(|| date_param(params, "expire_at", offset));
+    let date = notice_date(params, offset);
     let balance_off = params
         .get("balance_off")
         .and_then(serde_json::Value::as_bool)

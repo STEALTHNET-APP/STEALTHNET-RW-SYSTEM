@@ -251,6 +251,19 @@ async fn выключено_кнопка_ведёт_на_страницу_а_с�
 }
 
 async fn ready(bench: &Bench, person: &Person, order: &str) -> Shown {
+    ready_with(
+        bench,
+        person,
+        serde_json::json!({
+            "order_kind": order,
+            "subscription_id": person.ids[0],
+            "expire_at": "2027-01-20T10:00:00Z",
+        }),
+    )
+    .await
+}
+
+async fn ready_with(bench: &Bench, person: &Person, params: serde_json::Value) -> Shown {
     bench.services.set_remna(Some(person.remna.clone()));
     let chat = person.from["id"].as_i64().unwrap();
     let client = client_of(&bench.services, chat).await.unwrap();
@@ -264,11 +277,7 @@ async fn ready(bench: &Bench, person: &Person, order: &str) -> Shown {
             &JobPayload::Notify {
                 client_id: client.id,
                 template: "order.fulfilled".into(),
-                params: serde_json::json!({
-                    "order_kind": order,
-                    "subscription_id": person.ids[0],
-                    "expire_at": "2027-01-20T10:00:00Z",
-                }),
+                params,
             },
             1,
         )
@@ -296,6 +305,112 @@ async fn ready_button(bench: &Bench, hidden: bool) {
         )
         .await
         .unwrap();
+}
+
+async fn ready_templates(bench: &Bench) {
+    let dated = "✅ <b>Подписка активирована</b> и действует до {date}.\n\n🔗 Ваша ссылка подписки:\n<code>{url}</code>";
+    bench
+        .services
+        .bot_content_ops()
+        .update_content(
+            &ContentUpdate {
+                texts: BTreeMap::from([
+                    ("notify.subscription_ready".into(), Some(dated.into())),
+                    (
+                        "notify.subscription_ready_plain".into(),
+                        Some("<code>{url}</code>".into()),
+                    ),
+                ]),
+                ..ContentUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ссылка_активированной_подписки_в_тексте_для_покупки_и_пробы() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4112, "ru", 2).await;
+    ready_templates(&bench).await;
+
+    let paid = ready(&bench, &person, "new").await;
+    assert_eq!(
+        paid.text.replace(crate::text::NB, " "),
+        "✅ <b>Подписка активирована</b> и действует до 20 января 2027.\n\n🔗 Ваша ссылка подписки:\n<code>https://sub.example.com/short41120</code>"
+    );
+    assert_eq!(paid.flat(), [("Подписка", "subs")]);
+
+    let trial = serde_json::json!({
+        "order_kind": "trial",
+        "subscription_id": person.ids[1],
+        "expire_at": "2027-01-18T10:00:00Z",
+    });
+    ready_button(&bench, false).await;
+    let shown = ready_with(&bench, &person, trial.clone()).await;
+    let url = "https://sub.example.com/short41121";
+    assert!(shown.text.ends_with(&format!("<code>{url}</code>")));
+    assert_eq!(shown.target("Подключить"), Some(url));
+
+    let (site, _) = crate::notify::site::compose(
+        &bench.services.bot_content().content,
+        "order.fulfilled",
+        &trial,
+        bench.services.settings().remna_offset(),
+    )
+    .unwrap();
+    assert!(site.starts_with("Подписка готова"));
+    assert!(!site.contains(url));
+
+    switch(&bench, true, None).await;
+    let inside = ready_with(
+        &bench,
+        &person,
+        serde_json::json!({
+            "order_kind": "trial", "subscription_id": person.ids[1],
+        }),
+    )
+    .await;
+    assert_eq!(inside.text, format!("<code>{url}</code>"));
+    assert_eq!(
+        inside.target("Подключить"),
+        Some(format!("con:{}", person.ids[1]).as_str())
+    );
+    let renewed = ready(&bench, &person, "renewal").await;
+    assert!(!renewed.text.contains("https://"));
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn недоступная_или_чужая_ссылка_не_попадает_в_уведомление() {
+    let Some(bench) = bench().await else { return };
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4113, "ru", 1).await;
+    let other = client(&bench, &remna, 4114, "ru", 1).await;
+    let usual = ready(&bench, &person, "new").await;
+    ready_templates(&bench).await;
+    remna.fail_next(Fault::Unavailable);
+    assert_eq!(ready(&bench, &person, "new").await.text, usual.text);
+    for id in [None, Some(other.ids[0])] {
+        let shown = ready_with(
+            &bench,
+            &person,
+            serde_json::json!({
+                "order_kind": "trial", "subscription_id": id,
+                "url": "https://other.example.com/",
+            }),
+        )
+        .await;
+        assert_eq!(
+            shown.text,
+            "Подписка готова. Ссылка — в разделе «Подписка»."
+        );
+        assert_eq!(shown.flat(), usual.flat());
+    }
+    bench.db.cleanup().await;
 }
 
 #[tokio::test]
