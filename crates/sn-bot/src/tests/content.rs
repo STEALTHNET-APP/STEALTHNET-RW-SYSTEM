@@ -11,7 +11,7 @@ const JPEG: &[u8] = &[
     0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01,
 ];
 
-async fn put_setting(services: &Services, key: &str, value: serde_json::Value) {
+pub(super) async fn put_setting(services: &Services, key: &str, value: serde_json::Value) {
     let mut conn = services.store().conn().await.unwrap();
     conn.settings().set(key, &value, None).await.unwrap();
     drop(conn);

@@ -28,6 +28,7 @@ mod screens;
 pub mod session;
 pub mod stars;
 pub mod stats;
+mod sub_list;
 pub mod support_files;
 pub mod telegram;
 pub mod text;

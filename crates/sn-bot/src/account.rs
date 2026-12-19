@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{Screen, Turn, base_name, live, status_text, subscription_names};
+use crate::handler::{Screen, Turn, base_name, live, status_text};
 use crate::session::{Awaiting, DevicePick};
 use crate::telegram::{Button, Keyboard};
 use crate::text;
@@ -131,30 +131,9 @@ pub(crate) async fn choose(
     many: &[Subscription],
     open: &str,
 ) -> Screen {
-    let offset = services.settings().remna_offset();
-    let names = subscription_names(services, many).await;
-    let mut keyboard = Keyboard::new();
-    for (sub, name) in many.iter().zip(names) {
-        let button = match sub.mirror.expire_at {
-            Some(at) => ui::button(
-                c,
-                "sub.btn.item",
-                &[
-                    ("tariff", Text(&name)),
-                    ("date", Text(&text::day_month(at, offset))),
-                ],
-                format!("{open}:{}", sub.id),
-            ),
-            None => ui::button(
-                c,
-                "sub.btn.item_open",
-                &[("tariff", Text(&name))],
-                format!("{open}:{}", sub.id),
-            ),
-        };
-        keyboard = keyboard.push(button);
-    }
-    Screen::new(ui::text(c, "sub.choose", &[]))
+    let mut message = ui::text(c, "sub.choose", &[]);
+    let keyboard = crate::sub_list::picker(services, c, many, open, Some(&mut message)).await;
+    Screen::new(message)
         .keyboard(keyboard.push(ui::menu(c)))
         .section(Section::Subscription)
 }

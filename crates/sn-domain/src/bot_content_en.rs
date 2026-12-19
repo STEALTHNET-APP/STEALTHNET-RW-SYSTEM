@@ -58,6 +58,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "status.pending" => "being set up",
         "sub.none" => "No subscription yet.",
         "sub.choose" => "Choose a subscription:",
+        "sub.list_item" => "",
         "sub.btn.item" => "{tariff} · until {date}",
         "sub.btn.item_open" => "{tariff}",
         "sub.not_found" => "Subscription not found.",

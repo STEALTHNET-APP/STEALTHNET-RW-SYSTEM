@@ -402,6 +402,55 @@ const TARIFF: Var = Var {
     name: "tariff",
     hint: "название тарифа",
 };
+const SUB_LIST_VARS: &[Var] = &[
+    SUB_INDEX,
+    Var {
+        name: "tariff",
+        hint: "название с номером, как в меню",
+    },
+    Var {
+        name: "plan",
+        hint: "название тарифа без номера",
+    },
+    Var {
+        name: "icon",
+        hint: "эмодзи в начале названия тарифа",
+    },
+    STATUS,
+    MARK,
+    Var {
+        name: "status_emoji",
+        hint: "✅ для действующей подписки, ❌ для остальных",
+    },
+    Var {
+        name: "days_left",
+        hint: "остаток дней числом",
+    },
+    DATE,
+    Var {
+        name: "date_full",
+        hint: "дата окончания в формате ДД.ММ.ГГГГ",
+    },
+    Var {
+        name: "remaining",
+        hint: "оставшиеся дни или статус, например «истекла»",
+    },
+    Var {
+        name: "validity",
+        hint: "оставшиеся дни и дата окончания либо ❌ и статус",
+    },
+    USED,
+    LIMIT,
+    Var {
+        name: "available",
+        hint: "оставшийся трафик",
+    },
+    Var {
+        name: "usage",
+        hint: "« | использовано/лимит» только для действующей подписки с лимитом",
+    },
+];
+
 const SUB_INDEX: Var = Var {
     name: "sub_index",
     hint: "номер подписки, как в меню бота",
@@ -1207,19 +1256,26 @@ pub static CATALOG: &[Entry] = &[
         "Выберите подписку:",
         &[],
     ),
+    line(
+        "sub.list_item",
+        Subscription,
+        "Мои подписки: строка над кнопками для каждой подписки",
+        "",
+        SUB_LIST_VARS,
+    ),
     button(
         "sub.btn.item",
         Subscription,
         "Кнопка подписки в списке",
         "{tariff} · до {date}",
-        &[TARIFF, DATE],
+        SUB_LIST_VARS,
     ),
     button(
         "sub.btn.item_open",
         Subscription,
         "Кнопка подписки без даты",
         "{tariff}",
-        &[TARIFF],
+        SUB_LIST_VARS,
     ),
     text(
         "sub.not_found",
@@ -5093,6 +5149,7 @@ const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get
 
 pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
     match (key, locale) {
+        ("sub.list_item", _) => Some("{icon} #{sub_index} — {validity}{usage}"),
         ("bal.screen", Locale::Ru) => Some(
             "💼 <b>Мой баланс</b>\n\n💵 Доступно: <b>{balance}</b>\n👥 На реферальном балансе: {referral_balance}\n\n📊 Статистика:\n• 🛒 Потрачено с баланса: {spent}\n• 👥 Начислено от рефералов: {earned}",
         ),

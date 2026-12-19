@@ -1068,6 +1068,11 @@ pub async fn base_name(services: &Services, sub: &Subscription) -> String {
 
 pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> Vec<String> {
     let bases = base_names(services, subs).await;
+    let held = held_ids(services, subs).await;
+    numbered_names(&bases, subs, &held)
+}
+
+pub(crate) async fn held_ids(services: &Services, subs: &[Subscription]) -> Vec<SubscriptionId> {
     let mut held = Vec::new();
     if let Some(first) = subs.first()
         && let Ok(mut conn) = services.store().conn().await
@@ -1079,7 +1084,18 @@ pub async fn subscription_names(services: &Services, subs: &[Subscription]) -> V
                 .map(|s| s.id),
         );
     }
-    numbered_names(&bases, subs, &held)
+    held
+}
+
+pub(crate) fn all_ids(subs: &[Subscription], held: &[SubscriptionId]) -> Vec<SubscriptionId> {
+    let mut ids: Vec<_> = held
+        .iter()
+        .copied()
+        .chain(subs.iter().map(|s| s.id))
+        .collect();
+    ids.sort_unstable_by_key(|id| id.0);
+    ids.dedup();
+    ids
 }
 
 pub fn numbered_names(
@@ -1087,23 +1103,20 @@ pub fn numbered_names(
     subs: &[Subscription],
     held: &[SubscriptionId],
 ) -> Vec<String> {
-    let mut ids: Vec<SubscriptionId> = held
-        .iter()
-        .copied()
-        .chain(subs.iter().map(|s| s.id))
-        .collect();
-    ids.sort_unstable_by_key(|id| id.0);
-    ids.dedup();
+    let ids = all_ids(subs, held);
     bases
         .iter()
         .zip(subs)
-        .map(|(base, sub)| {
-            if ids.len() < 2 {
-                return base.clone();
-            }
-            format!("{base} · {}", subscription_number(&ids, sub.id))
-        })
+        .map(|(base, sub)| numbered_name(base, subscription_number(&ids, sub.id), ids.len()))
         .collect()
+}
+
+pub(crate) fn numbered_name(base: &str, index: usize, count: usize) -> String {
+    if count < 2 {
+        base.to_owned()
+    } else {
+        format!("{base} · {index}")
+    }
 }
 
 pub fn subscription_number(held: &[SubscriptionId], id: SubscriptionId) -> usize {

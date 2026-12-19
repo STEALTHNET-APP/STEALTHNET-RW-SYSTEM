@@ -1,5 +1,5 @@
 use crate::BotError;
-use crate::handler::{Screen, Turn, id_arg, live, main_menu, subscription_names};
+use crate::handler::{Screen, Turn, id_arg, live, main_menu};
 use crate::session::{Awaiting, WithdrawalDraft};
 use crate::telegram::{Button, Keyboard, strip_tags};
 use crate::text;
@@ -184,16 +184,7 @@ pub async fn days_entered(
         }
         many => {
             turn.session.days_code = Some(code);
-            let names = subscription_names(&services, many).await;
-            let mut keyboard = Keyboard::new();
-            for (sub, name) in many.iter().zip(names) {
-                keyboard = keyboard.push(ui::button(
-                    c,
-                    "sub.btn.item_open",
-                    &[("tariff", Text(&name))],
-                    format!("{}:{}", from.pick(), sub.id),
-                ));
-            }
+            let keyboard = crate::sub_list::picker(&services, c, many, from.pick(), None).await;
             let leave = match from {
                 DaysFrom::Promo => ui::cancel(c, "m"),
                 DaysFrom::Checkout => from.back(c),
@@ -950,16 +941,7 @@ async fn options_start(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, B
         [] => Ok(Screen::notice(ui::text(c, "opt.no_subscription", &[])).section(Section::Options)),
         [only] => options_menu(turn, client, only.id).await,
         many => {
-            let names = subscription_names(&services, many).await;
-            let mut keyboard = Keyboard::new();
-            for (sub, name) in many.iter().zip(names) {
-                keyboard = keyboard.push(ui::button(
-                    c,
-                    "sub.btn.item_open",
-                    &[("tariff", Text(&name))],
-                    format!("opt:{}", sub.id),
-                ));
-            }
+            let keyboard = crate::sub_list::picker(&services, c, many, "opt", None).await;
             Ok(Screen::new(ui::text(c, "opt.which_sub", &[]))
                 .keyboard(keyboard.push(ui::menu(c)))
                 .section(Section::Options))
