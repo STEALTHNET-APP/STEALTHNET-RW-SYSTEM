@@ -629,7 +629,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
                 </p>
               )}
               <div className="bc-ask-btns">
-                <button type="button" className="btn-main btn" onClick={() => void send()} disabled={busy !== null}>
+                <button type="button" className="btn-main btn" onClick={() => void send()} disabled={!canSend}>
                   {busy === 'send' ? 'Отправляем…' : when === 'now' ? 'Отправить' : 'Запланировать'}
                 </button>
                 <button type="button" className="btn-line hov" onClick={() => setConfirm(null)} disabled={busy !== null}>

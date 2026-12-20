@@ -3,7 +3,7 @@ import { api, uploadWithProgress } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { uploadInParts, type PartIo, type UploadState } from './chunked';
 import { ACCEPT_ANY, ACCEPT_PHOTO, bigOnDisk, clock, fileProblem, fileSize, kindOf, wholeMb, type MediaKind } from './files';
-import { BASE, count, coverUrl, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, type Channel, type Image, type Options, type Poster } from './model';
+import { BASE, count, coverUrl, failText, hasBot, hasEmail, imageUrl, isVideo, posterUrl, videoProblem, type Channel, type Image, type Options, type Poster } from './model';
 import { Cover } from './Cover';
 import { RemotePanel, useRemoteVideo, type RemoteVideo } from './TelegramVideo';
 import { botName, holder, lacking, lackingLine, reachable, type BotRef } from './remote';
@@ -107,7 +107,6 @@ function Attached({ image, poster, busy, onReplace, onRemove }: AttachedProps) {
       <span className="bc-image-info">
         <span>{video ? `Видео ${clock(image.duration)}` : `${image.width} × ${image.height}`}</span>
         <span className="cap">{describe(image)}</span>
-        {image.missing ? <span className="err">Файл ролика пропал с диска панели: загрузите ролик заново</span> : null}
       </span>
       <button type="button" className="btn-line hov" onClick={onReplace} disabled={busy !== null}>
         Заменить
@@ -119,23 +118,29 @@ function Attached({ image, poster, busy, onReplace, onRemove }: AttachedProps) {
   );
 }
 
-type NoteProps = { channel: Channel; video: boolean; telegram: boolean; onSite: boolean };
+type NoteProps = { channel: Channel; image: Image | null; uploadingVideo: boolean; onSite: boolean };
 
-function ChannelNote({ channel, video, telegram, onSite }: NoteProps) {
+function ChannelNote({ channel, image, uploadingVideo, onSite }: NoteProps) {
+  const problem = videoProblem(channel, image);
+  if (problem) {
+    return (
+      <span className="err" role="alert">
+        {problem}
+      </span>
+    );
+  }
   if (channel === 'site') {
-    return video && telegram ? <span className="err">Видео через Telegram на сайте не показывается: загрузите MP4 с компьютера.</span> : null;
+    return null;
   }
-  if (video && telegram && onSite) {
+  const video = isVideo(image) || uploadingVideo;
+  if (video && image?.telegram && onSite) {
     return <span className="warn-line">На сайте будут только обложка и текст: ролик хранится в Telegram.</span>;
-  }
-  if (video && !hasBot(channel)) {
-    return <span className="err">Видео уходит только в Telegram: для письма уберите видео или загрузите картинку.</span>;
   }
   if (video && hasEmail(channel)) {
     return <span className="warn-line">В письмо видео не попадёт: письмо уйдёт с текстом и кнопками.</span>;
   }
   if (!hasBot(channel)) {
-    return <span className="cap">В письмо можно приложить только картинку: видео уходит только в Telegram.</span>;
+    return <span className="cap">К письму можно приложить только картинку.</span>;
   }
   return null;
 }
@@ -255,8 +260,12 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
   } else if (image) {
     body = (
       <>
-        <Attached image={image} poster={poster} busy={busy} onReplace={image.telegram && viaBot ? askRemote : () => file.current?.click()} onRemove={remove} />
-        {replacing ? <RemotePanel remote={remote} source={null} /> : <Missing image={image} bots={options.bots} remote={remote} busy={busy} automatic={automatic} />}
+        <Attached image={image} poster={poster} busy={busy} onReplace={bot && image.telegram && viaBot ? askRemote : () => file.current?.click()} onRemove={remove} />
+        {replacing ? (
+          <RemotePanel remote={remote} source={null} />
+        ) : bot ? (
+          <Missing image={image} bots={options.bots} remote={remote} busy={busy} automatic={automatic} />
+        ) : null}
       </>
     );
   } else if (replacing) {
@@ -326,7 +335,7 @@ export function MediaBlock({ options, channel, image, poster = null, busy, setBu
             </span>
           ) : null}
           {image && isVideo(image) && !image.telegram && !image.missing && !sending && (site || onSite) ? <Cover key={image.id} image={image} poster={poster} busy={busy} onChange={(next) => onPoster?.(next)} /> : null}
-          <ChannelNote channel={channel} video={isVideo(image) || sending?.kind === 'video'} telegram={image?.telegram === true} onSite={onSite} />
+          <ChannelNote channel={channel} image={sending ? null : image} uploadingVideo={sending?.kind === 'video'} onSite={onSite} />
         </div>
       </div>
     </section>

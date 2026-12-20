@@ -5,7 +5,7 @@ import { Icon } from '../../lib/icons';
 import { displayName, type ClientRow } from '../clients/types';
 import { unclosedTag, visibleLength } from '../pages/telegram';
 import { botName } from './remote';
-import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isBotOnlySection, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
+import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isBotOnlySection, isVideo, videoProblem, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
 import { TARIFF, codeFor, hasPlace, hasTariff, type Offer, type Sample } from './promo';
@@ -195,7 +195,7 @@ export function checkMessage(value: MessageValue, options: Options, tried: boole
     subjectLength,
     subjectProblem,
     messageOk,
-    contentOk: messageOk && subjectOk && !(isVideo(image) && !hasBot(channel)),
+    contentOk: messageOk && subjectOk && videoProblem(channel, image) === null,
     mailOff: hasEmail(channel) && !options.mail.ready,
     siteOff: site && !options.site.enabled,
   };

@@ -594,6 +594,22 @@ export function isVideo(image: Image | null | undefined): boolean {
   return image?.kind === 'video';
 }
 
+export function videoProblem(channel: Channel, image: Image | null): string | null {
+  if (!image || !isVideo(image)) {
+    return null;
+  }
+  if (image.missing) {
+    return 'Файл ролика пропал с диска панели. Загрузите ролик заново.';
+  }
+  if (channel === 'site') {
+    return image.telegram ? 'Для показа только на сайте загрузите MP4 с компьютера. У видео из Telegram на сайте доступна только обложка.' : null;
+  }
+  if (!hasBot(channel)) {
+    return 'Для отправки только на почту уберите видео или загрузите картинку.';
+  }
+  return image.disk ? 'Этот ролик можно показать только на сайте. Для бота загрузите файл поменьше или добавьте видео через Telegram.' : null;
+}
+
 export function localInput(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
