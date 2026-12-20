@@ -612,7 +612,7 @@ fn кнопки_нормализуются_и_проверяются() {
 #[test]
 fn раздел_рассылки_соответствует_кнопке_главного_меню() {
     let keys: Vec<(&str, Option<&str>)> = BotSection::ALL
-        .into_iter()
+        .iter()
         .map(|section| (section.as_str(), section.menu_key()))
         .collect();
     assert_eq!(
@@ -631,7 +631,7 @@ fn раздел_рассылки_соответствует_кнопке_гла�
             ("documents", Some("menu.btn.documents")),
         ]
     );
-    for key in BotSection::ALL.into_iter().filter_map(BotSection::menu_key) {
+    for key in BotSection::ALL.iter().filter_map(BotSection::menu_key) {
         assert!(
             sn_domain::bot_layout::MENU
                 .iter()
@@ -3660,4 +3660,30 @@ async fn видео_грузится_через_маршрут_и_отдаётс
     assert_eq!(options["limits"]["image_bytes"], 10_000_000);
     assert_eq!(options["limits"]["video_bytes"], 50_000_000);
     db.cleanup().await;
+}
+
+#[test]
+fn раздел_модуля_не_принимает_произвольные_команды() {
+    for section in BotSection::ALL {
+        let json = serde_json::to_value(&section).unwrap();
+        assert_eq!(json, section.as_str());
+        assert_eq!(serde_json::from_value::<BotSection>(json).unwrap(), section);
+    }
+    for name in ["xm:bonus-game", "xm:wheel"] {
+        let section: BotSection = serde_json::from_value(name.into()).unwrap();
+        assert_eq!(section.callback(), format!("n:{name}"));
+        assert_eq!(section.menu_key(), None);
+        assert_eq!(serde_json::to_value(section).unwrap(), name);
+    }
+    for malformed in [
+        "xm:",
+        "xm:bad:id",
+        "xm:../game",
+        "x:game",
+        "n:m",
+        "xm:Game",
+        "unknown",
+    ] {
+        assert!(serde_json::from_value::<BotSection>(malformed.into()).is_err());
+    }
 }

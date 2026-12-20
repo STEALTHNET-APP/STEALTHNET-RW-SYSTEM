@@ -51,7 +51,13 @@ export type Section =
   | 'promo'
   | 'referral'
   | 'options'
-  | 'documents';
+  | 'contests'
+  | 'documents'
+  | `xm:${string}`;
+
+export function isModuleSection(section?: Section): boolean {
+  return section?.startsWith('xm:') ?? false;
+}
 
 export type Audience =
   | { kind: 'all' }

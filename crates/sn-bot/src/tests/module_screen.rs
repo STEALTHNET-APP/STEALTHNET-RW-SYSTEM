@@ -190,3 +190,81 @@ async fn недоступный_модуль_показывает_вежливы
         "незнакомый модуль ведёт в главное меню"
     );
 }
+
+#[tokio::test]
+async fn broadcast_открывает_экран_модуля_и_проверяет_доступность_перед_стартом() {
+    use sn_modules::catalog::broadcast::{self, BotSection, Draft};
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let modules = services.module_context();
+    let options = broadcast::options(&modules).await.unwrap();
+    assert_eq!(options.sections.len(), BotSection::ALL.len());
+    let module = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/bot/screen"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "text": "Ваши попытки: 5",
+            "buttons": [[{"text":"Играть","web_app":"https://game.example/"}]]
+        })))
+        .mount(&module)
+        .await;
+    let owner = install_module(&services, module_port(&module)).await;
+    services
+        .bot_layout()
+        .update(
+            &sn_services::bot_layout::LayoutUpdate {
+                module_labels: std::collections::BTreeMap::from([(
+                    "game".into(),
+                    sn_domain::connect::Text::new("🎮 Сыграть", "Play"),
+                )]),
+                ..Default::default()
+            },
+            owner,
+        )
+        .await
+        .unwrap();
+    let options = broadcast::options(&modules).await.unwrap();
+    let game = options
+        .sections
+        .iter()
+        .find(|s| s.key.as_str() == "xm:game")
+        .unwrap();
+    assert_eq!(game.title, "🎮 Сыграть");
+    let draft: Draft = serde_json::from_value(serde_json::json!({
+        "text":"Новость", "audience":{"kind":"all"},
+        "buttons":[{"text":game.title,"section":game.key}]
+    }))
+    .unwrap();
+    let saved = broadcast::create(&modules, &draft, Some(owner))
+        .await
+        .unwrap();
+    let callback = saved.buttons[0].out().callback.unwrap();
+    assert_eq!(callback, "n:xm:game");
+    handle_update(&ctx, text_update(1, 7104, "/start")).await;
+    handle_update(&ctx, callback_update(2, 7104, &callback)).await;
+    let shown = sent(&server).await.last().cloned().unwrap();
+    assert_eq!(shown["text"], "Ваши попытки: 5");
+    assert_eq!(web_apps(&shown), vec!["https://game.example/"]);
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query("UPDATE ext_modules SET enabled = false WHERE id = 'game'")
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(
+        broadcast::options(&modules).await.unwrap().sections.len(),
+        BotSection::ALL.len()
+    );
+    assert!(
+        broadcast::create(&modules, &draft, Some(owner))
+            .await
+            .is_err()
+    );
+    assert!(
+        broadcast::start(&modules, saved.id, None, Some(owner))
+            .await
+            .is_err()
+    );
+    db.cleanup().await;
+}

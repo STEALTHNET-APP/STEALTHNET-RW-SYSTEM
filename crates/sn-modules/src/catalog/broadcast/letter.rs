@@ -36,8 +36,9 @@ impl Letter {
     ) -> Self {
         let buttons = buttons
             .iter()
+            .filter(|button| !matches!(button.section, Some(super::BotSection::External(_))))
             .map(|button| {
-                let href = match (&button.url, button.section) {
+                let href = match (&button.url, &button.section) {
                     (Some(url), _) => url.clone(),
                     (None, Some(section)) => format!("{}{}", site.base_url, section.web_path()),
                     (None, None) => site.base_url.clone(),

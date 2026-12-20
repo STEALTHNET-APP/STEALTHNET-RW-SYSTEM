@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { displayName, type ClientRow } from '../clients/types';
 import { unclosedTag, visibleLength } from '../pages/telegram';
-import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
+import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isModuleSection, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
 import { TARIFF, codeFor, hasPlace, hasTariff, type Offer, type Sample } from './promo';
@@ -166,7 +166,13 @@ export function checkMessage(value: MessageValue, options: Options, tried: boole
               : `С картинкой Telegram показывает до ${limit} знаков. Сократите текст или уберите картинку`
             : `Telegram показывает до ${limit} знаков`
         : null;
-  const buttonProblems = buttons.map((b) => buttonProblem(b, limits.button_text));
+  const buttonProblems = buttons.map((b) => {
+    if (b.kind === 'section' && isModuleSection(b.section)) {
+      if (!hasBot(channel)) return 'Эта кнопка работает только в боте. Выберите другой раздел или уберите кнопку';
+      if (!options.sections.some((s) => s.key === b.section && s.available)) return 'Модуль недоступен. Выберите другой раздел или уберите кнопку';
+    }
+    return buttonProblem(b, limits.button_text);
+  });
   const subjectLength = [...subject.trim()].length;
   const subjectProblem = !hasEmail(channel)
     ? null
@@ -598,9 +604,17 @@ export function MessageFields({
                         className="field bc-target"
                         value={button.section}
                         aria-label={`Раздел бота для кнопки ${index + 1}`}
-                        onChange={(e) => changeButton(index, { section: e.target.value as Section })}
+                        onChange={(e) => {
+                          const section = e.target.value as Section;
+                          const title = options.sections.find((s) => s.key === section)?.title;
+                          const wasModule = isModuleSection(button.section);
+                          const autoLabel = !button.text.trim() || (wasModule && button.text === sectionTitle?.title);
+                          const useTitle = autoLabel && (wasModule || isModuleSection(section));
+                          changeButton(index, useTitle && title ? { section, text: title } : { section });
+                        }}
                       >
-                        {options.sections.map((section) => (
+                        {!sectionTitle && <option value={button.section} disabled>Модуль недоступен</option>}
+                        {options.sections.filter((s) => hasBot(channel) || !isModuleSection(s.key) || s.key === button.section).map((section) => (
                           <option key={section.key} value={section.key}>
                             {section.available ? section.title : `${section.title} — модуль выключен`}
                           </option>
@@ -642,6 +656,9 @@ export function MessageFields({
                     </div>
                   )}
                   {problem && (tried || button.text.trim() || button.url.trim() || button.emoji_id.trim()) ? <span className="err">{problem}</span> : null}
+                  {button.kind === 'section' && isModuleSection(button.section) && hasBot(channel) && sectionTitle ? (
+                    <span className="cap">Откроет экран модуля как из главного меню. Кнопка появится только в Telegram.</span>
+                  ) : null}
                   {button.kind === 'section' && sectionTitle && !sectionTitle.available ? (
                     <span className="warn-line">Модуль раздела выключен: кнопка откроет {site ? 'главную страницу кабинета' : 'главное меню'}</span>
                   ) : null}

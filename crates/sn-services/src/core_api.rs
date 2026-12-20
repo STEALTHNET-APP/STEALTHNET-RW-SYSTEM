@@ -524,6 +524,13 @@ impl CoreApi for Services {
         }
     }
 
+    fn bot_module_label(&self, module: &str, original: &str) -> String {
+        self.bot_content()
+            .content
+            .module_label(module, original)
+            .to_owned()
+    }
+
     fn bot_sender(&self) -> Option<Arc<dyn BotSender>> {
         Services::bot_sender(self)
     }

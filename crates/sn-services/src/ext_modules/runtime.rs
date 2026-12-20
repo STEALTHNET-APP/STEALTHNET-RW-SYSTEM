@@ -58,13 +58,7 @@ impl HelperState {
     }
 }
 
-pub fn valid_module(id: &str) -> bool {
-    (2..=40).contains(&id.len())
-        && id.starts_with(|c: char| c.is_ascii_lowercase())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
+pub use sn_domain::bot_layout::valid_module;
 
 pub fn helper_state(config: Option<&UpdateConfig>) -> HelperState {
     let why = config.and_then(|c| c.helper_why.clone());
