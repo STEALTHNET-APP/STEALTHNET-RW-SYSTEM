@@ -55,6 +55,7 @@ export type Environment = {
 };
 
 export type ScreensView = {
+  published_screens?: Array<[string, string]>;
   bot_id: number;
   bots: Array<{ bot_id: number; title: string; primary: boolean }>;
   off: boolean;

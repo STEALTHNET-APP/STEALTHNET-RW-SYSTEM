@@ -65,6 +65,7 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
         .config()
         .links
         .iter()
+        .filter(|link| link.open_screen.is_none())
         .map(|link| link.url.as_str())
         .collect();
     match sent {

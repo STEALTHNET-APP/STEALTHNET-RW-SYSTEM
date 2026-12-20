@@ -53,10 +53,11 @@ export type Section =
   | 'options'
   | 'contests'
   | 'documents'
-  | `xm:${string}`;
+  | `xm:${string}`
+  | `scr:go:${number}:s${number}`;
 
-export function isModuleSection(section?: Section): boolean {
-  return section?.startsWith('xm:') ?? false;
+export function isBotOnlySection(section?: Section): boolean {
+  return !!section && (section.startsWith('xm:') || section.startsWith('scr:go:'));
 }
 
 export type Audience =

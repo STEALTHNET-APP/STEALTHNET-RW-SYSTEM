@@ -651,7 +651,7 @@ const fn cabinet_path(section: &BotSection) -> Option<&'static str> {
         BotSection::Support => "/cabinet/help",
         BotSection::Referral => "/cabinet/friends",
         BotSection::Options => "/cabinet/addons",
-        BotSection::Contests | BotSection::External(_) => return None,
+        BotSection::Contests | BotSection::External(_) | BotSection::Screen(_) => return None,
     })
 }
 
@@ -687,7 +687,7 @@ impl Links {
             return Some(button);
         }
         let section = spec.section.as_ref()?;
-        if matches!(section, BotSection::External(_)) {
+        if section.bot_only() {
             return None;
         }
         let works = section

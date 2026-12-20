@@ -39,6 +39,7 @@ export type LinkButton = {
   text: string;
   text_en: string;
   url: string;
+  open_screen?: string;
   style: Style | null;
   hidden: boolean;
   show: Audience;
@@ -232,7 +233,7 @@ export function linkSlot(link: LinkButton, states: ClientState[]): Slot {
     hideable: true,
     style: link.style,
     emoji: false,
-    kind: 'link',
+    kind: link.open_screen !== undefined ? 'callback' : 'link',
     web: null,
     web_note: null,
     shown: states,
@@ -272,6 +273,9 @@ export function linkProblem(link: LinkButton, textMax: number): string | null {
   }
   if ([...text].length > textMax || [...link.text_en.trim()].length > textMax) {
     return `Надпись не длиннее ${textMax} символов`;
+  }
+  if (link.open_screen !== undefined) {
+    return link.screen === 'menu' && link.open_screen && !link.url ? null : 'Выберите опубликованный экран';
   }
   const url = link.url.trim();
   if (!url) {

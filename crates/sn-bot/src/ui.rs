@@ -56,15 +56,31 @@ pub fn web_app(content: &BotContent, key: &str, url: impl Into<String>) -> Optio
 }
 
 pub fn links(content: &BotContent, screen: LayoutScreen) -> Vec<(&str, Button)> {
+    links_with_screens(content, screen, None)
+}
+
+pub fn links_with_screens<'a>(
+    content: &'a BotContent,
+    screen: LayoutScreen,
+    live: Option<&sn_services::bot_screens::Published>,
+) -> Vec<(&'a str, Button)> {
     let locale = content.content.locale();
     content
         .content
         .links(screen)
         .filter(|link| !link.hidden)
-        .map(|link| {
-            let button = Button::url(link.label(locale), &link.url)
-                .look(None, link.style.map(|s| s.as_str()));
-            (link.key.as_str(), button)
+        .filter_map(|link| {
+            let button = match &link.open_screen {
+                Some(target) => {
+                    live?.resolve(target)?;
+                    Button::callback(link.label(locale), target.as_str())
+                }
+                None => Button::url(link.label(locale), &link.url),
+            };
+            Some((
+                link.key.as_str(),
+                button.look(None, link.style.map(|s| s.as_str())),
+            ))
         })
         .collect()
 }

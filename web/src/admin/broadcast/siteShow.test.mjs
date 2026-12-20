@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { channelLabel, hasBot, hasEmail, isModuleSection, reachTotal, statusLine } = await import('./model.ts');
+const { channelLabel, hasBot, hasEmail, isBotOnlySection, reachTotal, statusLine } = await import('./model.ts');
 const {
   cardDays,
   ruleSiteBody,
@@ -154,6 +154,6 @@ test('карточка правила всплывает от одного дн�
 });
 
 test('внешние модули показываются только в Telegram, обычные разделы и ссылки остаются на сайте', () => {
-  const buttons = [{ section: 'xm:game' }, { section: 'buy' }, { section: 'xm:wheel' }, { url: 'https://example.org' }];
-  assert.deepEqual(buttons.filter((button) => !isModuleSection(button.section)), [buttons[1], buttons[3]]);
+  const buttons = [{ section: 'xm:game' }, { section: 'buy' }, { section: 'xm:wheel' }, { url: 'https://example.org' }, { section: 'scr:go:42:s3' }];
+  assert.deepEqual(buttons.filter((button) => !isBotOnlySection(button.section)), [buttons[1], buttons[3]]);
 });

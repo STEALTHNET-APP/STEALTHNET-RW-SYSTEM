@@ -877,6 +877,7 @@ async fn эталон_изменённые_вручную_кнопки() {
             &LayoutUpdate {
                 links: Some(vec![
                     LinkButton {
+                        open_screen: None,
                         key: "link.news".into(),
                         screen: LayoutScreen::Menu,
                         text: "📰 Новости".into(),
@@ -887,6 +888,7 @@ async fn эталон_изменённые_вручную_кнопки() {
                         show: Audience::Unsubscribed,
                     },
                     LinkButton {
+                        open_screen: None,
                         key: "link.guide".into(),
                         screen: LayoutScreen::Subscription,
                         text: "📘 Инструкция".into(),

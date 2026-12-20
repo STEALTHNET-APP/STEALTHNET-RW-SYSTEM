@@ -230,13 +230,13 @@ export function useLayoutEditor() {
   );
 
   const addLink = useCallback(
-    (screen: ScreenKey): string | null => {
+    (screen: ScreenKey, ownScreen = false): string | null => {
       const draft = drafts?.[screen];
       if (!draft) {
         return null;
       }
       const key = newLinkKey(links.map((link) => link.key));
-      setLinks((current) => [...current, blankLink(key, screen)]);
+      setLinks((current) => [...current, { ...blankLink(key, screen), ...(ownScreen ? { open_screen: '' } : {}) }]);
       setDrafts((current) => (current ? { ...current, [screen]: { rows: [...current[screen].rows, [key]], custom: true } } : current));
       setStatus(null);
       return key;
@@ -244,7 +244,7 @@ export function useLayoutEditor() {
     [drafts, links],
   );
 
-  const changeLink = useCallback((key: string, patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style' | 'hidden' | 'show'>>) => {
+  const changeLink = useCallback((key: string, patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'open_screen' | 'style' | 'hidden' | 'show'>>) => {
     setLinks((current) => current.map((link) => (link.key === key ? { ...link, ...patch } : link)));
     setStatus(null);
   }, []);

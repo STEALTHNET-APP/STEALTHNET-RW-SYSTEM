@@ -497,6 +497,7 @@ async fn кому_показывать_кнопки_главного_меню() 
         assert!(before.contains(&key.to_string()), "{before:?}");
     }
     let link = |key: &str, url: &str, show: Audience| LinkButton {
+        open_screen: None,
         key: key.into(),
         screen: LayoutScreen::Menu,
         text: "Ссылка".into(),
@@ -628,6 +629,7 @@ async fn свои_кнопки_видны_в_меню_и_на_экране_по�
     };
     let admin = owner(&services).await;
     let link = |key: &str, screen: LayoutScreen, text: &str, url: &str| LinkButton {
+        open_screen: None,
         key: key.into(),
         screen,
         text: text.into(),
@@ -772,6 +774,7 @@ async fn если_telegram_не_принял_свою_кнопку_меню_ух
         .await;
     let admin = owner(&services).await;
     let link = |key: &str, text: &str, url: &str| LinkButton {
+        open_screen: None,
         key: key.into(),
         screen: LayoutScreen::Menu,
         text: text.into(),

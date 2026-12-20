@@ -465,7 +465,10 @@ pub struct LinkButton {
     pub text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text_en: String,
+    #[serde(default)]
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_screen: Option<crate::bot_screens::ScreenRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<ButtonStyle>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -596,7 +599,16 @@ pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
                 return Err(format!("{name}: надпись длиннее {BUTTON_MAX} символов"));
             }
         }
-        let url = link_url(&link.url).map_err(|why| format!("{name}: {why}"))?;
+        let url = if link.open_screen.is_some() {
+            if link.screen != Screen::Menu || !link.url.is_empty() {
+                return Err(format!(
+                    "{name}: свой экран открывается из главного меню без ссылки"
+                ));
+            }
+            String::new()
+        } else {
+            link_url(&link.url).map_err(|why| format!("{name}: {why}"))?
+        };
         if !link.show.is_all() && !link.screen.audience_choice(&key) {
             return Err(format!(
                 "{name}: выбрать, кому показывать, можно только в главном меню"
@@ -605,6 +617,7 @@ pub fn clean_links(raw: &[LinkButton]) -> Result<Vec<LinkButton>, String> {
         out.push(LinkButton {
             key,
             screen: link.screen,
+            open_screen: link.open_screen.clone(),
             text,
             text_en,
             url,
@@ -1177,6 +1190,7 @@ mod tests {
 
     fn link(key: &str, screen: Screen, text: &str, url: &str) -> LinkButton {
         LinkButton {
+            open_screen: None,
             key: key.into(),
             screen,
             text: text.into(),

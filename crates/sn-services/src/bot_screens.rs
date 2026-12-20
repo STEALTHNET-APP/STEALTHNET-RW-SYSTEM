@@ -73,6 +73,10 @@ pub struct Published {
 }
 
 impl Published {
+    pub fn resolve(&self, target: &screens::ScreenRef) -> Option<&screens::ScreenDef> {
+        self.schema.screen(target.screen_for(self.bot_id)?)
+    }
+
     pub fn support(&self) -> Option<&str> {
         self.schema.entries.support.as_deref()
     }
@@ -338,6 +342,7 @@ pub struct Environment {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScreensView {
+    pub published_screens: Vec<(screens::ScreenRef, String)>,
     pub bot_id: i64,
     pub bots: Vec<BotOption>,
     pub off: bool,
@@ -512,6 +517,27 @@ impl<'a> BotScreensOps<'a> {
         BotScreensOps { services }
     }
 
+    pub fn choices(&self) -> Vec<(screens::ScreenRef, String)> {
+        let mut choices = Vec::new();
+        let extras = self.services.extra_bots();
+        let primary = self.services.primary_bot_id();
+        for id in primary.into_iter().chain(
+            extras
+                .iter()
+                .map(|bot| bot.bot_id)
+                .filter(|id| Some(*id) != primary),
+        ) {
+            if let Some(live) = self.services.screens_for_bot(Some(id)) {
+                for screen in &live.schema.screens {
+                    if let Some(target) = screens::ScreenRef::new(id, &screen.id) {
+                        choices.push((target, screen.name.clone()));
+                    }
+                }
+            }
+        }
+        choices
+    }
+
     async fn bots(&self) -> ServiceResult<Vec<BotOption>> {
         let mut bots = Vec::new();
         let list = self.services.multi_bots().list().await?;
@@ -620,6 +646,7 @@ impl<'a> BotScreensOps<'a> {
             None => !schema.screens.is_empty(),
         };
         Ok(ScreensView {
+            published_screens: self.choices(),
             bot_id,
             bots,
             off,

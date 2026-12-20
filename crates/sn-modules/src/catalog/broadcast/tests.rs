@@ -2134,6 +2134,15 @@ fn письмо_собирается_из_того_же_текста() {
     .unwrap();
     let buttons = clean_buttons(&[
         ButtonSpec {
+            text: "Только в боте".into(),
+            url: None,
+            section: Some(BotSection::Screen(
+                sn_domain::bot_screens::ScreenRef::new(42, "s3").unwrap(),
+            )),
+            style: None,
+            emoji_id: None,
+        },
+        ButtonSpec {
             text: "Продлить".into(),
             url: None,
             section: Some(BotSection::Buy),
@@ -2151,6 +2160,7 @@ fn письмо_собирается_из_того_же_текста() {
     .unwrap();
     let letter = letter_for("Новые серверы", &text, Some(Uuid::nil()), &buttons, &site);
     let html = letter.html("https://vpn.example.com/u/1");
+    assert!(!html.contains("Только в боте"));
     assert!(html.contains("<b>Новые серверы</b><br>Скорость"), "{html}");
     assert!(html.contains("href=\"https://example.com/news?a=1&amp;b=2\""));
     assert!(html.contains("🔥") && !html.contains("tg-emoji"));
@@ -3669,7 +3679,7 @@ fn раздел_модуля_не_принимает_произвольные_к
         assert_eq!(json, section.as_str());
         assert_eq!(serde_json::from_value::<BotSection>(json).unwrap(), section);
     }
-    for name in ["xm:bonus-game", "xm:wheel"] {
+    for name in ["xm:bonus-game", "xm:wheel", "scr:go:42:s3"] {
         let section: BotSection = serde_json::from_value(name.into()).unwrap();
         assert_eq!(section.callback(), format!("n:{name}"));
         assert_eq!(section.menu_key(), None);
@@ -3678,6 +3688,8 @@ fn раздел_модуля_не_принимает_произвольные_к
     for malformed in [
         "xm:",
         "xm:bad:id",
+        "scr:sup",
+        "scr:go:1:s1:m",
         "xm:../game",
         "x:game",
         "n:m",

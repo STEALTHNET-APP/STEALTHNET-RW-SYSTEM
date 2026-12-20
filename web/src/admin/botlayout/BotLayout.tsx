@@ -55,7 +55,7 @@ import { BuySection } from './BuySection';
 import { CommandsSection } from './CommandsSection';
 import { ConnectSection } from './ConnectSection';
 import { ReferralSection } from './ReferralSection';
-import { SCREENS_MAX, screenName, supportScreenName } from './screens';
+import { SCREENS_MAX, screenName, supportScreenName, type ScreensView } from './screens';
 import { ScreenEditor, ScreensSection } from './ScreensEditor';
 import { labelOf, TgPreview } from './TgPreview';
 import { useLayoutEditor } from './useLayoutEditor';
@@ -100,18 +100,38 @@ function allKeys(screen: ScreenView, draft: Draft): Slot[][] {
   return draft.custom || screen.packed === null ? arrange(draft.rows, present) : pack(present, screen.packed);
 }
 
-function LinkFields({ link, view, english, onChange }: { link: LinkButton; view: LayoutView; english: boolean; onChange: (patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'style'>>) => void }) {
+function LinkFields({ link, view, screens, english, onChange }: { screens: ScreensView | null; link: LinkButton; view: LayoutView; english: boolean; onChange: (patch: Partial<Pick<LinkButton, 'text' | 'text_en' | 'url' | 'open_screen' | 'style'>>) => void }) {
   const problem = linkProblem(link, view.link_text_max);
+  const choices = screens?.published_screens ?? [];
+  const current = choices.find(([key]) => key === link.open_screen);
+  const missing = !!screens && !!link.open_screen && !current;
   return (
     <div className="kb-own">
+      {link.open_screen !== undefined ? (
+        <label className="kb-field">
+          <span className="cap">Свой экран</span>
+          <select
+            className="field"
+            value={link.open_screen}
+            onChange={(event) => onChange({ open_screen: event.target.value })}
+          >
+            {!current && <option value={link.open_screen} disabled>{missing ? 'Экран недоступен' : 'Выберите экран'}</option>}
+            {choices.map(([key, name]) => {
+              const bot = screens?.bots.find((item) => item.bot_id === Number(key.split(':')[2]));
+              return <option key={key} value={key}>{bot && screens && screens.bots.length > 1 ? `${name} · ${bot.title}` : name}</option>;
+            })}
+          </select>
+          {missing ? <span className="err">Кнопка скрыта. Опубликуйте экран или выберите другой.</span> : null}
+        </label>
+      ) : null}
       <label className="kb-field">
         <span className="cap">Надпись</span>
         <input
           className="field"
           value={link.text}
           maxLength={view.link_text_max}
-          placeholder="Например, Наш сайт"
-          autoFocus={link.text === '' && link.url === ''}
+          placeholder={link.open_screen !== undefined ? 'Например, 🎁 Розыгрыш' : 'Например, Наш сайт'}
+          autoFocus={link.open_screen === undefined && link.text === '' && link.url === ''}
           onChange={(e) => onChange({ text: e.target.value })}
         />
       </label>
@@ -127,18 +147,20 @@ function LinkFields({ link, view, english, onChange }: { link: LinkButton; view:
           />
         </label>
       ) : null}
-      <label className="kb-field">
-        <span className="cap">Ссылка</span>
-        <input
-          className="field mono"
-          value={link.url}
-          inputMode="url"
-          maxLength={view.link_url_max}
-          placeholder="https://… или tg://proxy?…"
-          onChange={(e) => onChange({ url: e.target.value })}
-        />
-        <span className="cap">Сайт, канал, прокси Telegram или документ. Подойдут и t.me/… и @канал</span>
-      </label>
+      {link.open_screen === undefined ? (
+        <label className="kb-field">
+          <span className="cap">Ссылка</span>
+          <input
+            className="field mono"
+            value={link.url}
+            inputMode="url"
+            maxLength={view.link_url_max}
+            placeholder="https://… или tg://proxy?…"
+            onChange={(e) => onChange({ url: e.target.value })}
+          />
+          <span className="cap">Сайт, канал, прокси Telegram или документ. Подойдут и t.me/… и @канал</span>
+        </label>
+      ) : null}
       <div className="kb-field">
         <span className="cap">Цвет</span>
         <span className="segs" role="group" aria-label="Цвет кнопки">
@@ -285,8 +307,8 @@ export function SettingsBotLayout() {
   const pickLink = pick?.own ? (editor.links.find((link) => link.key === pick.key) ?? null) : null;
   const pickTwin = pick && !isHidden(pick) ? hiddenTwin(view, pick, isHidden) : null;
   const canAdd = screen.links.length < view.links_max;
-  const addOwn = () => {
-    const key = editor.addLink(screenKey);
+  const addOwn = (ownScreen = false) => {
+    const key = editor.addLink(screenKey, ownScreen);
     if (key) {
       setSelected(key);
       setSaid(`Своя кнопка добавлена в конец экрана «${screen.title}»`);
@@ -446,7 +468,7 @@ export function SettingsBotLayout() {
           </span>
           <span className="cap">{pickShown ? placeText(shownKeys, pick.key) : 'Этому клиенту не видна'}</span>
         </div>
-        <LinkFields key={pickLink.key} link={pickLink} view={view} english={english} onChange={(patch) => editor.changeLink(pickLink.key, patch)} />
+        <LinkFields key={pickLink.key} link={pickLink} screens={screens.view} view={view} english={english} onChange={(patch) => editor.changeLink(pickLink.key, patch)} />
         {moves(pick)}
         <label className="kb-show">
           <Switch
@@ -461,7 +483,7 @@ export function SettingsBotLayout() {
         ) : null}
         <div className="kb-when">
           <span className="cap">Что открывает</span>
-          <span>Ссылку, в обоих режимах меню</span>
+          <span>{pickLink.open_screen !== undefined ? 'Последнюю опубликованную версию экрана в боте' : 'Ссылку, в обоих режимах меню'}</span>
         </div>
         <button
           type="button"
@@ -700,7 +722,17 @@ export function SettingsBotLayout() {
         ) : null}
       </div>
       {customScreen ? (
-        <ScreenEditor key={customScreen} editor={screens} screenId={customScreen} brand={view.brand} phone={phone} onOpen={(id) => setCustom(id)} />
+        <ScreenEditor
+          key={customScreen}
+          editor={screens}
+          screenId={customScreen}
+          menuLabels={view.screens.flatMap((s) => s.links)
+            .filter((link) => !link.hidden && link.open_screen === `scr:go:${screens.view?.bot_id}:${customScreen}`)
+            .map((link) => link.text)}
+          brand={view.brand}
+          phone={phone}
+          onOpen={(id) => setCustom(id)}
+        />
       ) : (
         <>
           {screenKey === 'connect' ? <ConnectSection view={view.connect} state={editor.connect} busy={editor.busy} onChange={editor.setConnect} /> : null}
@@ -745,10 +777,18 @@ export function SettingsBotLayout() {
                 )}
                 after={
                   canAdd ? (
-                    <button type="button" className="kb-add" onClick={addOwn}>
-                      <Icon name="plus" size={16} />
-                      Своя кнопка-ссылка
-                    </button>
+                    <>
+                      {screenKey === 'menu' && !!screens.view?.published_screens?.length && (
+                        <button type="button" className="kb-add" onClick={() => addOwn(true)}>
+                          <Icon name="plus" size={16} />
+                          Кнопка на свой экран
+                        </button>
+                      )}
+                      <button type="button" className="kb-add" onClick={() => addOwn()}>
+                        <Icon name="plus" size={16} />
+                        Своя кнопка-ссылка
+                      </button>
+                    </>
                   ) : (
                     <span className="tg-empty">На экране уже {view.links_max} своих кнопок</span>
                   )

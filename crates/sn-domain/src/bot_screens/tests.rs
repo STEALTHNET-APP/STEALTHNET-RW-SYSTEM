@@ -516,3 +516,22 @@ fn сохранённая_схема_первой_версии_читается(
     let again: Schema = serde_json::from_value(serde_json::to_value(&schema).unwrap()).unwrap();
     assert_eq!(again, schema);
 }
+
+#[test]
+fn прямая_кнопка_привязана_к_боту_и_отвергает_лишние_команды() {
+    let target = ScreenRef::new(i64::MAX, "s1").unwrap();
+    assert_eq!(target.screen_for(i64::MAX), Some("s1"));
+    assert_eq!(target.screen_for(1), None);
+    assert!(target.as_str().len() + 2 <= CALLBACK_MAX);
+    assert_eq!(parse(target.as_str()), Some(Press::Direct(target.clone())));
+    for bad in [
+        "scr:go:0:s1",
+        "scr:go:-1:s1",
+        "scr:go:01:s1",
+        "scr:go:1:s0",
+        "scr:go:1:s1:m",
+        "scr:go:1:sup",
+    ] {
+        assert_eq!(parse(bad), Some(Press::Broken));
+    }
+}

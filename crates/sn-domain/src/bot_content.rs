@@ -7288,6 +7288,7 @@ mod tests {
             .show
             .insert("sub.btn.all".into(), Audience::Unsubscribed);
         config.links.push(LinkButton {
+            open_screen: None,
             key: "link.site".into(),
             screen: Screen::Menu,
             text: "Сайт".into(),

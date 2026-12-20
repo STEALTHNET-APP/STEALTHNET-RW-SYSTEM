@@ -82,7 +82,7 @@ export function ScreensSection({ editor }: { editor: ScreensEditor }) {
         <h2 id="sc-h" className="section-title">
           Свои экраны
         </h2>
-        <span className="muted">Экраны со своим текстом и кнопками. Пока экран не опубликован, клиенты видят обычного бота.</span>
+        <span className="muted">После публикации экран можно добавить в главное меню через «Кнопка на свой экран» и в рассылку через «Раздел бота».</span>
       </div>
       {!view ? (
         <div className="row">
@@ -512,6 +512,7 @@ function Checks({ problems, hidden, schema, screenId, labelOf, onOpen, onPick }:
 }
 
 type EditorProps = {
+  menuLabels: string[];
   editor: ScreensEditor;
   screenId: string;
   brand: string;
@@ -519,7 +520,7 @@ type EditorProps = {
   onOpen: (id: string | null) => void;
 };
 
-export function ScreenEditor({ editor, screenId, brand, phone, onOpen }: EditorProps) {
+export function ScreenEditor({ editor, screenId, menuLabels, brand, phone, onOpen }: EditorProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState('');
@@ -572,7 +573,7 @@ export function ScreenEditor({ editor, screenId, brand, phone, onOpen }: EditorP
   const keys = keyRows(screen);
   const projection = project(keys, () => true);
   const pick = selected ? screen.rows.flat().find((b) => b.id === selected) : undefined;
-  const from = sources(schema, screen.id);
+  const from = [...menuLabels.map((label) => `кнопкой «${label}» в главном меню`), ...sources(schema, screen.id)];
   const bound = schema.entries.support === screen.id;
   const boundOther = !bound && schema.entries.support ? schema.screens.find((s) => s.id === schema.entries.support) : undefined;
   const text = lang === 'en' ? (screen.text_en ?? '') : screen.text;
@@ -670,7 +671,7 @@ export function ScreenEditor({ editor, screenId, brand, phone, onOpen }: EditorP
             <h2 id="sc-screen-h" className="section-title">
               Экран «{screenName(screen)}»
             </h2>
-            <span className="muted">{from.length ? `Открывается ${from.join('; ')}` : 'Пока ниоткуда не открывается: включите его для «Поддержки» или поставьте на него кнопку с другого экрана'}</span>
+            <span className="muted">{from.length ? `Открывается ${from.join('; ')}` : 'После публикации можно выбрать в главном меню или рассылке. Кнопки внутри других экранов добавляются отдельно.'}</span>
           </div>
           <div className="sc-actions">
             <button type="button" className="btn-line hov b40" onClick={copyScreen} disabled={schema.screens.length >= SCREENS_MAX}>
