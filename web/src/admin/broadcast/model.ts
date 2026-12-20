@@ -51,7 +51,9 @@ export type Section =
   | 'promo'
   | 'referral'
   | 'options'
-  | 'documents';
+  | 'contests'
+  | 'documents'
+  | `xm:${string}`;
 
 export type Audience =
   | { kind: 'all' }

@@ -773,6 +773,10 @@ pub trait CoreApi: Send + Sync {
         Ok(Vec::new())
     }
 
+    fn bot_module_label(&self, _module: &str, original: &str) -> String {
+        original.to_owned()
+    }
+
     fn bot_sender(&self) -> Option<Arc<dyn BotSender>> {
         None
     }

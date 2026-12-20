@@ -10,7 +10,7 @@ use sn_domain::ids::ClientId;
 use std::time::Duration;
 
 pub const SCREEN_KIND: &str = "bot_screen";
-pub const CALLBACK_PREFIX: &str = "xm";
+pub use sn_domain::bot_layout::MODULE_CALLBACK_PREFIX as CALLBACK_PREFIX;
 pub const TEXT_MAX: usize = 3500;
 pub const ROWS_MAX: usize = 6;
 pub const ROW_BUTTONS_MAX: usize = 3;

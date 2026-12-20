@@ -1509,7 +1509,11 @@ async fn стандартные_правила_включены_на_новой_
         .unwrap();
     let quiet = auto::rule(&ctx, quiet.id).await.unwrap();
     assert_eq!(
-        quiet.buttons.iter().map(|b| b.section).collect::<Vec<_>>(),
+        quiet
+            .buttons
+            .iter()
+            .map(|b| b.section.clone())
+            .collect::<Vec<_>>(),
         vec![Some(BotSection::Subscriptions), Some(BotSection::Support)]
     );
     assert_eq!(

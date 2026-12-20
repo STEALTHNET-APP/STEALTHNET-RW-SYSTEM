@@ -640,7 +640,7 @@ struct Row {
     notice_path: Option<String>,
 }
 
-const fn cabinet_path(section: BotSection) -> Option<&'static str> {
+const fn cabinet_path(section: &BotSection) -> Option<&'static str> {
     Some(match section {
         BotSection::Menu
         | BotSection::Subscriptions
@@ -651,7 +651,7 @@ const fn cabinet_path(section: BotSection) -> Option<&'static str> {
         BotSection::Support => "/cabinet/help",
         BotSection::Referral => "/cabinet/friends",
         BotSection::Options => "/cabinet/addons",
-        BotSection::Contests => return None,
+        BotSection::Contests | BotSection::External(_) => return None,
     })
 }
 
@@ -686,7 +686,10 @@ impl Links {
         if button.url.is_some() {
             return Some(button);
         }
-        let section = spec.section?;
+        let section = spec.section.as_ref()?;
+        if matches!(section, BotSection::External(_)) {
+            return None;
+        }
         let works = section
             .module()
             .is_none_or(|module| self.modules.iter().any(|name| name == module.as_str()));

@@ -270,7 +270,23 @@ impl Lane {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ModuleSection(String);
+
+impl TryFrom<String> for ModuleSection {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        use sn_domain::bot_layout::{MODULE_CALLBACK_PREFIX, valid_module};
+        match value.split_once(':') {
+            Some((MODULE_CALLBACK_PREFIX, id)) if valid_module(id) => Ok(Self(value)),
+            _ => Err("Неизвестный раздел бота"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotSection {
     Menu,
@@ -284,6 +300,8 @@ pub enum BotSection {
     Options,
     Contests,
     Documents,
+    #[serde(untagged)]
+    External(ModuleSection),
 }
 
 impl BotSection {
@@ -301,7 +319,7 @@ impl BotSection {
         BotSection::Documents,
     ];
 
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             BotSection::Menu => "menu",
             BotSection::Subscriptions => "subscriptions",
@@ -314,10 +332,11 @@ impl BotSection {
             BotSection::Options => "options",
             BotSection::Contests => "contests",
             BotSection::Documents => "documents",
+            BotSection::External(section) => &section.0,
         }
     }
 
-    pub const fn title(self) -> &'static str {
+    pub const fn title(&self) -> &'static str {
         match self {
             BotSection::Menu => "Главное меню",
             BotSection::Subscriptions => "Мои подписки",
@@ -330,10 +349,11 @@ impl BotSection {
             BotSection::Options => "Доп. опции",
             BotSection::Contests => "Конкурсы",
             BotSection::Documents => "Документы",
+            BotSection::External(_) => "Модуль",
         }
     }
 
-    pub const fn module(self) -> Option<ModuleId> {
+    pub const fn module(&self) -> Option<ModuleId> {
         match self {
             BotSection::Promo => Some(ModuleId::Promo),
             BotSection::Referral => Some(ModuleId::Referral),
@@ -343,7 +363,7 @@ impl BotSection {
         }
     }
 
-    pub fn data(self) -> String {
+    pub fn data(&self) -> String {
         match self {
             BotSection::Menu => "m".into(),
             BotSection::Subscriptions => "subs".into(),
@@ -356,16 +376,17 @@ impl BotSection {
             BotSection::Options => format!("x:{}", options::BOT_ENTRY),
             BotSection::Contests => format!("x:{}", contests::BOT_ENTRY),
             BotSection::Documents => "docs".into(),
+            BotSection::External(section) => section.0.clone(),
         }
     }
 
-    pub fn callback(self) -> String {
+    pub fn callback(&self) -> String {
         format!("{CALLBACK_PREFIX}{}", self.data())
     }
 
-    pub const fn menu_key(self) -> Option<&'static str> {
+    pub const fn menu_key(&self) -> Option<&'static str> {
         match self {
-            BotSection::Menu => None,
+            BotSection::Menu | BotSection::External(_) => None,
             BotSection::Subscriptions => Some("menu.btn.subscription"),
             BotSection::Buy => Some("menu.btn.buy"),
             BotSection::Trial => Some("menu.btn.trial"),
@@ -379,7 +400,7 @@ impl BotSection {
         }
     }
 
-    pub const fn web_path(self) -> &'static str {
+    pub const fn web_path(&self) -> &'static str {
         match self {
             BotSection::Buy | BotSection::Promo => "/cabinet/pay",
             BotSection::Balance => "/cabinet/topup",
@@ -544,8 +565,8 @@ impl ButtonSpec {
         OutButton {
             text: self.text.clone(),
             url: self.url.clone(),
-            callback: self.section.map(BotSection::callback),
-            section: self.section,
+            callback: self.section.as_ref().map(BotSection::callback),
+            section: self.section.clone(),
             style: self.style.map(|style| style.as_str().to_string()),
             emoji_id: self.emoji_id.clone(),
         }
@@ -727,7 +748,7 @@ pub fn clean_buttons(raw: &[ButtonSpec]) -> Result<Vec<ButtonSpec>, BroadcastErr
                     )));
                 }
             };
-            match (url, button.section) {
+            match (url, button.section.clone()) {
                 (Some(url), None) => {
                     let url = clean_url(url).ok_or_else(|| {
                         invalid(format!(
@@ -895,6 +916,34 @@ pub fn check_media_channel(
 pub const SITE_TELEGRAM_VIDEO: &str =
     "Видео через Telegram на сайте не показывается: загрузите MP4 с компьютера";
 
+async fn check_module_buttons(
+    db: &mut impl Db,
+    channel: Channel,
+    buttons: &[ButtonSpec],
+) -> Result<(), BroadcastError> {
+    let modules: Vec<_> = buttons
+        .iter()
+        .filter_map(|button| match &button.section {
+            Some(BotSection::External(section)) => section.0.split_once(':').map(|(_, id)| id),
+            _ => None,
+        })
+        .collect();
+    if modules.is_empty() {
+        return Ok(());
+    }
+    if matches!(channel, Channel::Email | Channel::Site) {
+        return Err(invalid("Кнопки внешних модулей доступны только в боте"));
+    }
+    let enabled = store::bot_modules(db).await?;
+    if modules
+        .into_iter()
+        .any(|id| !enabled.iter().any(|(key, _)| key == id))
+    {
+        return Err(invalid("Модуль недоступен. Выберите другой раздел бота"));
+    }
+    Ok(())
+}
+
 async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastError> {
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
@@ -922,6 +971,8 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
         },
         None => audience,
     };
+    let buttons = clean_buttons(&draft.buttons)?;
+    check_module_buttons(db, draft.channel, &buttons).await?;
     Ok(Cleaned {
         channel: draft.channel,
         subject: clean_subject(draft.subject.as_deref(), draft.channel)?,
@@ -931,7 +982,7 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
         )?,
         image_id: draft.image_id,
         poster_id: draft.poster_id,
-        buttons: clean_buttons(&draft.buttons)?,
+        buttons,
         audience,
         site: site::Show::clean(draft.site, draft.channel),
     })
@@ -1181,6 +1232,7 @@ pub async fn start(
     }
     let now = crate::catalog::db_now(&mut tx).await?;
     let current = store::view(&mut tx, id).await?;
+    check_module_buttons(&mut tx, current.channel, &current.buttons).await?;
     current.audience.clone().check()?;
     if current.channel.has(Lane::Email) {
         mail_site(ctx)?;
@@ -1552,6 +1604,9 @@ async fn test_mail(
         .ok_or_else(|| rejected("broadcast.mail", "Почта не подключена"))?;
     let mut email_draft = draft.clone();
     email_draft.channel = Channel::Email;
+    email_draft
+        .buttons
+        .retain(|b| !matches!(b.section, Some(BotSection::External(_))));
     let (content, key) = {
         let mut conn = ctx.store.conn().await?;
         if media_of(&mut conn, email_draft.image_id).await? == Some(MediaKind::Video) {
@@ -1921,7 +1976,7 @@ pub fn media_chunks(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SectionOption {
     pub key: BotSection,
-    pub title: &'static str,
+    pub title: String,
     pub available: bool,
 }
 
@@ -2000,6 +2055,7 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
     let mut conn = ctx.store.conn().await?;
     let tariffs = store::tariffs(&mut conn).await?;
     let enabled = store::enabled_modules(&mut conn).await?;
+    let modules = store::bot_modules(&mut conn).await?;
     let bot_username = conn
         .settings()
         .get(sn_domain::settings::keys::BOT_USERNAME)
@@ -2035,12 +2091,20 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
         sections: BotSection::ALL
             .into_iter()
             .map(|key| SectionOption {
-                key,
-                title: key.title(),
+                title: key.title().to_owned(),
                 available: key
                     .module()
                     .is_none_or(|m| enabled.iter().any(|e| e == m.as_str())),
+                key,
             })
+            .chain(modules.into_iter().filter_map(|(id, label)| {
+                let value = format!("{}:{id}", sn_domain::bot_layout::MODULE_CALLBACK_PREFIX);
+                Some(SectionOption {
+                    key: BotSection::External(value.try_into().ok()?),
+                    title: ctx.core.bot_module_label(&id, &label),
+                    available: true,
+                })
+            }))
             .collect(),
         tariffs,
         filter: sn_store::filter_options(conn.conn()).await?,

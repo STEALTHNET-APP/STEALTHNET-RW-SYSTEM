@@ -420,11 +420,11 @@ impl TelegramSender {
     }
 }
 
-pub fn keyboard(buttons: &[OutButton], app: impl Fn(BotSection) -> Option<String>) -> Keyboard {
+pub fn keyboard(buttons: &[OutButton], app: impl Fn(&BotSection) -> Option<String>) -> Keyboard {
     buttons.iter().fold(Keyboard::new(), |keyboard, button| {
         let made = if let Some(url) = &button.url {
             Some(Button::url(&button.text, url))
-        } else if let Some(url) = button.section.and_then(&app) {
+        } else if let Some(url) = button.section.as_ref().and_then(&app) {
             Some(Button::web_app(&button.text, url))
         } else {
             button
@@ -436,7 +436,7 @@ pub fn keyboard(buttons: &[OutButton], app: impl Fn(BotSection) -> Option<String
     })
 }
 
-fn section_app(services: &Services, links: &Install, section: BotSection) -> Option<String> {
+fn section_app(services: &Services, links: &Install, section: &BotSection) -> Option<String> {
     if section
         .module()
         .is_some_and(|module| !services.modules().is_enabled(module))

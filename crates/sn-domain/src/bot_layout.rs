@@ -9,6 +9,16 @@ pub const LINK_PREFIX: &str = "link.";
 pub const LINK_ID_MAX: usize = 16;
 pub const LINK_URL_MAX: usize = 512;
 
+pub const MODULE_CALLBACK_PREFIX: &str = "xm";
+
+pub fn valid_module(id: &str) -> bool {
+    (2..=40).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 pub type Rows = Vec<Vec<String>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

@@ -716,6 +716,10 @@ async fn cleaned(
         promo: draft.promo.map(RulePromo::checked).transpose()?,
         site: draft.site.map(RuleShow::checked).transpose()?,
     };
+    super::check_module_buttons(db, content.channel, &content.buttons).await?;
+    if let Some(en) = &content.en {
+        super::check_module_buttons(db, content.channel, &en.buttons).await?;
+    }
     auto_tariff::absent(content.trigger, texts(&content))?;
     check_promo(&content, media)?;
     auto_tariff::fits(db, trial, &content, media, |locale, text| {

@@ -1489,6 +1489,17 @@ pub async fn tariff_alive(db: &mut impl Db, id: TariffId) -> StoreResult<bool> {
     .await?)
 }
 
+pub async fn bot_modules(db: &mut impl Db) -> StoreResult<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, manifest #>> '{bot,button}' AS label FROM ext_modules
+         WHERE enabled AND managed AND jsonb_typeof(manifest->'run') = 'object'
+           AND jsonb_typeof(manifest #> '{bot,button}') = 'string'
+         ORDER BY label, id",
+    )
+    .fetch_all(db.conn())
+    .await?)
+}
+
 pub async fn enabled_modules(db: &mut impl Db) -> StoreResult<Vec<String>> {
     Ok(
         sqlx::query_scalar("SELECT module FROM module_states WHERE enabled")
