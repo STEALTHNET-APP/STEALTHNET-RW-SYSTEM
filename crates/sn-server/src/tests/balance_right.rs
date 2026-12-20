@@ -465,3 +465,97 @@ async fn поддержке_и_ключу_право_на_баланс_вклю�
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn финансы_в_карточке_без_доступа_к_деньгам_и_изменению_баланса() {
+    let Some(h) = access_http().await else { return };
+    let owner = h.owner().await;
+    enable(&h, &owner, &["analytics", "referral", "gifts"]).await;
+    let (id, token) = custom(
+        &h,
+        &owner,
+        "finance@example.com",
+        json!({"permissions":["clients_read","clients_finance"]}),
+    )
+    .await;
+    let client = rich_client(&h, &owner, 5093118622).await;
+    let card = format!("/api/admin/clients/{}", client.0);
+    let (status, body) = h.get(&card, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_balances(&body);
+    assert_eq!(body["stats"]["paid_total"]["minor"], 300);
+    let (_, history) = h.get(&format!("{card}/history?limit=50"), &token).await;
+    let items = history["items"].as_array().unwrap();
+    assert!(
+        items.iter().any(|e| e["kind"] == "balance_changed"),
+        "{history}"
+    );
+    let line = row(&h, &token, client).await;
+    assert!(
+        line["balance"].is_null() && line["paid_total"].is_null(),
+        "{line}"
+    );
+    let referral = section(&h, &token, client).await;
+    assert_eq!(referral["money"]["balance"]["minor"], 250, "{referral}");
+    closed_money(&h, &token, client, "clients_finance").await;
+    let payment = items.iter().find(|e| e["type"] == "payment").unwrap()["payment"]["number"]
+        .as_i64()
+        .unwrap();
+    let refund = format!("/api/admin/payments/{payment}/refund");
+    assert_eq!(h.get(&refund, &token).await.0, StatusCode::FORBIDDEN);
+    let (status, body) = h
+        .write(
+            Method::POST,
+            &refund,
+            &token,
+            json!({"method":"balance","subscription_action":"keep"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        h.get("/api/admin/m/gifts/gifts", &token).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        main_balance(&h, &token, client, 100, "forbidden").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        referral_balance(&h, &token, client, -100).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        from_main(&h, &token, client, 100).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_balances(&h.get(&card, &owner).await.1);
+    let access = format!("/api/admin/admins/{id}/access");
+    for permission in ["clients_finance", "clients_disconnect"] {
+        let (status, body) = h
+            .write(
+                Method::PUT,
+                &access,
+                &owner,
+                json!({"permissions":[permission]}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let (status, body) = key(&h, &owner, json!(["clients_read", permission])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            &access,
+            &owner,
+            json!({"permissions":["clients_read"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_no_payments(&h.get(&card, &token).await.1);
+    assert_eq!(
+        h.get(&format!("{card}/gifts"), &token).await.0,
+        StatusCode::FORBIDDEN
+    );
+    h.db.cleanup().await;
+}

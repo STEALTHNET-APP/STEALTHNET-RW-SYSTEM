@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, type Money } from '../lib/format';
+import { dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { Sheet } from '../lib/qrFiles';
 import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { clientMoney } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { ReferralQr } from './ReferralQr';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
@@ -28,6 +29,7 @@ function StatusLine({ status }: { status: Status }) {
 }
 
 function TransferForm({ balance, onDone }: { balance: Money; onDone: (text: string) => Promise<void> }) {
+  const money = clientMoney(useCabinet().site);
   const [amount, setAmount] = useState('');
   const [key, setKey] = useState(requestId);
   const [busy, setBusy] = useState(false);
@@ -78,7 +80,8 @@ function TransferForm({ balance, onDone }: { balance: Money; onDone: (text: stri
 }
 
 function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: PayoutOption[]; onDone: (text: string) => Promise<void> }) {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
+  const money = clientMoney(site);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
   const [form, setForm] = useState(EMPTY_PAYOUT);
@@ -162,6 +165,7 @@ function WithdrawForm({ balance, methods, onDone }: { balance: Money; methods: P
 }
 
 function MoneyCard({ balance, methods, canWithdraw, onDone }: { balance: Money; methods: PayoutOption[]; canWithdraw: boolean; onDone: (text: string) => Promise<void> }) {
+  const money = clientMoney(useCabinet().site);
   const [mode, setMode] = useState<'transfer' | 'withdraw'>('transfer');
   if (balance.minor <= 0) {
     return null;
@@ -190,6 +194,7 @@ function MoneyCard({ balance, methods, canWithdraw, onDone }: { balance: Money; 
 
 export function FriendsPage() {
   const { site, me, reload } = useCabinet();
+  const money = clientMoney(site);
   const [data, setData] = useState<Referral | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);

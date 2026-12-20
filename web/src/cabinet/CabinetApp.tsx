@@ -3,7 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, ApiError, CONSENT_EVENT } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
-import { avatarColor, money } from '../lib/format';
+import { avatarColor } from '../lib/format';
 import { Icon, type IconName } from '../lib/icons';
 import { applyLang, guessLang, msg, NATIVE, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { useMedia, usePhone } from '../lib/media';
@@ -14,6 +14,7 @@ import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
+import { clientMoney } from './clientMoney';
 import { AddonsPage } from './Addons';
 import { ConsentGate } from './Consent';
 import { DevicesPage } from './Devices';
@@ -490,6 +491,7 @@ function ProfileMenu({ onClose }: { onClose: () => void }) {
 
 function Header() {
   const { me, site } = useCabinet();
+  const money = clientMoney(site);
   const location = useLocation();
   const { open, setOpen, ref } = useProfile();
   const tab = currentTab(location.pathname);
@@ -541,6 +543,7 @@ function Header() {
 
 function SideHeader() {
   const { me, site } = useCabinet();
+  const money = clientMoney(site);
   const { pathname } = useLocation();
   const { open, setOpen, ref } = useProfile();
   const tab = currentTab(pathname);
@@ -606,6 +609,7 @@ function SideHeader() {
 
 function PhoneHeader({ icons }: { icons: boolean }) {
   const { me, site, news, logout, nextLang, switchLang } = useCabinet();
+  const money = clientMoney(site);
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => {

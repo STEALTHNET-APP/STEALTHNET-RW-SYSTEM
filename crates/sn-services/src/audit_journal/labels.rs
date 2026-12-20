@@ -2605,6 +2605,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("settings.appearance", "client_theme", "Тема для клиентов"),
     (
         "settings.appearance",
+        "show_kopecks",
+        "Копейки в кабинете и мини-приложении",
+    ),
+    (
+        "settings.appearance",
         "subscription_names",
         "Названия подписок у клиентов",
     ),

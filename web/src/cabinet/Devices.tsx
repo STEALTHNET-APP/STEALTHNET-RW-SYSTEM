@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { count, money } from '../lib/format';
+import { count } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { DevicesCard, deviceLimit } from './DevicesCard';
 import { stars } from './model';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
 
 export function DevicesPage() {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
+  const money = clientMoney(site);
   const subs = useSubs();
   const detail = useSubDetail(subs.chosen);
   const view = subs.list === undefined ? undefined : detail.view;

@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../lib/api';
-import { money, MINUS } from '../lib/format';
+import { MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
+import { clientMoney, paymentHint } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelGift } from './CancelGift';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { ItemQuote, PayResult } from './extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, shareLink, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from './gifting';
-import { periodGb, stars, termsTraffic, type CheckoutMethod, type QuoteLineView } from './model';
+import { periodGb, stars, termsTraffic, type QuoteLineView } from './model';
 import { waitTitle } from './payments';
 import { usePayWait, type PayWait } from './usePayWait';
 import { payTaken, type PayState } from '../lib/payWatch';
@@ -20,17 +21,6 @@ import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote } from '../lib/TgText';
 
 const PAYMENT_KEY = 'sn.cabinet.gift';
-
-function methodAmount(method: CheckoutMethod): number | null {
-  const a = method.amount;
-  if (typeof a === 'number') {
-    return a;
-  }
-  if (a && typeof a === 'object' && typeof a.stars === 'number') {
-    return a.stars;
-  }
-  return null;
-}
 
 function waitText(state: PayState): string {
   switch (state) {
@@ -364,6 +354,7 @@ function PaidCard({ wait, newest }: { wait: PayWait; newest: MyGift | null }) {
 
 export function GiftsPage() {
   const { me, reload, site } = useCabinet();
+  const money = clientMoney(site);
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
@@ -560,16 +551,7 @@ export function GiftsPage() {
                   <div role="radiogroup" aria-label={t('Способ оплаты')} className="cb-method-grid">
                     {methods.map((m) => {
                       const off = !!m.unavailable;
-                      const hint =
-                        m.unavailable?.type === 'insufficient_balance'
-                          ? t('Не хватает: на балансе {amount}', { amount: money(m.unavailable.balance) })
-                          : m.unavailable?.type === 'no_stars_price'
-                            ? t('У этого срока нет цены в звёздах')
-                            : m.kind === 'balance'
-                              ? t('На балансе {amount}', { amount: money(me.balance) })
-                              : m.kind === 'stars' && methodAmount(m) !== null
-                                ? t('{stars}, оплата в Telegram', { stars: stars(methodAmount(m) ?? 0) })
-                                : m.hint;
+                      const hint = paymentHint(site, m, me.balance);
                       return (
                         <button
                           key={methodKey(m)}

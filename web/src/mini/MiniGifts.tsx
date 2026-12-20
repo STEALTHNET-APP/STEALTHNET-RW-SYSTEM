@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../lib/api';
-import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { defaultPeriod } from '../lib/offers';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
+import { balanceShortfall, clientMoney } from '../cabinet/clientMoney';
 import { CancelGift } from '../cabinet/CancelGift';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
@@ -204,7 +204,8 @@ function Mine({ mine, onCanceled, onStale }: { mine: MyGift[]; onCanceled: (gift
 }
 
 export function MiniGifts() {
-  const { me, reload } = useMini();
+  const { me, reload, site } = useMini();
+  const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
@@ -482,7 +483,7 @@ export function MiniGifts() {
                 </button>
               ))}
             </div>
-            {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
+            {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{balanceShortfall(site, balanceShort.unavailable, me.balance)}</p> : null}
             {problem ? <p className="mn-error">{problem}</p> : null}
             {status ? (
               <p role="status" className="mn-note">

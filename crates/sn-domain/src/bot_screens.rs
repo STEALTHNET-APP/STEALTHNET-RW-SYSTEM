@@ -236,6 +236,7 @@ impl Schema {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Press {
+    Direct(ScreenRef),
     Support,
     Open {
         rev: u64,
@@ -243,6 +244,37 @@ pub enum Press {
         back: Vec<String>,
     },
     Broken,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ScreenRef(String);
+
+impl ScreenRef {
+    pub fn new(bot: i64, screen: &str) -> Option<Self> {
+        (bot > 0 && screen_number(screen).is_some()).then(|| Self(format!("scr:go:{bot}:{screen}")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn screen_for(&self, bot: i64) -> Option<&str> {
+        let (id, screen) = self.0.strip_prefix("scr:go:")?.split_once(':')?;
+        (id.parse().ok() == Some(bot)).then_some(screen)
+    }
+}
+
+impl TryFrom<String> for ScreenRef {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value
+            .strip_prefix("scr:go:")
+            .and_then(|s| s.split_once(':'))
+            .and_then(|(bot, screen)| Self::new(bot.parse().ok()?, screen))
+            .filter(|target| target.0 == value)
+            .ok_or("Неверный адрес своего экрана")
+    }
 }
 
 pub fn is_press(data: &str) -> bool {
@@ -258,6 +290,13 @@ pub fn parse(data: &str) -> Option<Press> {
     };
     if rest == "sup" {
         return Some(Press::Support);
+    }
+    if rest.starts_with("go:") {
+        return Some(
+            ScreenRef::try_from(data.to_owned())
+                .map(Press::Direct)
+                .unwrap_or(Press::Broken),
+        );
     }
     let mut parts = rest.split(':');
     let (Some(rev), Some(screen)) = (parts.next(), parts.next()) else {
@@ -1052,7 +1091,7 @@ pub fn prepare(schema: &Schema, ctx: &Context) -> (Schema, Vec<Problem>) {
                     problems.push(warning(
                         Some(&screen.id),
                         None,
-                        "До экрана нельзя дойти от кнопки «Поддержка»: клиенты его не увидят",
+                        "Экран вне раздела «Поддержка». После публикации его можно добавить в главное меню или рассылку",
                     ));
                 }
             }

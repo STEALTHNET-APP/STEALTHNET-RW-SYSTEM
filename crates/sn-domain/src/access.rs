@@ -44,10 +44,12 @@ pub enum Permission {
     ClientsDelete,
     Discounts,
     Balance,
+    ClientsFinance,
+    ClientsDisconnect,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 27] = [
+    pub const ALL: [Permission; 29] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -75,6 +77,8 @@ impl Permission {
         Permission::ClientsDelete,
         Permission::Discounts,
         Permission::Balance,
+        Permission::ClientsFinance,
+        Permission::ClientsDisconnect,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -116,6 +120,8 @@ impl Permission {
             Permission::ClientsDelete => "clients_delete",
             Permission::Discounts => "discounts",
             Permission::Balance => "balance",
+            Permission::ClientsFinance => "clients_finance",
+            Permission::ClientsDisconnect => "clients_disconnect",
         }
     }
 

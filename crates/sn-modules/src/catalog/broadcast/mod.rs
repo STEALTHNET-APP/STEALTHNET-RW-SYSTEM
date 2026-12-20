@@ -302,9 +302,15 @@ pub enum BotSection {
     Documents,
     #[serde(untagged)]
     External(ModuleSection),
+    #[serde(untagged)]
+    Screen(sn_domain::bot_screens::ScreenRef),
 }
 
 impl BotSection {
+    fn bot_only(&self) -> bool {
+        matches!(self, Self::External(_) | Self::Screen(_))
+    }
+
     pub const ALL: [BotSection; 11] = [
         BotSection::Menu,
         BotSection::Subscriptions,
@@ -333,6 +339,7 @@ impl BotSection {
             BotSection::Contests => "contests",
             BotSection::Documents => "documents",
             BotSection::External(section) => &section.0,
+            BotSection::Screen(target) => target.as_str(),
         }
     }
 
@@ -350,6 +357,7 @@ impl BotSection {
             BotSection::Contests => "Конкурсы",
             BotSection::Documents => "Документы",
             BotSection::External(_) => "Модуль",
+            BotSection::Screen(_) => "Свой экран",
         }
     }
 
@@ -377,6 +385,7 @@ impl BotSection {
             BotSection::Contests => format!("x:{}", contests::BOT_ENTRY),
             BotSection::Documents => "docs".into(),
             BotSection::External(section) => section.0.clone(),
+            BotSection::Screen(target) => target.as_str().to_owned(),
         }
     }
 
@@ -386,7 +395,7 @@ impl BotSection {
 
     pub const fn menu_key(&self) -> Option<&'static str> {
         match self {
-            BotSection::Menu | BotSection::External(_) => None,
+            BotSection::Menu | BotSection::External(_) | BotSection::Screen(_) => None,
             BotSection::Subscriptions => Some("menu.btn.subscription"),
             BotSection::Buy => Some("menu.btn.buy"),
             BotSection::Trial => Some("menu.btn.trial"),
@@ -916,11 +925,29 @@ pub fn check_media_channel(
 pub const SITE_TELEGRAM_VIDEO: &str =
     "Видео через Telegram на сайте не показывается: загрузите MP4 с компьютера";
 
-async fn check_module_buttons(
+async fn check_bot_buttons(
+    ctx: &ModuleContext,
     db: &mut impl Db,
     channel: Channel,
     buttons: &[ButtonSpec],
 ) -> Result<(), BroadcastError> {
+    let screens = buttons.iter().filter_map(|button| match &button.section {
+        Some(BotSection::Screen(target)) => Some(target),
+        _ => None,
+    });
+    if screens.clone().next().is_some() {
+        if !channel.has(Lane::Bot) {
+            return Err(invalid("Свои экраны доступны только в боте"));
+        }
+        let choices = ctx.core.published_screens();
+        for target in screens {
+            if !choices.iter().any(|(key, _)| key == target) {
+                return Err(invalid(
+                    "Экран недоступен. Опубликуйте его или выберите другой раздел бота",
+                ));
+            }
+        }
+    }
     let modules: Vec<_> = buttons
         .iter()
         .filter_map(|button| match &button.section {
@@ -944,7 +971,11 @@ async fn check_module_buttons(
     Ok(())
 }
 
-async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastError> {
+async fn cleaned(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+    draft: &Draft,
+) -> Result<Cleaned, BroadcastError> {
     let media = media_of(db, draft.image_id).await?;
     check_media_channel(media, draft.channel)?;
     disk::check_channel(db, draft.image_id, draft.channel == Channel::Site).await?;
@@ -972,7 +1003,7 @@ async fn cleaned(db: &mut impl Db, draft: &Draft) -> Result<Cleaned, BroadcastEr
         None => audience,
     };
     let buttons = clean_buttons(&draft.buttons)?;
-    check_module_buttons(db, draft.channel, &buttons).await?;
+    check_bot_buttons(ctx, db, draft.channel, &buttons).await?;
     Ok(Cleaned {
         channel: draft.channel,
         subject: clean_subject(draft.subject.as_deref(), draft.channel)?,
@@ -1031,7 +1062,7 @@ pub async fn create(
     admin: Option<AdminId>,
 ) -> Result<Broadcast, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
-    let content = cleaned(&mut tx, draft).await?;
+    let content = cleaned(ctx, &mut tx, draft).await?;
     let id = store::insert(&mut tx, &content, admin).await?;
     let view = store::view(&mut tx, id).await?;
     tx.commit().await?;
@@ -1048,7 +1079,7 @@ pub async fn update(
     if status != Status::Draft {
         return Err(not_draft(status));
     }
-    let content = cleaned(&mut tx, draft).await?;
+    let content = cleaned(ctx, &mut tx, draft).await?;
     store::update(&mut tx, id, &content).await?;
     let view = store::view(&mut tx, id).await?;
     tx.commit().await?;
@@ -1154,7 +1185,7 @@ pub async fn create_template(
     let name = clean_template_name(&body.name)?;
     let mut tx = ctx.store.begin().await?;
     room_for_template(&mut tx).await?;
-    let content = cleaned(&mut tx, &body.draft).await?;
+    let content = cleaned(ctx, &mut tx, &body.draft).await?;
     let id = store::insert(&mut tx, &content, admin).await?;
     store::set_template(&mut tx, id, &name, admin).await?;
     let view = store::view(&mut tx, id).await?;
@@ -1177,7 +1208,7 @@ pub async fn update_template(
             "Это уже не шаблон: обновите страницу",
         ));
     }
-    let content = cleaned(&mut tx, &body.draft).await?;
+    let content = cleaned(ctx, &mut tx, &body.draft).await?;
     store::update(&mut tx, id, &content).await?;
     store::set_template(&mut tx, id, &name, admin).await?;
     let view = store::view(&mut tx, id).await?;
@@ -1232,7 +1263,7 @@ pub async fn start(
     }
     let now = crate::catalog::db_now(&mut tx).await?;
     let current = store::view(&mut tx, id).await?;
-    check_module_buttons(&mut tx, current.channel, &current.buttons).await?;
+    check_bot_buttons(ctx, &mut tx, current.channel, &current.buttons).await?;
     current.audience.clone().check()?;
     if current.channel.has(Lane::Email) {
         mail_site(ctx)?;
@@ -1453,7 +1484,7 @@ async fn test_bot(
     })?;
     let (content, chat, image) = {
         let mut conn = ctx.store.conn().await?;
-        let content = cleaned(&mut conn, draft).await?;
+        let content = cleaned(ctx, &mut conn, draft).await?;
         let chat = store::chat_of(&mut conn, client_id).await?.ok_or_else(|| {
             rejected(
                 "broadcast.no_telegram",
@@ -1606,13 +1637,13 @@ async fn test_mail(
     email_draft.channel = Channel::Email;
     email_draft
         .buttons
-        .retain(|b| !matches!(b.section, Some(BotSection::External(_))));
+        .retain(|b| !b.section.as_ref().is_some_and(BotSection::bot_only));
     let (content, key) = {
         let mut conn = ctx.store.conn().await?;
         if media_of(&mut conn, email_draft.image_id).await? == Some(MediaKind::Video) {
             email_draft.image_id = None;
         }
-        let content = cleaned(&mut conn, &email_draft).await?;
+        let content = cleaned(ctx, &mut conn, &email_draft).await?;
         let key = match content.image_id {
             Some(id) => Some(store::image_key(&mut conn, id).await?),
             None => None,
@@ -2097,6 +2128,16 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
                     .is_none_or(|m| enabled.iter().any(|e| e == m.as_str())),
                 key,
             })
+            .chain(
+                ctx.core
+                    .published_screens()
+                    .into_iter()
+                    .map(|(target, title)| SectionOption {
+                        key: BotSection::Screen(target),
+                        title,
+                        available: true,
+                    }),
+            )
             .chain(modules.into_iter().filter_map(|(id, label)| {
                 let value = format!("{}:{id}", sn_domain::bot_layout::MODULE_CALLBACK_PREFIX);
                 Some(SectionOption {

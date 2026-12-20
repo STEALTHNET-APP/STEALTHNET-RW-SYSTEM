@@ -1602,7 +1602,11 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 .into_iter()
                 .collect()
         })
-        .chain(ui::links(c, LayoutScreen::Menu))
+        .chain(ui::links_with_screens(
+            c,
+            LayoutScreen::Menu,
+            services.screens_live().as_deref(),
+        ))
         .filter(|(key, _)| {
             c.content
                 .audience(LayoutScreen::Menu, key)

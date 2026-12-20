@@ -984,7 +984,13 @@ impl Services {
     }
 
     pub fn screens_live(&self) -> Option<Arc<crate::bot_screens::Published>> {
-        let bot_id = self.current_bot_id();
+        self.screens_for_bot(self.current_bot_id())
+    }
+
+    pub fn screens_for_bot(
+        &self,
+        bot_id: Option<i64>,
+    ) -> Option<Arc<crate::bot_screens::Published>> {
         self.read(|r| r.screens.for_bot(bot_id))
     }
 

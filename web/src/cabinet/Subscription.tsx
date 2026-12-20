@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { Captcha } from '../lib/captcha';
 import { Countries } from '../lib/Countries';
-import { dateLong, days, money } from '../lib/format';
+import { dateLong, days } from '../lib/format';
 import { namedCountries } from '../lib/geo';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
@@ -11,6 +11,7 @@ import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
+import { clientMoney } from './clientMoney';
 import { autoRenewOf } from './autorenew';
 import { Card, useCabinet } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
@@ -30,6 +31,7 @@ function failText(err: unknown, fallback: string): string {
 
 export function SubscriptionPage() {
   const { me, site, phone, theme } = useCabinet();
+  const money = clientMoney(site);
   const location = useLocation();
   const navigate = useNavigate();
   const subs = useSubs();
@@ -264,7 +266,7 @@ export function SubscriptionPage() {
   const share = expired || !total ? 0 : Math.min(1, left / total);
   const mode = site.connect?.mode ?? 'ours';
   const url = view?.subscription_url ?? null;
-  const { on: autoOn, locked: autoLocked, text: autoText, renewal } = autoRenewOf({ view, me, catalog, daysBefore: site.autorenew_days_before, short: phone });
+  const { on: autoOn, locked: autoLocked, text: autoText, renewal } = autoRenewOf({ format: money, view, me, catalog, daysBefore: site.autorenew_days_before, short: phone });
   const balanceOff = me.balance_enabled === false;
   const held = heldBalance(me);
   const showBalance = !balanceOff || me.balance.minor > 0 || held !== null;

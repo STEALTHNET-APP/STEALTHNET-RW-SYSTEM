@@ -1311,6 +1311,22 @@ impl<'a> ClientOps<'a> {
         Ok(())
     }
 
+    pub async fn gift_history(
+        &self,
+        id: ClientId,
+        page: PageRequest,
+    ) -> ServiceResult<Page<sn_modules::catalog::gifts::store::ClientGift>> {
+        let mut conn = self.services.store().conn().await?;
+        conn.clients().get(id).await?;
+        Ok(sn_modules::catalog::gifts::store::client_gifts(
+            &mut conn,
+            id,
+            page,
+            self.services.now(),
+        )
+        .await?)
+    }
+
     pub async fn history(
         &self,
         id: ClientId,

@@ -145,3 +145,46 @@ async fn в_истории_видно_кто_отключил_устройств
     assert!(list[0].get("hwid").is_none());
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn отключение_одного_устройства_без_изменения_подписки() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let client = h.client(7773).await;
+    let id = linked(&h, client).await;
+    h.remna.add_device(sample_device(USER, "hw-2", start()));
+    let (_, token) = super::admin_access::custom(
+        &h,
+        &owner,
+        "devices@example.com",
+        json!({"permissions":["clients_read","clients_disconnect"]}),
+    )
+    .await;
+    let (status, list) = act(&h, &token, id, "devices").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    for action in ["disconnect-devices", "extend", "reset-traffic", "delete"] {
+        let (status, body) = act(&h, &token, id, action).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
+    }
+    let path = format!(
+        "/api/admin/subscriptions/{}/actions/disconnect-device",
+        id.0
+    );
+    let reader = h.admin("reader@example.com", AdminRole::ReadOnly).await;
+    let body = json!({"hwid":"hw-1"});
+    assert_eq!(
+        h.write(Method::POST, &path, &reader, body.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.write(Method::POST, &path, &token, json!({})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, result) = h.write(Method::POST, &path, &token, body).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (_, list) = act(&h, &token, id, "devices").await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["hwid"], "hw-2");
+    h.db.cleanup().await;
+}

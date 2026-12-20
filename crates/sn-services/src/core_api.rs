@@ -524,6 +524,10 @@ impl CoreApi for Services {
         }
     }
 
+    fn published_screens(&self) -> Vec<(sn_domain::bot_screens::ScreenRef, String)> {
+        self.bot_screens().choices()
+    }
+
     fn bot_module_label(&self, module: &str, original: &str) -> String {
         self.bot_content()
             .content

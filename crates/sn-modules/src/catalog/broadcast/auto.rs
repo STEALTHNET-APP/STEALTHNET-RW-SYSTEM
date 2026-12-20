@@ -686,6 +686,7 @@ pub fn check_audience(
 }
 
 async fn cleaned(
+    ctx: &ModuleContext,
     db: &mut impl Db,
     draft: &RuleDraft,
     trial: &TrialSettings,
@@ -716,9 +717,9 @@ async fn cleaned(
         promo: draft.promo.map(RulePromo::checked).transpose()?,
         site: draft.site.map(RuleShow::checked).transpose()?,
     };
-    super::check_module_buttons(db, content.channel, &content.buttons).await?;
+    super::check_bot_buttons(ctx, db, content.channel, &content.buttons).await?;
     if let Some(en) = &content.en {
-        super::check_module_buttons(db, content.channel, &en.buttons).await?;
+        super::check_bot_buttons(ctx, db, content.channel, &en.buttons).await?;
     }
     auto_tariff::absent(content.trigger, texts(&content))?;
     check_promo(&content, media)?;
@@ -1022,7 +1023,7 @@ pub async fn create_rule(
     admin: Option<AdminId>,
 ) -> Result<Rule, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
-    let content = cleaned(&mut tx, draft, &ctx.core.core_settings().trial).await?;
+    let content = cleaned(ctx, &mut tx, draft, &ctx.core.core_settings().trial).await?;
     if auto_store::rows(&mut tx).await?.len() >= RULES_MAX {
         return Err(invalid(format!(
             "Правил не больше {RULES_MAX}: удалите ненужные"
@@ -1052,7 +1053,7 @@ pub async fn update_rule(
 ) -> Result<Rule, BroadcastError> {
     let mut tx = ctx.store.begin().await?;
     let before = auto_store::lock(&mut tx, id).await?;
-    let content = cleaned(&mut tx, draft, &ctx.core.core_settings().trial).await?;
+    let content = cleaned(ctx, &mut tx, draft, &ctx.core.core_settings().trial).await?;
     ready(ctx, content.channel, draft.enabled)?;
     promo_ready(&mut tx, content.promo.as_ref(), draft.enabled).await?;
     auto_store::update(&mut tx, id, &content, draft.enabled).await?;

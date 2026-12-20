@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
-import { count, money } from '../lib/format';
+import { count } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { clientMoney } from '../cabinet/clientMoney';
 import type { Referral } from '../cabinet/model';
 import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
@@ -54,6 +55,7 @@ function useCopy() {
 }
 
 function RefMoney({ referral }: { referral: Referral }) {
+  const money = clientMoney(useMini().site);
   const balance = referral.balance && referral.balance.minor > 0 ? referral.balance : null;
   const history = (referral.withdrawals?.length ?? 0) + (referral.transfers?.length ?? 0);
   if (!balance && history === 0) {
@@ -68,6 +70,7 @@ function RefMoney({ referral }: { referral: Referral }) {
 
 function FriendsParts({ referral, part }: { referral: Referral; part?: string }) {
   const { site, config } = useMini();
+  const money = clientMoney(site);
   const [qr, setQr] = useState(false);
   const { text } = useFriendsText();
   const { copied, failed, copy } = useCopy();

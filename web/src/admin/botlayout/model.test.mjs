@@ -576,3 +576,12 @@ test('Подпись модуля меняется отдельно для ка�
   assert.equal(withModuleLabels(screen, buttons, clear).slots[0].parts[0].text, 'Prize wheel');
   assert.equal(withModuleLabels(screen, [], draft), screen);
 });
+
+test('кнопка на свой экран работает только в главном меню и не подменяет ссылку', () => {
+  const link = { ...blankLink('link.event', 'menu'), text: 'Розыгрыш', open_screen: 'scr:go:42:s1' };
+  assert.equal(linkProblem(link, 64), null);
+  assert.equal(linkSlot(link, ['new']).kind, 'callback');
+  assert.ok(linkProblem({ ...link, open_screen: '' }, 64));
+  assert.ok(linkProblem({ ...link, screen: 'subscription' }, 64));
+  assert.ok(linkProblem({ ...link, url: 'https://example.org/' }, 64));
+});

@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { BrandMark } from '../lib/brand';
-import { dateLong, money, plural } from '../lib/format';
+import { dateLong, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
 import { payAccepted } from '../lib/payWatch';
+import { clientMoney } from '../cabinet/clientMoney';
 import { renewPath } from '../cabinet/buyAsk';
 import { pendingTrial, subUntil } from '../cabinet/subs';
 import { graceOf } from '../cabinet/grace';
@@ -92,6 +93,7 @@ function ProfileAvatar() {
 
 function Header() {
   const { me, site, config } = useMini();
+  const money = clientMoney(site);
   return (
     <header className={config.header.avatar ? 'mn-head with-avatar' : 'mn-head'} data-part="header">
       <BrandMark name={site.brand_name} logo={site.logo_url} className="mn-logo" />

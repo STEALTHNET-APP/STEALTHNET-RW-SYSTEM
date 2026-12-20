@@ -21,6 +21,7 @@ import { LINKS_SILENT, ReissueAllDialog } from './ReissueAllDialog';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ClientTariffBlocks, TariffBlockDialog, useTariffBlocks } from './TariffBlocks';
+import { ClientGifts } from './ClientGifts';
 import { ModuleCards } from './ModuleCards';
 import { RemnaAddButton } from './RemnaLink';
 import { emailOf, liveSubscriptions, nextReset, personName, positive, seenText, sinceText, tariffOf, telegramOf } from './model';
@@ -454,6 +455,7 @@ function ClientDesktop() {
           <ClientReferrals clientId={clientId} botNote={messageBlock} onChanged={refreshHistory} onBalance={() => void loadCard()} />
 
           <ModuleCards clientId={clientId} onChanged={refreshHistory} />
+          {can('clients_finance') ? <ClientGifts key={clientId} clientId={clientId} /> : null}
 
           <section aria-labelledby="his-h" className="cc-sec cc-list">
             <h2 id="his-h" className="cc-h2" style={{ marginBottom: 8 }}>

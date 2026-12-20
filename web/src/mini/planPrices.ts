@@ -7,9 +7,9 @@ export function inStars(paying: boolean, kind: Kind): boolean {
   return paying && kind === 'stars';
 }
 
-export function planTotal(paying: boolean, kind: Kind, quote: Quote['quote'] | null): string {
+export function planTotal(paying: boolean, kind: Kind, quote: Quote['quote'] | null, format = money): string {
   if (!quote) {
     return '';
   }
-  return inStars(paying, kind) && quote.stars ? stars(quote.stars.total) : money(quote.total);
+  return inStars(paying, kind) && quote.stars ? stars(quote.stars.total) : format(quote.total);
 }

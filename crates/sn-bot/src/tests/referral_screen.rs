@@ -496,6 +496,7 @@ async fn кнопки_реферального_экрана_переставля
             )]),
             hidden: BTreeMap::from([("ref.btn.buy".to_string(), false)]),
             links: Some(vec![LinkButton {
+                open_screen: None,
                 key: "link.help".into(),
                 screen: LayoutScreen::Referral,
                 text: "Инструкции".into(),

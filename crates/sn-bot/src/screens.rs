@@ -20,7 +20,7 @@ pub fn for_help(services: &Services, data: &str) -> bool {
         Some(Press::Open { screen, .. }) => services
             .screens_live()
             .is_some_and(|p| p.help.contains(&screen)),
-        Some(Press::Broken) | None => false,
+        Some(Press::Direct(_) | Press::Broken) | None => false,
     }
 }
 
@@ -39,6 +39,10 @@ pub async fn support_command(turn: &mut Turn<'_>, client: &Client) -> Result<Scr
 pub async fn press(turn: &mut Turn<'_>, client: &Client, data: &str) -> Result<Screen, BotError> {
     let published = turn.services().screens_live();
     match (screens::parse(data), published) {
+        (Some(Press::Direct(target)), Some(published)) => match published.resolve(&target) {
+            Some(screen) => open(turn, client, &published, &screen.id, &[]).await,
+            None => Ok(stale(turn)),
+        },
         (Some(Press::Support), Some(published)) if published.support().is_some() => {
             let root = published.support().unwrap_or_default().to_string();
             open(turn, client, &published, &root, &[]).await

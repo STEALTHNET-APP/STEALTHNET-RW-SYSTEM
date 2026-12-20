@@ -728,8 +728,20 @@ impl<'a> BotLayoutOps<'a> {
         }
         if let Some(links) = &update.links {
             let links = layout::clean_links(links).map_err(invalid)?;
+            let choices = self.services.bot_screens().choices();
             for link in &links {
-                match current.all_links().find(|old| old.key == link.key) {
+                let previous = current.all_links().find(|old| old.key == link.key);
+                if let Some(target) = &link.open_screen
+                    && !choices.iter().any(|(key, _)| key == target)
+                    && previous.is_none_or(|old| {
+                        old.open_screen != link.open_screen || (old.hidden && !link.hidden)
+                    })
+                {
+                    return Err(invalid(
+                        "Экран недоступен. Опубликуйте его или выберите другой",
+                    ));
+                }
+                match previous {
                     None => added.push(link.text.clone()),
                     Some(old) if old != link => changed.push(link.text.clone()),
                     Some(_) => {}

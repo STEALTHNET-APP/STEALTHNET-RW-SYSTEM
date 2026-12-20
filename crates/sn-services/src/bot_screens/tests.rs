@@ -556,6 +556,7 @@ async fn заполненная_старая_запись_бота_читает�
         vec![vec!["menu.btn.support".into(), "link.news".into()]],
     );
     config.links.push(LinkButton {
+        open_screen: None,
         key: "link.news".into(),
         screen: LayoutScreen::Menu,
         text: "Новости".into(),

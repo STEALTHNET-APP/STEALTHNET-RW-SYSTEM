@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { count, days as dayCount, money, MINUS, type Money } from '../lib/format';
+import { count, days as dayCount, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney, paymentHint } from '../cabinet/clientMoney';
 import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, startOffers, stepKey } from '../cabinet/buyAsk';
-import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type CheckoutMethod, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
+import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
 import { freshPlans, plansFor, ruledFlat, ruledTargets } from '../cabinet/renewPlans';
@@ -43,21 +44,9 @@ function fromTerms(state: unknown): boolean {
   return typeof state === 'object' && state !== null && (state as { terms?: unknown }).terms === true;
 }
 
-function methodNote(m: CheckoutMethod, balance: Money, starsTotal: number | null): string {
-  if (m.unavailable?.type === 'insufficient_balance') {
-    return t('Не хватает: на балансе {amount}', { amount: money(m.unavailable.balance) });
-  }
-  if (m.unavailable?.type === 'no_stars_price') {
-    return t('У этого срока нет цены в звёздах');
-  }
-  if (m.kind === 'balance') {
-    return t('На балансе {amount}', { amount: money(balance) });
-  }
-  return m.kind === 'stars' && starsTotal !== null ? t('{stars}, оплата в Telegram', { stars: stars(starsTotal) }) : m.hint;
-}
-
 export function MiniPlans() {
   const { me, site, subs, view: shown, choose, payments, followPayment } = useMini();
+  const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
   const location = useLocation();
   const navigate = useNavigate();
@@ -327,7 +316,7 @@ export function MiniPlans() {
   const starsMode = inStars(paying, chosen?.kind);
   const inTelegramWallet = chosen?.provider === 'gram' && webApp() !== null;
   const q = quote?.quote ?? null;
-  const totalText = planTotal(paying, chosen?.kind, q);
+  const totalText = planTotal(paying, chosen?.kind, q, money);
   const fromTrial = !!view && view.subscription.kind === 'trial';
   const sameCategory = renewsCurrent(current, offer);
   const switching = sameCategory === true && !fromTrial && !!current && !!offer && current.tariff.id !== offer.tariff.id;
@@ -495,7 +484,7 @@ export function MiniPlans() {
           {methods.length > 0 ? (
             <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-terms">
               {methods.map((m) => {
-                const hint = methodNote(m, me.balance, q?.stars?.total ?? null);
+                const hint = paymentHint(site, m, me.balance, q?.stars?.total ?? null);
                 return (
                   <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-term mn-method press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
                     <span className="mn-dot" aria-hidden="true" />
@@ -522,7 +511,7 @@ export function MiniPlans() {
                   setPromo(mine.code);
                 }}
               >
-                {mineTitle(mine)}
+                {mineTitle(mine, money)}
               </button>
             ) : null}
             {promoOn || promo ? (

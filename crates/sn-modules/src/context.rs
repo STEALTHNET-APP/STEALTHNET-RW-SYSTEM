@@ -773,6 +773,10 @@ pub trait CoreApi: Send + Sync {
         Ok(Vec::new())
     }
 
+    fn published_screens(&self) -> Vec<(sn_domain::bot_screens::ScreenRef, String)> {
+        Vec::new()
+    }
+
     fn bot_module_label(&self, _module: &str, original: &str) -> String {
         original.to_owned()
     }

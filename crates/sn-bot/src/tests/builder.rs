@@ -495,3 +495,103 @@ fn префикс_конструктора_не_занят_другими_кно
         ));
     }
 }
+
+#[tokio::test]
+async fn свой_экран_из_меню_и_рассылки_учитывает_публикацию_и_бота() {
+    use sn_modules::catalog::broadcast::{self, Draft};
+    use sn_services::bot_layout::LayoutUpdate;
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    let services = &bench.services;
+    let modules = services.module_context();
+    let target = format!("scr:go:{PRIMARY_ID}:s3");
+    let update: LayoutUpdate = serde_json::from_value(json!({
+        "links": [{"key":"link.event", "screen":"menu", "text":"🎁 Розыгрыш", "open_screen":target}]
+    }))
+    .unwrap();
+    let draft: Draft = serde_json::from_value(json!({
+        "text":"Новости", "audience":{"kind":"all"},
+        "buttons":[{"text":"Правила","section":target}]
+    }))
+    .unwrap();
+    assert!(
+        services
+            .bot_layout()
+            .update(&update, bench.admin)
+            .await
+            .is_err()
+    );
+    assert!(
+        broadcast::create(&modules, &draft, Some(bench.admin))
+            .await
+            .is_err()
+    );
+    let mut schema = help();
+    schema.entries.support = None;
+    publish(&bench, PRIMARY_ID, schema.clone()).await;
+    let user = person(3250, "ru", None);
+    handle_update(&bench.ctx, super::reference::say(1, &user, "/start")).await;
+    let before = super::layout::keyboard(&bench.server).await;
+    assert!(!before.concat().contains(&target));
+    services
+        .bot_layout()
+        .update(&update, bench.admin)
+        .await
+        .unwrap();
+    handle_update(&bench.ctx, super::reference::say(2, &user, "/start")).await;
+    assert!(
+        super::layout::keyboard(&bench.server)
+            .await
+            .concat()
+            .contains(&target)
+    );
+    handle_update(&bench.ctx, press(3, &user, &target)).await;
+    assert_eq!(
+        sent(&bench.server).await.last().unwrap()["text"],
+        "Экран вне помощи"
+    );
+    let options = broadcast::options(&modules).await.unwrap();
+    assert!(
+        options
+            .sections
+            .iter()
+            .any(|s| s.key.as_str() == target && s.title == "Отдельный")
+    );
+    let saved = broadcast::create(&modules, &draft, Some(bench.admin))
+        .await
+        .unwrap();
+    let callback = saved.buttons[0].out().callback.unwrap();
+    assert_eq!(callback, format!("n:{target}"));
+    schema.screens[2].text = "<b>Новые правила</b>".into();
+    publish(&bench, PRIMARY_ID, schema).await;
+    handle_update(&bench.ctx, press(4, &user, &callback)).await;
+    let response = sent(&bench.server).await.pop().unwrap();
+    assert_eq!(response["text"], "<b>Новые правила</b>");
+    assert!(response.get("message_id").is_none());
+    assert_eq!(
+        response["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+        "m"
+    );
+    handle_update(&bench.ctx, press(5, &user, "scr:go:777001:s3")).await;
+    let stale = sent(&bench.server).await.pop().unwrap();
+    assert_ne!(stale["text"], response["text"]);
+    services
+        .bot_screens()
+        .set_enabled(PRIMARY_ID, false, bench.admin)
+        .await
+        .unwrap();
+    assert!(
+        broadcast::start(&modules, saved.id, None, Some(bench.admin))
+            .await
+            .is_err()
+    );
+    handle_update(&bench.ctx, press(6, &user, &callback)).await;
+    assert_eq!(
+        sent(&bench.server).await.last().unwrap()["text"],
+        stale["text"]
+    );
+    handle_update(&bench.ctx, super::reference::say(7, &user, "/start")).await;
+    assert_eq!(super::layout::keyboard(&bench.server).await, before);
+    bench.db.cleanup().await;
+}

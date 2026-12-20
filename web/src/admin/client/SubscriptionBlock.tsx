@@ -4,6 +4,7 @@ import { dateLong, days, daysLeft, money, NBSP, periodLabel, timeHM, traffic, tr
 import { Icon } from '../../lib/icons';
 import { planWithTerm } from '../../lib/planTerm';
 import type { Grace, GraceTraffic, Renewal, Subscription } from '../clients/types';
+import { useSession } from '../session';
 import { autoRenewFact } from './autoRenew';
 import { AutoRenewDialog } from './AutoRenewDialog';
 import { DevicePriceFact } from './DevicePrice';
@@ -115,6 +116,7 @@ export function planTitle(sub: Subscription, tariff: TariffBrief | null): string
 }
 
 export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writable, notifies, onView, onHistory, onExtendHeader, onChangeTariff, onLinked }: Props) {
+  const { can } = useSession();
   const [added, setAdded] = useState(0);
   const [steps, setSteps] = useState(0);
   const [ask, setAsk] = useState<Ask>('');
@@ -583,6 +585,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
       </section>
 
       <DevicesBlock
+        disconnect={live && can('clients_disconnect')}
         sub={sub}
         writable={writable && live}
         reload={devicesKey}
@@ -630,6 +633,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
 }
 
 type DevicesProps = {
+  disconnect: boolean;
   sub: Subscription;
   writable: boolean;
   reload: number;
@@ -646,7 +650,7 @@ function connectionTime(raw: string): string {
   return Number.isNaN(parsed) ? raw : timeHM(new Date(parsed).toISOString());
 }
 
-function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, onPasswords, busy, onHistory }: DevicesProps) {
+function DevicesBlock({ sub, writable, disconnect, reload, ask, setAsk, onDropAll, onPasswords, busy, onHistory }: DevicesProps) {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [conns, setConns] = useState<Connections | null>(null);
@@ -749,6 +753,9 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, onPasswor
   };
 
   const dropOne = async (device: Device) => {
+    if (!writable && !window.confirm(`Отключить устройство «${device.title}»?`)) {
+      return;
+    }
     setDropping(device.hwid);
     setError(null);
     try {
@@ -863,7 +870,7 @@ function DevicesBlock({ sub, writable, reload, ask, setAsk, onDropAll, onPasswor
               ) : null}
             </span>
             <span className="cc-small muted">Добавлено {dateLong(device.added_at)}</span>
-            {writable ? (
+            {writable || disconnect ? (
               <button type="button" className="b34 hov" aria-label={`Отключить ${device.title}`} onClick={() => void dropOne(device)} disabled={dropping !== null}>
                 {dropping === device.hwid ? 'Отключаем…' : 'Отключить'}
               </button>

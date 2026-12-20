@@ -1,11 +1,11 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { documentTitle, documentUrl } from '../lib/documents';
-import { money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { giftLabel } from '../lib/referral';
 import { supportLink, supportScreen, supportTickets } from '../lib/support';
+import { clientMoney } from '../cabinet/clientMoney';
 import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
 import { audienceOf, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
@@ -112,6 +112,7 @@ function Buttons() {
 
 function Money({ shown }: { shown: boolean }) {
   const { me, site, view } = useMini();
+  const money = clientMoney(site);
   const { held, open, visible } = useMoney(shown);
   if (!shown && !visible) {
     return null;

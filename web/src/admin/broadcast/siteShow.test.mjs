@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { channelLabel, hasBot, hasEmail, isModuleSection, reachTotal, statusLine } = await import('./model.ts');
+const { channelLabel, hasBot, hasEmail, isBotOnlySection, reachTotal, statusLine, videoProblem } = await import('./model.ts');
 const {
   cardDays,
   ruleSiteBody,
@@ -91,6 +91,28 @@ test('сайт — не бот и не почта', () => {
   assert.equal(channelLabel('both'), 'в бот и на почту');
 });
 
+test('MP4 с компьютера доступен для показа только на сайте, видео из Telegram требует бота', () => {
+  const mp4 = { kind: 'video', telegram: false };
+  const remote = { ...mp4, telegram: true };
+  const disk = { ...mp4, disk: true };
+  assert.equal(videoProblem('site', mp4), null);
+  assert.equal(videoProblem('site', disk), null);
+  assert.match(videoProblem('site', remote), /MP4/);
+  assert.match(videoProblem('site', { ...disk, missing: true }), /заново/);
+  for (const channel of ['bot', 'both']) {
+    assert.equal(videoProblem(channel, mp4), null);
+    assert.equal(videoProblem(channel, remote), null);
+    assert.match(videoProblem(channel, disk), /только на сайте/);
+  }
+  for (const video of [mp4, remote, disk]) {
+    assert.match(videoProblem('email', video), /почту/);
+  }
+  for (const channel of ['site', 'email', 'bot', 'both']) {
+    assert.equal(videoProblem(channel, null), null);
+    assert.equal(videoProblem(channel, { kind: 'photo' }), null);
+  }
+});
+
 const empty = { total: 0, sent: 0, failed: 0, blocked: 0, skipped: 0, pending: 0 };
 const row = (more) => ({ status: 'done', send_at: null, started_at: now.toISOString(), finished_at: now.toISOString(), progress: empty, notice: null, mail_notice: null, site: null, ...more });
 
@@ -154,6 +176,6 @@ test('карточка правила всплывает от одного дн�
 });
 
 test('внешние модули показываются только в Telegram, обычные разделы и ссылки остаются на сайте', () => {
-  const buttons = [{ section: 'xm:game' }, { section: 'buy' }, { section: 'xm:wheel' }, { url: 'https://example.org' }];
-  assert.deepEqual(buttons.filter((button) => !isModuleSection(button.section)), [buttons[1], buttons[3]]);
+  const buttons = [{ section: 'xm:game' }, { section: 'buy' }, { section: 'xm:wheel' }, { url: 'https://example.org' }, { section: 'scr:go:42:s3' }];
+  assert.deepEqual(buttons.filter((button) => !isBotOnlySection(button.section)), [buttons[1], buttons[3]]);
 });

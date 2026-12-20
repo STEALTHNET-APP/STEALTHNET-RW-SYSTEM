@@ -15,7 +15,7 @@ import {
   coverUrl,
   failText,
   imageUrl,
-  isModuleSection,
+  isBotOnlySection,
   isVideo,
   posterUrl,
   localInput,
@@ -299,7 +299,7 @@ type PreviewProps = { text: string; image: Image | null; poster?: Poster | null;
 export function SitePreview({ text, image, poster = null, buttons, card }: PreviewProps) {
   const { title, body } = useMemo(() => splitNews(text), [text]);
   const video = isVideo(image);
-  const siteButtons = buttons.filter((button) => !isModuleSection(button.section));
+  const siteButtons = buttons.filter((button) => !isBotOnlySection(button.section));
   const shown = card ? siteButtons.slice(0, 2) : siteButtons;
   return (
     <div className="bc-preview" aria-label="Как выглядит на сайте">

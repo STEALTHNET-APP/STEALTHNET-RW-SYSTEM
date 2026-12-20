@@ -11,6 +11,7 @@ export type Appearance = {
   client: ClientDesign;
   client_theme: ClientTheme;
   subscription_names?: SubscriptionNames;
+  show_kopecks?: boolean;
 };
 
 export type Currency = 'USD' | 'RUB';
@@ -55,6 +56,8 @@ export type Maintenance = { message: { ru: string; en: string }; until: string |
 
 export type Permission =
   | 'clients_read'
+  | 'clients_finance'
+  | 'clients_disconnect'
   | 'clients_write'
   | 'money'
   | 'refunds'

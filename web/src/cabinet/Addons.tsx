@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, MINUS } from '../lib/format';
+import { dateLong, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
+import { balanceShortfall, clientMoney } from './clientMoney';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, spentText, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from './extras';
 import { Card, useCabinet } from './CabinetApp';
 import { RemoveDevice } from './RemoveDevice';
@@ -42,6 +43,7 @@ function waitText(state: PayState, done: string | null): string {
 
 export function AddonsPage() {
   const { me, site, phone } = useCabinet();
+  const money = clientMoney(site);
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
@@ -391,7 +393,7 @@ export function AddonsPage() {
                   const off = !!m.unavailable;
                   const hint =
                     m.unavailable?.type === 'insufficient_balance'
-                      ? t('Не хватает: на балансе {amount}', { amount: money(m.unavailable.balance) })
+                      ? balanceShortfall(site, m.unavailable)
                       : m.unavailable?.type === 'no_stars_price'
                         ? t('Нет цены в звёздах')
                         : m.kind === 'balance'

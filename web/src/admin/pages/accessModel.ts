@@ -21,6 +21,8 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
     title: 'Клиенты',
     items: [
       ['clients_read', 'Просмотр'],
+      ['clients_finance', 'Просмотр финансов клиента'],
+      ['clients_disconnect', 'Отключение устройств'],
       ['clients_write', 'Изменения'],
       ['clients_delete', 'Удаление клиентов и подписок'],
       ['clients_login', 'Вход за клиента'],
@@ -70,6 +72,8 @@ export const ACCESS_GROUPS: Array<{ title: string; items: Array<[Permission, str
 ];
 
 const NEEDS: Partial<Record<Permission, Permission[]>> = {
+  clients_finance: ['clients_read'],
+  clients_disconnect: ['clients_read'],
   clients_write: ['clients_read'],
   clients_login: ['clients_read'],
   clients_export: ['clients_read'],
@@ -79,6 +83,7 @@ const NEEDS: Partial<Record<Permission, Permission[]>> = {
 };
 
 export const PART_OF: Partial<Record<Permission, [Permission, string]>> = {
+  clients_disconnect: ['clients_write', 'входит в «Изменения»'],
   discounts: ['money', 'входят в «Деньги»'],
   balance: ['money', 'входит в «Деньги»'],
 };

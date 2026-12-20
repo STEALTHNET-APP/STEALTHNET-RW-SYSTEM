@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, MINUS } from '../lib/format';
+import { dateLong, MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
+import { balanceShortfall, clientMoney } from '../cabinet/clientMoney';
 import { renewPath } from '../cabinet/buyAsk';
 import { linesOf, stars } from '../cabinet/model';
 import { addonItem, addonLadder, daysText, doneText, firstKind, leftoverText, offerUrl, spentText, type AddonChoice, type AddonKind, type AddonsOffer, type ItemQuote, type PayResult } from '../cabinet/extras';
@@ -19,7 +20,8 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniAddons() {
-  const { me, view, payments, followPayment, reload } = useMini();
+  const { me, view, payments, followPayment, reload, site } = useMini();
+  const money = clientMoney(site);
   const navigate = useNavigate();
   const receipt = useReceiptEmail(me);
   const [params] = useSearchParams();
@@ -315,7 +317,7 @@ export function MiniAddons() {
                 </button>
               ))}
             </div>
-            {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{t('Не хватает: на балансе {amount}', { amount: money(me.balance) })}</p> : null}
+            {balanceShort?.unavailable?.type === 'insufficient_balance' ? <p className="mn-muted small">{balanceShortfall(site, balanceShort.unavailable, me.balance)}</p> : null}
             {starsOff ? <p className="mn-muted small">{t('Нет цены в звёздах')}</p> : null}
             {problem ? <p className="mn-error">{problem}</p> : null}
             {status ? (

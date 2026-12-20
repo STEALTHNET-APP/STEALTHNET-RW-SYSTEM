@@ -2357,6 +2357,7 @@ async fn оформление_сохраняется_и_видно_без_вхо
             "client": "accent",
             "client_theme": "client",
             "subscription_names": "tariff",
+            "show_kopecks": false,
         })
     );
     assert_eq!(site["currency"], "USD");
@@ -2378,17 +2379,19 @@ async fn оформление_сохраняется_и_видно_без_вхо
     assert_eq!(site["appearance"]["client"], "mono");
     assert_eq!(site["appearance"]["client_theme"], "light");
     assert_eq!(site["appearance"]["subscription_names"], "tariff");
+    assert_eq!(site["appearance"]["show_kopecks"], false);
     let (status, body) = h
         .write(
             Method::PUT,
             "/api/admin/settings/appearance",
             &owner,
-            json!({ "client": "mono", "client_theme": "light", "subscription_names": "bot" }),
+            json!({ "client": "mono", "client_theme": "light", "subscription_names": "bot", "show_kopecks": true }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
     assert_eq!(site["appearance"]["subscription_names"], "bot");
+    assert_eq!(site["appearance"]["show_kopecks"], true);
     let (status, body) = h
         .write(
             Method::PUT,
@@ -2401,6 +2404,7 @@ async fn оформление_сохраняется_и_видно_без_вхо
     assert_eq!(body["client"], "amber");
     let (_, _, site) = h.send(Method::GET, "/api/public/site", None, None).await;
     assert_eq!(site["appearance"]["client"], "amber");
+    assert_eq!(site["appearance"]["show_kopecks"], false);
     for wrong in [json!({ "admin": "middle" }), json!({ "client": "ruby" })] {
         let (status, _) = h
             .write(Method::PUT, "/api/admin/settings/appearance", &owner, wrong)

@@ -421,7 +421,14 @@ impl TelegramSender {
 }
 
 pub fn keyboard(buttons: &[OutButton], app: impl Fn(&BotSection) -> Option<String>) -> Keyboard {
-    buttons.iter().fold(Keyboard::new(), |keyboard, button| {
+    build_keyboard(buttons.iter(), app)
+}
+
+fn build_keyboard<'a>(
+    buttons: impl Iterator<Item = &'a OutButton>,
+    app: impl Fn(&BotSection) -> Option<String>,
+) -> Keyboard {
+    buttons.fold(Keyboard::new(), |keyboard, button| {
         let made = if let Some(url) = &button.url {
             Some(Button::url(&button.text, url))
         } else if let Some(url) = button.section.as_ref().and_then(&app) {
@@ -689,7 +696,17 @@ impl TelegramSender {
         };
         let api = self.api(token);
         let links = Install::app_links(&self.services);
-        let keyboard = keyboard(message.buttons, |section| {
+        let screens = self.services.screens_for_bot(bot_of(token));
+        let visible = message
+            .buttons
+            .iter()
+            .filter(|button| match &button.section {
+                Some(BotSection::Screen(target)) => {
+                    screens.as_ref().and_then(|s| s.resolve(target)).is_some()
+                }
+                _ => true,
+            });
+        let keyboard = build_keyboard(visible, |section| {
             section_app(&self.services, &links, section)
         });
         let cached = message.media.is_some_and(|media| media.cached());

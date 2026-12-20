@@ -345,6 +345,104 @@ struct AdminRow {
     order_status: String,
 }
 
+impl AdminRow {
+    fn amount(&self) -> StoreResult<Option<Amount>> {
+        Ok(match (self.paid_minor, self.paid_currency.as_deref()) {
+            (Some(minor), Some(code)) => Some(sn_domain::money::Amount::new(
+                minor,
+                sn_domain::money::PayCurrency::parse(code)
+                    .map_err(|e| StoreError::Invalid(e.to_string()))?,
+            )),
+            _ => None,
+        })
+    }
+}
+
+fn admin_select() -> String {
+    format!(
+        "SELECT {COLUMNS}, p.amount_minor AS paid_minor, p.currency AS paid_currency, o.status AS order_status \
+         FROM gifts g JOIN orders o ON o.id = g.order_id \
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM payments WHERE order_id = g.order_id \
+             AND status IN ('paid', 'refunded', 'partially_refunded') ORDER BY id DESC LIMIT 1) p ON true"
+    )
+}
+
+#[derive(serde::Serialize)]
+pub struct ClientGift {
+    id: i64,
+    tariff_name: String,
+    days: u32,
+    status: GiftStatus,
+    created_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+    redeemed_at: Option<DateTime<Utc>>,
+    giver_id: ClientId,
+    redeemed_by: Option<ClientId>,
+    other_name: Option<String>,
+    paid: Option<Amount>,
+    refunded: bool,
+}
+
+pub async fn client_gifts(
+    db: &mut impl Db,
+    client: ClientId,
+    page: PageRequest,
+    now: DateTime<Utc>,
+) -> StoreResult<Page<ClientGift>> {
+    let rows: Vec<AdminRow> = sqlx::query_as(&format!(
+        "{} WHERE (g.giver_id = $1 OR g.redeemed_by = $1) \
+         AND ($2::bigint IS NULL OR g.id < $2) ORDER BY g.id DESC LIMIT $3",
+        admin_select()
+    ))
+    .bind(client.0)
+    .bind(page.after)
+    .bind(page.fetch_limit())
+    .fetch_all(db.conn())
+    .await?;
+    let mut items = Vec::with_capacity(rows.len());
+    let mut peers = Vec::new();
+    for row in rows {
+        let sent = row.gift.giver_id == client.0;
+        let paid = if sent { row.amount()? } else { None };
+        let gift = row.gift.into_gift(now)?;
+        let other = if sent {
+            gift.redeemed_by
+        } else {
+            Some(gift.giver_id)
+        };
+        peers.extend(other);
+        items.push(ClientGift {
+            id: gift.id,
+            tariff_name: gift.tariff_name,
+            days: gift.days,
+            status: gift.status,
+            created_at: gift.created_at,
+            expires_at: gift.expires_at,
+            redeemed_at: gift.redeemed_at,
+            giver_id: gift.giver_id,
+            redeemed_by: gift.redeemed_by,
+            other_name: None,
+            paid,
+            refunded: sent && gift.returned,
+        });
+    }
+    let people = db.clients().people(&peers).await?;
+    for item in &mut items {
+        let peer = if item.giver_id == client {
+            item.redeemed_by
+        } else {
+            Some(item.giver_id)
+        };
+        item.other_name = peer.and_then(|id| people.get(&id)).and_then(|p| {
+            p.telegram_username
+                .as_ref()
+                .map(|u| format!("@{u}"))
+                .or_else(|| p.name.clone())
+        });
+    }
+    Ok(Page::from_overfetch(items, page, |item| item.id))
+}
+
 pub async fn list(
     db: &mut impl Db,
     filter: ListFilter,
@@ -357,10 +455,7 @@ pub async fn list(
         .filter(|s| !s.is_empty())
         .map(|s| format!("%{}%", s.trim_start_matches('@').replace(['%', '_'], "")));
     let rows: Vec<AdminRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS}, p.amount_minor AS paid_minor, p.currency AS paid_currency, o.status AS order_status \
-         FROM gifts g JOIN orders o ON o.id = g.order_id \
-         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM payments WHERE order_id = g.order_id \
-             AND status IN ('paid', 'refunded', 'partially_refunded') ORDER BY id DESC LIMIT 1) p ON true \
+        "{select} \
          WHERE {} AND ($1::bigint IS NULL OR g.id < $1) \
            AND ($3::text IS NULL OR g.code ILIKE $3 OR g.tariff_name ILIKE $3 OR EXISTS ( \
                SELECT 1 FROM client_identities i WHERE i.client_id IN (g.giver_id, g.redeemed_by) \
@@ -369,7 +464,8 @@ pub async fn list(
                     OR {} ILIKE $3))) \
          ORDER BY g.id DESC LIMIT $2",
         filter.condition(),
-        sn_store::login_search_text!("i")
+        sn_store::login_search_text!("i"),
+        select = admin_select()
     ))
     .bind(page.after)
     .bind(page.fetch_limit())
@@ -380,14 +476,7 @@ pub async fn list(
     let mut ids: Vec<ClientId> = Vec::new();
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        let paid = match (row.paid_minor, row.paid_currency.as_deref()) {
-            (Some(minor), Some(code)) => Some(sn_domain::money::Amount::new(
-                minor,
-                sn_domain::money::PayCurrency::parse(code)
-                    .map_err(|e| StoreError::Invalid(e.to_string()))?,
-            )),
-            _ => None,
-        };
+        let paid = row.amount()?;
         let refunded = row.order_status == "refunded";
         let gift = row.gift.into_gift(now)?;
         ids.push(gift.giver_id);

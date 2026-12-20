@@ -781,6 +781,7 @@ async fn тексты_и_кнопки_не_стирают_раскладку() {
 
 fn own(key: &str, screen: Screen, text: &str, url: &str) -> LinkButton {
     LinkButton {
+        open_screen: None,
         key: key.into(),
         screen,
         text: text.into(),

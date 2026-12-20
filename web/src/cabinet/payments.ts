@@ -58,11 +58,11 @@ export type Tone = 'ink2' | 'warn' | 'muted' | 'bad';
 
 export const PAGE = 20;
 
-export function amountText(amount: Amount): string {
+export function amountText(amount: Amount, format = money): string {
   if (amount.currency === 'XTR') {
     return stars(amount.minor);
   }
-  return money({ minor: amount.minor, currency: amount.currency });
+  return format({ minor: amount.minor, currency: amount.currency });
 }
 
 export function purchaseText(payment: ClientPayment): string {
@@ -106,12 +106,12 @@ export function paymentState(payment: ClientPayment, now = Date.now()): { text: 
   }
 }
 
-export function paymentNote(payment: ClientPayment): string {
+export function paymentNote(payment: ClientPayment, format = money): string {
   const parts = [payment.autorenew ? t('{method}, автопродление', { method: payment.method }) : payment.method];
   if (payment.status === 'refunded') {
     parts.push(t('деньги вернули'));
   } else if (payment.refunded) {
-    parts.push(t('вернули {refunded} из {amount}', { refunded: amountText(payment.refunded), amount: amountText(payment.amount) }));
+    parts.push(t('вернули {refunded} из {amount}', { refunded: amountText(payment.refunded, format), amount: amountText(payment.amount, format) }));
   } else if (expired(payment)) {
     parts.push(t('время оплаты вышло'));
   }
@@ -141,8 +141,8 @@ export function bonusTitle(kind: BonusKind): string {
   }
 }
 
-export function bonusAmount(bonus: ClientBonus): string {
-  return `+${amountText(bonus.amount)}`;
+export function bonusAmount(bonus: ClientBonus, format = money): string {
+  return `+${amountText(bonus.amount, format)}`;
 }
 
 export function bonusWhen(bonus: ClientBonus): string {
@@ -169,8 +169,8 @@ export function paymentsCount(n: number): string {
   return count(n, 'оплата', 'оплаты', 'оплат');
 }
 
-export function limitsText(options: TopUpOptions): string {
-  return t('от\u00a0{min} до\u00a0{max}', { min: money(options.min), max: money(options.max) });
+export function limitsText(options: TopUpOptions, format = money): string {
+  return t('от\u00a0{min} до\u00a0{max}', { min: format(options.min), max: format(options.max) });
 }
 
 export function parseAmount(raw: string, currency: Currency): number | null {
@@ -197,20 +197,20 @@ export function topUpBonus(minor: number, method: TopUpMethod | null): number {
   return bonusOf(minor, method?.bonus);
 }
 
-export function bonusMark(method: TopUpMethod, minor: number | null): string | null {
+export function bonusMark(method: TopUpMethod, minor: number | null, format = money): string | null {
   const bonus = method.bonus;
   if (!bonus) {
     return null;
   }
   if (bonus.min && (minor === null || !bonusReached(minor, bonus))) {
-    return t('+{percent}% от\u00a0{min}', { percent: bonus.percent, min: money(bonus.min) });
+    return t('+{percent}% от\u00a0{min}', { percent: bonus.percent, min: format(bonus.min) });
   }
   return `+${bonus.percent}%`;
 }
 
-export function bonusText(minor: number, currency: Currency, method: TopUpMethod | null): string | null {
+export function bonusText(minor: number, currency: Currency, method: TopUpMethod | null, format = money): string | null {
   if (method?.bonus?.min && !bonusReached(minor, method.bonus)) {
-    return t('Бонус от {min}', { min: money(method.bonus.min) });
+    return t('Бонус от {min}', { min: format(method.bonus.min) });
   }
   const bonus = topUpBonus(minor, method);
   if (bonus <= 0) {
@@ -218,7 +218,7 @@ export function bonusText(minor: number, currency: Currency, method: TopUpMethod
   }
   return t('На баланс придёт {total}: {amount} и бонус {bonus}', {
     total: moneyExact({ minor: minor + bonus, currency }),
-    amount: money({ minor, currency }),
+    amount: format({ minor, currency }),
     bonus: moneyExact({ minor: bonus, currency }),
   });
 }

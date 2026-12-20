@@ -49,7 +49,7 @@ async fn section(
             .section(
                 ClientId(id),
                 SectionSees {
-                    money: admin.can(Permission::Money),
+                    money: super::clients::sees_card_finances(&admin),
                     wallet: admin.can(Permission::Balance),
                 },
                 query.limit,
@@ -112,7 +112,11 @@ async fn invited(
         state
             .services
             .referral_links()
-            .invited(ClientId(id), paging.request(), admin.can(Permission::Money))
+            .invited(
+                ClientId(id),
+                paging.request(),
+                super::clients::sees_card_finances(&admin),
+            )
             .await?,
     ))
 }
