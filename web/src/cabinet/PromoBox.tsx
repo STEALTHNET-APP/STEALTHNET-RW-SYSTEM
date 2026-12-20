@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from './clientMoney';
 import { useCabinet } from './CabinetApp';
 import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from './promo';
 import type { Subs } from './SubSwitch';
@@ -19,6 +20,7 @@ type Step =
 
 export function PromoBox({ subs }: { subs: Subs }) {
   const { me, site, phone } = useCabinet();
+  const money = clientMoney(site);
   const location = useLocation();
   const navigate = useNavigate();
   const blocked = me.client.status === 'blocked';
@@ -216,7 +218,7 @@ export function PromoBox({ subs }: { subs: Subs }) {
     return (
       <div className="cb-ask cb-promo-box" role="status">
         <p>
-          <strong>{discountTitle(step.found)}</strong> {t('Скидка применится при оплате.')}
+          <strong>{discountTitle(step.found, money)}</strong> {t('Скидка применится при оплате.')}
         </p>
         <span className={buttons}>
           <button type="button" className="cb-main sm" onClick={() => toPay(step.found.code)}>

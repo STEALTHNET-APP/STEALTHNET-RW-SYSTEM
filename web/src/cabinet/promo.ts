@@ -56,12 +56,12 @@ export function useMinePromo(on: boolean, tariffId: number | null): PromoFound |
   return mine;
 }
 
-export function mineTitle(found: PromoFound): string {
+export function mineTitle(found: PromoFound, format = money): string {
   if (found.type === 'percent') {
     return t('Применить ваш промокод: скидка {percent}%', { percent: found.percent });
   }
   if (found.type === 'fixed') {
-    return t('Применить ваш промокод: скидка {amount}', { amount: money(found.amount, true) });
+    return t('Применить ваш промокод: скидка {amount}', { amount: format(found.amount, true) });
   }
   return t('Применить ваш промокод {code}', { code: found.code });
 }
@@ -93,12 +93,12 @@ export function promoTargets(list: SubscriptionView[]): SubscriptionView[] {
   return list.filter((v) => !v.subscription.ended_at && v.subscription.remna !== null);
 }
 
-export function discountTitle(found: PromoFound): string {
+export function discountTitle(found: PromoFound, format = money): string {
   if (found.type === 'percent') {
     return t('Промокод {code}: скидка {percent}%', { code: found.code, percent: found.percent });
   }
   if (found.type === 'fixed') {
-    return t('Промокод {code}: скидка {amount}', { code: found.code, amount: money(found.amount) });
+    return t('Промокод {code}: скидка {amount}', { code: found.code, amount: format(found.amount) });
   }
   return t('Промокод {code}: +{days}', { code: found.code, days: days(found.days) });
 }

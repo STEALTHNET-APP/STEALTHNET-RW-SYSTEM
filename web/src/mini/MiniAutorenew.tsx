@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from '../cabinet/clientMoney';
 import { autoRenewOf, renewalOf, renewalText } from '../cabinet/autorenew';
 import type { Catalog, SubscriptionView } from '../cabinet/model';
 import { useMini } from './MiniApp';
@@ -12,6 +13,7 @@ function failText(err: unknown, fallback: string): string {
 
 export function MiniAutorenew({ view, full }: { view: SubscriptionView; full: boolean }) {
   const { me, site, setView, demo } = useMini();
+  const money = clientMoney(site);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,7 +37,7 @@ export function MiniAutorenew({ view, full }: { view: SubscriptionView; full: bo
   if (!full && !renewal) {
     return null;
   }
-  const auto = autoRenewOf({ view, me, catalog, daysBefore: site.autorenew_days_before, short: true });
+  const auto = autoRenewOf({ format: money, view, me, catalog, daysBefore: site.autorenew_days_before, short: true });
   const expire = view.subscription.mirror.expire_at;
   const path = `/api/client/subscriptions/${view.subscription.id}`;
   const period_id = view.subscription.autorenew.period_id;
@@ -95,7 +97,7 @@ export function MiniAutorenew({ view, full }: { view: SubscriptionView; full: bo
           <span className="mn-traffic-top">
             <span className="mn-traffic-name">{t('Автопродление')}</span>
           </span>
-          {renewal ? <span className="mn-traffic-sub">{renewalText(renewal)}</span> : null}
+          {renewal ? <span className="mn-traffic-sub">{renewalText(renewal, money)}</span> : null}
         </>
       )}
       {renewal && ask ? (

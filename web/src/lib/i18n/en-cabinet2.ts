@@ -267,6 +267,7 @@ export const CABINET2: Record<string, string> = {
   'Способ оплаты': 'Payment method',
   'Здесь пока нет способов оплаты. Напишите в поддержку — подскажем, как оплатить.': 'There are no payment methods here yet. Contact support and we\'ll help you pay.',
   'Не хватает: на балансе {amount}': 'Not enough: your balance is {amount}',
+  'На балансе {balance}. Не\u00a0хватает\u00a0{missing}': 'Balance: {balance}. You need {missing} more',
   'У этого срока нет цены в звёздах': 'This period has no price in Stars',
   'На балансе {amount}': '{amount} on your balance',
   '{stars}, оплата в Telegram': '{stars}, paid in Telegram',

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from './payments';
 import { historyRows } from './paymentRows';
@@ -13,6 +13,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 function PaymentRow({ payment }: { payment: ClientPayment }) {
+  const money = clientMoney(useCabinet().site);
   const state = paymentState(payment);
   const dim = payment.status === 'canceled' || payment.status === 'failed' || expired(payment);
   return (
@@ -20,11 +21,11 @@ function PaymentRow({ payment }: { payment: ClientPayment }) {
       <span className="cb-payrow-main">
         <strong>{purchaseText(payment)}</strong>
         <span className="cb-small cb-muted">
-          {paymentWhen(payment)} · {paymentNote(payment)}
+          {paymentWhen(payment)} · {paymentNote(payment, money)}
         </span>
       </span>
       <span className="cb-payrow-side">
-        <strong className={dim ? 'num cb-muted' : 'num'}>{amountText(payment.amount)}</strong>
+        <strong className={dim ? 'num cb-muted' : 'num'}>{amountText(payment.amount, money)}</strong>
         <span className={`cb-small cb-status ${state.tone}`}>{state.text}</span>
       </span>
       {payment.pay_url ? (
@@ -37,6 +38,7 @@ function PaymentRow({ payment }: { payment: ClientPayment }) {
 }
 
 function BonusRow({ bonus }: { bonus: ClientBonus }) {
+  const money = clientMoney(useCabinet().site);
   return (
     <li className="cb-payrow">
       <span className="cb-payrow-main">
@@ -46,7 +48,7 @@ function BonusRow({ bonus }: { bonus: ClientBonus }) {
         </span>
       </span>
       <span className="cb-payrow-side">
-        <strong className="num">{bonusAmount(bonus)}</strong>
+        <strong className="num">{bonusAmount(bonus, money)}</strong>
         <span className="cb-small cb-status ink2">{t('Начислено')}</span>
       </span>
     </li>
@@ -54,7 +56,8 @@ function BonusRow({ bonus }: { bonus: ClientBonus }) {
 }
 
 export function PaymentsHistory() {
-  const { me } = useCabinet();
+  const { me, site } = useCabinet();
+  const money = clientMoney(site);
   const [items, setItems] = useState<ClientPayment[] | null>(null);
   const [bonuses, setBonuses] = useState<ClientBonus[]>([]);
   const [next, setNext] = useState<string | null>(null);

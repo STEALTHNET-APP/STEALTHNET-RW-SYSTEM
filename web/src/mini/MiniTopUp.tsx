@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from '../cabinet/clientMoney';
 import { heldBalance } from '../cabinet/model';
 import { bonusMark, bonusText, finished, limitsText, parseAmount, wireAmount, type PaymentProgress, type TopUpOptions } from '../cabinet/payments';
 import { BackHead, useMini } from './MiniApp';
@@ -16,7 +16,8 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniTopUp() {
-  const { me, reload } = useMini();
+  const { me, reload, site } = useMini();
+  const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
   const held = heldBalance(me);
   const [options, setOptions] = useState<TopUpOptions | null>(null);
@@ -109,12 +110,12 @@ export function MiniTopUp() {
           ? t('Сумма — целое число рублей, например 700')
           : t('Сумма — число, например 15 или 12.50')
         : !inRange
-          ? t('Сумма должна быть {limits}', { limits: limitsText(options) })
+          ? t('Сумма должна быть {limits}', { limits: limitsText(options, money) })
           : null
       : null;
   const inTelegramWallet = chosen?.provider === 'gram' && webApp() !== null;
   const sum = amount !== null && inRange ? money({ minor: amount, currency }) : null;
-  const bonus = amount !== null && inRange ? bonusText(amount, currency, chosen) : null;
+  const bonus = amount !== null && inRange ? bonusText(amount, currency, chosen, money) : null;
 
   useEffect(() => {
     if (!fixed || (preset !== null && fixed.some((m) => m.minor === preset) && !custom.trim())) {
@@ -228,7 +229,7 @@ export function MiniTopUp() {
             maxLength={12}
           />
           <span id="mini-topup-hint" className={amountError ? 'mn-error' : 'mn-muted small'}>
-            {amountError ?? t('Можно {limits}', { limits: limitsText(options) })}
+            {amountError ?? t('Можно {limits}', { limits: limitsText(options, money) })}
           </span>
         </div>
       ) : null}
@@ -249,7 +250,7 @@ export function MiniTopUp() {
             {methods.map((m) => (
               <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" onClick={() => setMethod(methodKey(m))}>
                 {m.title}
-                {bonusMark(m, inRange ? amount : null) ? ` ${bonusMark(m, inRange ? amount : null)}` : null}
+                {bonusMark(m, inRange ? amount : null, money) ? ` ${bonusMark(m, inRange ? amount : null, money)}` : null}
               </button>
             ))}
           </div>

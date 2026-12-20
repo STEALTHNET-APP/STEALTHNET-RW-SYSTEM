@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { dateLong, money, type Money } from '../lib/format';
+import { dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from '../cabinet/clientMoney';
 import type { PayoutOption, Referral, ReferralTransfer, TransferDone, Withdrawal } from '../cabinet/model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from '../cabinet/transfers';
 import { EMPTY_PAYOUT, firstPayout, payoutFields, payoutLabel, payoutProblem, payoutTarget, payoutTo, WITHDRAWAL_STATUS } from '../cabinet/withdrawals';
@@ -14,6 +15,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 function TransferBlock({ balance, onDone }: { balance: Money; onDone: (text: string) => Promise<void> }) {
+  const money = clientMoney(useMini().site);
   const [amount, setAmount] = useState('');
   const [key, setKey] = useState(requestId);
   const [busy, setBusy] = useState(false);
@@ -63,6 +65,7 @@ function TransferBlock({ balance, onDone }: { balance: Money; onDone: (text: str
 }
 
 function TransferRow({ transfer }: { transfer: ReferralTransfer }) {
+  const money = clientMoney(useMini().site);
   return (
     <li className="mn-payrow">
       <span className="mn-payrow-main">
@@ -78,7 +81,8 @@ function TransferRow({ transfer }: { transfer: ReferralTransfer }) {
 }
 
 function WithdrawBlock({ balance, methods, onDone }: { balance: Money; methods: PayoutOption[]; onDone: (text: string) => Promise<void> }) {
-  const { me } = useMini();
+  const { me, site } = useMini();
+  const money = clientMoney(site);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
   const [form, setForm] = useState(EMPTY_PAYOUT);
@@ -155,6 +159,7 @@ function WithdrawBlock({ balance, methods, onDone }: { balance: Money; methods: 
 }
 
 function WithdrawalRow({ w, busy, onCancel }: { w: Withdrawal; busy: boolean; onCancel: (w: Withdrawal) => void }) {
+  const money = clientMoney(useMini().site);
   const st = WITHDRAWAL_STATUS[w.status];
   const open = w.status === 'holding' || w.status === 'pending';
   return (
@@ -183,7 +188,8 @@ function WithdrawalRow({ w, busy, onCancel }: { w: Withdrawal; busy: boolean; on
 }
 
 export function MiniWithdraw() {
-  const { reload } = useMini();
+  const { reload, site } = useMini();
+  const money = clientMoney(site);
   const [data, setData] = useState<Referral | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'transfer' | 'withdraw'>('transfer');

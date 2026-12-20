@@ -11,6 +11,7 @@ export type Appearance = {
   client: ClientDesign;
   client_theme: ClientTheme;
   subscription_names?: SubscriptionNames;
+  show_kopecks?: boolean;
 };
 
 export type Currency = 'USD' | 'RUB';

@@ -10,6 +10,7 @@ type Facts = {
   view: SubscriptionView | null;
   me: Pick<ClientMe, 'client' | 'balance' | 'balance_enabled' | 'autorenew_card'>;
   catalog: Pick<Catalog, 'tariffs'> | null;
+  format?: typeof money;
   daysBefore?: number;
   short?: boolean;
   now?: number;
@@ -22,20 +23,20 @@ export function renewalOf(view: SubscriptionView | null): Renewal | null {
   return renewal && (renewal.status === 'active' || renewal.status === 'cancelling') ? renewal : null;
 }
 
-export function renewalText(renewal: Renewal): string {
+export function renewalText(renewal: Renewal, format = money): string {
   if (renewal.status === 'cancelling') {
     return t('Отключаем автопродление в {provider}', { provider: renewal.title });
   }
   if (renewal.past_due_at && renewal.amount) {
-    return t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', { provider: renewal.title, amount: money(renewal.amount) });
+    return t('{provider} не смогла списать {amount}. Если не спишет до конца срока, автопродление отключится', { provider: renewal.title, amount: format(renewal.amount) });
   }
   if (renewal.amount && renewal.next_charge_at) {
-    return t('{provider} спишет {amount} около {date}', { provider: renewal.title, amount: money(renewal.amount), date: dateLong(renewal.next_charge_at, false) });
+    return t('{provider} спишет {amount} около {date}', { provider: renewal.title, amount: format(renewal.amount), date: dateLong(renewal.next_charge_at, false) });
   }
   return t('Продлевает {provider}', { provider: renewal.title });
 }
 
-export function autoRenewOf({ view, me, catalog, daysBefore = 1, short = false, now = Date.now() }: Facts): AutoRenew {
+export function autoRenewOf({ format = money, view, me, catalog, daysBefore = 1, short = false, now = Date.now() }: Facts): AutoRenew {
   const renewal = renewalOf(view);
   const blocked = me.client.status === 'blocked';
   const on = renewal ? renewal.status === 'active' : (view?.subscription.autorenew.enabled ?? false);
@@ -45,7 +46,7 @@ export function autoRenewOf({ view, me, catalog, daysBefore = 1, short = false, 
     return said('');
   }
   if (renewal) {
-    return said(renewalText(renewal));
+    return said(renewalText(renewal, format));
   }
   if (blocked) {
     return said(on ? t('На время блокировки не списываем') : t('Выключено'));
@@ -72,12 +73,12 @@ export function autoRenewOf({ view, me, catalog, daysBefore = 1, short = false, 
   }
   if (lapsed) {
     if (balanceOff) {
-      return said(price ? t('Спишем {amount} при следующей попытке', { amount: money(price) }) : t('Спишем при следующей попытке'));
+      return said(price ? t('Спишем {amount} при следующей попытке', { amount: format(price) }) : t('Спишем при следующей попытке'));
     }
-    return said(price ? t('Спишем {amount}, когда хватит баланса', { amount: money(price) }) : t('Спишем, когда хватит баланса'));
+    return said(price ? t('Спишем {amount}, когда хватит баланса', { amount: format(price) }) : t('Спишем, когда хватит баланса'));
   }
   if (price && charge) {
-    const words = { amount: money(price), date: dateLong(charge, false) };
+    const words = { amount: format(price), date: dateLong(charge, false) };
     return said(short ? t('Спишем {amount} {date}', words) : t('{date} спишем {amount}', words));
   }
   return said(balanceOff ? t('Спишем перед окончанием') : t('Спишем с баланса перед окончанием'));

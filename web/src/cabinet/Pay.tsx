@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { count, dateLong, days as dayCount, money, MINUS, type Money } from '../lib/format';
+import { count, dateLong, days as dayCount, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { planWithTerm } from '../lib/planTerm';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { supportTickets } from '../lib/support';
+import { clientMoney, paymentHint } from './clientMoney';
 import { answerTargets, buyStep, mayAsk, renewable, startOffers, stepKey } from './buyAsk';
 import { BuyAsk, BuyWhich, WayBack } from './BuyWays';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import type { PayResult } from './extras';
-import { gbText, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type CheckoutMethod, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
+import { gbText, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type Quote, type QuoteLineView, TARIFF_BLOCKED, type TariffOffer } from './model';
 import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
@@ -51,17 +52,6 @@ function waitText(state: PayState): string {
 
 function monthsLabel(months: number, daysCount: number): string {
   return daysCount >= 28 ? count(months, 'месяц', 'месяца', 'месяцев') : count(daysCount, 'день', 'дня', 'дней');
-}
-
-function methodAmount(method: CheckoutMethod): number | null {
-  const a = method.amount;
-  if (typeof a === 'number') {
-    return a;
-  }
-  if (a && typeof a === 'object' && typeof a.stars === 'number') {
-    return a.stars;
-  }
-  return null;
 }
 
 function Waiting({ wait, bill, state }: { wait: PayWait; bill: PaymentProgress; state: PayState }) {
@@ -458,7 +448,7 @@ export function Pay() {
   const limit = offer ? periodLimit(offer, periodOffer) : 0;
   const trafficNote = limit ? t('Трафик: {traffic} {plan}.', { traffic: gbText(limit), plan: resetPlan(offer?.tariff.traffic.reset ?? 'no_reset') }) : null;
 
-  const priceOf = (m: Money) => money(m);
+  const priceOf = clientMoney(site);
   const extraMonthly: Money | null = extra ? { minor: catalog.currency === 'RUB' ? (extra.monthly.rub ?? 0) : (extra.monthly.usd ?? 0), currency: catalog.currency } : null;
 
   const q = quote?.quote ?? null;
@@ -707,16 +697,7 @@ export function Pay() {
                 {methods.map((m) => {
                   const off = !!m.unavailable;
                   const sel = chosen === m;
-                  const hint =
-                    m.unavailable?.type === 'insufficient_balance'
-                      ? t('Не хватает: на балансе {amount}', { amount: priceOf(m.unavailable.balance) })
-                      : m.unavailable?.type === 'no_stars_price'
-                        ? t('У этого срока нет цены в звёздах')
-                        : m.kind === 'balance'
-                          ? t('На балансе {amount}', { amount: priceOf(me.balance) })
-                          : m.kind === 'stars' && methodAmount(m) !== null
-                            ? t('{stars}, оплата в Telegram', { stars: stars(methodAmount(m) ?? 0) })
-                            : m.hint;
+                  const hint = paymentHint(site, m, me.balance);
                   return (
                     <button
                       key={methodKey(m)}
@@ -826,7 +807,7 @@ export function Pay() {
                     setPromo(mine.code);
                   }}
                 >
-                  {mineTitle(mine)}
+                  {mineTitle(mine, priceOf)}
                 </button>
               ) : null}
               {promoError ? <p className="cb-error">{promoError}</p> : null}

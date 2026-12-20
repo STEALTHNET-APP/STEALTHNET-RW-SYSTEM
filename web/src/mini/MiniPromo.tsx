@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../lib/api';
 import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
+import { clientMoney } from '../cabinet/clientMoney';
 import { renewListPath } from '../cabinet/buyAsk';
 import type { SubscriptionView } from '../cabinet/model';
 import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from '../cabinet/promo';
@@ -21,6 +22,7 @@ type Step =
 
 export function MiniPromo() {
   const { me, site, subs, view, reload } = useMini();
+  const money = clientMoney(site);
   const location = useLocation();
   const navigate = useNavigate();
   const blocked = me.client.status === 'blocked';
@@ -210,7 +212,7 @@ export function MiniPromo() {
       const renews = promoTargets(subs).length > 0;
       return (
         <div className="mn-card mn-pad" role="status">
-          <strong>{discountTitle(step.found)}</strong>
+          <strong>{discountTitle(step.found, money)}</strong>
           <span className="mn-ink2">{t('Скидка применится при оплате.')}</span>
           <button type="button" className="mn-main sm press" onClick={() => navigate(renews ? renewListPath('/app/plans', me) : '/app/plans', { state: { promo: step.found.code } })}>
             {renews ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}

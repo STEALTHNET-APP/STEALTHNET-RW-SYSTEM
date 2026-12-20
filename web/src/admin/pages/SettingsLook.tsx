@@ -5,6 +5,7 @@ import { BrandMark } from '../../lib/brand';
 import { styleFile } from '../../lib/ownStyles';
 import { useSite } from '../../lib/site';
 import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme, Site, SubscriptionNames } from '../../lib/types';
+import { Switch } from '../ui';
 import { useSession } from '../session';
 import { SettingsLayout } from './SettingsLayout';
 
@@ -596,6 +597,17 @@ export function SettingsLook() {
             onPick={(value) => edit({ subscription_names: value })}
           />
         </div>
+        {me.currency === 'RUB' ? (
+          <div className="split">
+            <div className="head-stack">
+              <h2 className="section-title">Показывать копейки</h2>
+              <span className="muted" id="kopecks-hint">
+                В кабинете и мини-приложении клиент увидит 264,95 ₽ вместо 265 ₽ и точную сумму, которой не хватает для оплаты.
+              </span>
+            </div>
+            <Switch label="Показывать копейки" describedBy="kopecks-hint" on={current.show_kopecks === true} onToggle={() => edit({ show_kopecks: !current.show_kopecks })} />
+          </div>
+        ) : null}
       </section>
 
       <div className="save-row">

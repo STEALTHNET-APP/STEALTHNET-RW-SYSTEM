@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError } from '../lib/api';
-import { money, moneyExact } from '../lib/format';
+import { moneyExact } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { clientMoney } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './CancelPayment';
 import { heldBalance } from './model';
@@ -37,6 +38,7 @@ function forgetKey(): void {
 
 export function TopUpPage() {
   const { me, reload, site } = useCabinet();
+  const money = clientMoney(site);
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
   const held = heldBalance(me);
@@ -135,11 +137,11 @@ export function TopUpPage() {
           ? t('Укажите сумму целым числом рублей, например 700')
           : t('Укажите сумму числом, например 15 или 12.50')
         : !inRange
-          ? t('Сумма должна быть {limits}', { limits: limitsText(options) })
+          ? t('Сумма должна быть {limits}', { limits: limitsText(options, money) })
           : null
       : null;
   const sum = amount !== null && inRange ? money({ minor: amount, currency }) : null;
-  const bonus = amount !== null && inRange ? bonusText(amount, currency, chosen) : null;
+  const bonus = amount !== null && inRange ? bonusText(amount, currency, chosen, money) : null;
   const after = amount !== null && inRange ? moneyExact({ minor: me.balance.minor + amount + topUpBonus(amount, chosen), currency }) : null;
 
   useEffect(() => {
@@ -319,7 +321,7 @@ export function TopUpPage() {
                   />
                 </label>
                 <p id="topup-hint" className={amountError ? 'cb-error cb-hint' : 'cb-small cb-muted cb-hint'}>
-                  {amountError ?? t('Можно {limits}', { limits: limitsText(options) })}
+                  {amountError ?? t('Можно {limits}', { limits: limitsText(options, money) })}
                 </p>
               </>
             )}
@@ -336,9 +338,9 @@ export function TopUpPage() {
                     <strong>{m.title}</strong>
                     {m.hint ? <span>{m.hint}</span> : null}
                   </span>
-                  {bonusMark(m, inRange ? amount : null) ? (
+                  {bonusMark(m, inRange ? amount : null, money) ? (
                     <span className="cb-method-bonus num" title={t('Бонус к пополнению')}>
-                      {bonusMark(m, inRange ? amount : null)}
+                      {bonusMark(m, inRange ? amount : null, money)}
                     </span>
                   ) : null}
                 </button>

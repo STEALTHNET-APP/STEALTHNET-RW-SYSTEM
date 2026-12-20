@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
+import { clientMoney } from '../cabinet/clientMoney';
 import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from '../cabinet/payments';
 import { historyRows } from '../cabinet/paymentRows';
-import { BackHead } from './MiniApp';
+import { BackHead, useMini } from './MiniApp';
 import { openExternal } from './telegram';
 
 function failText(err: unknown, fallback: string): string {
@@ -12,6 +13,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniPayments() {
+  const money = clientMoney(useMini().site);
   const [items, setItems] = useState<ClientPayment[] | null>(null);
   const [bonuses, setBonuses] = useState<ClientBonus[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function MiniPayments() {
                     </span>
                   </span>
                   <span className="mn-payrow-side">
-                    <strong className="num">{bonusAmount(bonus)}</strong>
+                    <strong className="num">{bonusAmount(bonus, money)}</strong>
                     <span className="mn-tone ink2">{t('Начислено')}</span>
                   </span>
                 </li>
@@ -82,11 +84,11 @@ export function MiniPayments() {
                 <span className="mn-payrow-main">
                   <strong>{purchaseText(p)}</strong>
                   <span>
-                    {paymentWhen(p)} · {paymentNote(p)}
+                    {paymentWhen(p)} · {paymentNote(p, money)}
                   </span>
                 </span>
                 <span className="mn-payrow-side">
-                  <strong className={dim ? 'num mn-muted' : 'num'}>{amountText(p.amount)}</strong>
+                  <strong className={dim ? 'num mn-muted' : 'num'}>{amountText(p.amount, money)}</strong>
                   <span className={`mn-tone ${state.tone}`}>{state.text}</span>
                 </span>
                 {p.pay_url ? (

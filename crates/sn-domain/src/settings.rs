@@ -632,6 +632,8 @@ pub struct Appearance {
     pub client_theme: ClientTheme,
     #[serde(default)]
     pub subscription_names: SubscriptionNames,
+    #[serde(default)]
+    pub show_kopecks: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
