@@ -284,7 +284,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
       const name = order.tariff_name ? `«${order.tariff_name}»` : 'подписка';
       const span = period(order);
       if (order.kind === 'admin_grant') {
-        return { ...base, what: span ? `Выдана ${name} на ${span}` : `Выдана ${name}`, note: 'Без оплаты, администратор', sum: '' };
+        const granted = span ? `Выдана ${name} на ${span}` : `Выдана ${name}`;
+        const volume = order.traffic_limit_bytes ? ` · ${traffic(order.traffic_limit_bytes)}` : '';
+        return { ...base, what: `${granted}${volume}`, note: 'Без оплаты, администратор', sum: '' };
       }
       if (order.kind === 'module_grant') {
         return { ...base, what: order.label ?? (span ? `${name} на ${span}` : name), note: 'Без оплаты', sum: '' };

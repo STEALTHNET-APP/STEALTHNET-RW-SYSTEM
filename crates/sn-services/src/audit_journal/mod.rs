@@ -393,6 +393,9 @@ fn text_of(names: &Names, key: &str, value: &Value) -> String {
             ),
             None => n.to_string(),
         },
+        Value::Number(n) if key == "traffic_limit_bytes" => {
+            n.as_u64().map_or_else(|| n.to_string(), format::traffic)
+        }
         Value::Null => "—".into(),
         Value::Bool(true) => "да".into(),
         Value::Bool(false) => "нет".into(),

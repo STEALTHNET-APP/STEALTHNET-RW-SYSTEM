@@ -78,6 +78,8 @@ pub struct OrderBrief {
     pub months: Option<u32>,
     pub extra_devices: u32,
     pub total: Money,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traffic_limit_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -297,7 +299,6 @@ impl GrantRequest {
                     "выбрать трафик можно только для своего срока",
                 ));
             }
-            // Match the dialog: inactive periods are available only when none are active.
             let mut available = tariff.periods.iter().filter(|p| !base.active || p.active);
             let limited = available
                 .clone()
@@ -384,6 +385,10 @@ pub(crate) fn order_brief(order: &Order, tariffs: &HashMap<TariffId, String>) ->
         months: days.filter(|d| *d >= 28).map(months_for_days),
         extra_devices: order.quote.extra_devices,
         total: order.quote.total,
+        traffic_limit_bytes: order
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.traffic.limit_bytes),
     }
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { customTraffic, trafficOptions } from './grantTraffic.ts';
 
-const periods = [90, 150, 200, 90].map((gb, id) => ({ id: id + 1, traffic_limit_bytes: gb * 1024 ** 3, days: id === 3 ? 60 : 30, active: true }));
+const periods = [50, 100, 250, 50].map((gb, id) => ({ id: id + 1, traffic_limit_bytes: gb * 1024 ** 3, days: id === 3 ? 60 : 30, active: true }));
 
 test('Пакеты с одним сроком различаются, одинаковые лимиты не повторяются', () => {
   const options = trafficOptions(periods);

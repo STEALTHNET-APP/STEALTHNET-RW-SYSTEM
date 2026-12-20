@@ -133,6 +133,7 @@ export type OrderBrief = {
   months: number | null;
   extra_devices: number;
   total: Money;
+  traffic_limit_bytes?: number | null;
 };
 
 export type ReferralCredit = {

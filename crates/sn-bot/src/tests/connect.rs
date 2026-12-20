@@ -497,6 +497,25 @@ async fn главное_меню_после_активации_покупки_и
     );
     let renewed = ready(&bench, &person, "renewal").await;
     assert_eq!(renewed.flat(), [("Подписка", "subs")]);
+    let menu = tap(&bench, &person, "m").await;
+    let seen = bench.server.received_requests().await.unwrap().len();
+    handle_update(&bench.ctx, say(9_000 + seen as i64, &person.from, "/start")).await;
+    let start = last_shown(&bench, seen).await;
+    assert_eq!(menu.text, start.text);
+    assert_eq!(menu.flat(), start.flat());
+    let chat = person.from["id"].as_i64().unwrap();
+    let blocked = client_of(&bench.services, chat).await.unwrap();
+    let status = async |status: ClientStatus| {
+        let mut conn = bench.db.store.conn().await.unwrap();
+        conn.clients()
+            .set_status(blocked.id, status, None)
+            .await
+            .unwrap();
+    };
+    status(ClientStatus::Blocked).await;
+    let shown = ready(&bench, &person, "new").await;
+    assert_eq!(shown.target("🏡 На главную"), None, "{shown:?}");
+    status(ClientStatus::Active).await;
     bench
         .services
         .bot_content_ops()
