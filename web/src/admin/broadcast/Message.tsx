@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { Icon } from '../../lib/icons';
 import { displayName, type ClientRow } from '../clients/types';
 import { unclosedTag, visibleLength } from '../pages/telegram';
-import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
+import { BASE, CHANNELS, SITE_ROOT, count, failText, hasBot, hasEmail, isModuleSection, isVideo, type ButtonSpec, type Channel, type Image, type Options, type Poster, type Section } from './model';
 import { MediaBlock } from './Media';
 import { BUTTON_STYLES, emojiIdProblem, insertAt, readPasted, type ButtonStyle } from './emoji';
 import { TARIFF, codeFor, hasPlace, hasTariff, type Offer, type Sample } from './promo';
@@ -167,7 +167,7 @@ export function checkMessage(value: MessageValue, options: Options, tried: boole
             : `Telegram показывает до ${limit} знаков`
         : null;
   const buttonProblems = buttons.map((b) => {
-    if (b.kind === 'section' && b.section.startsWith('xm:')) {
+    if (b.kind === 'section' && isModuleSection(b.section)) {
       if (!hasBot(channel)) return 'Эта кнопка работает только в боте. Выберите другой раздел или уберите кнопку';
       if (!options.sections.some((s) => s.key === b.section && s.available)) return 'Модуль недоступен. Выберите другой раздел или уберите кнопку';
     }
@@ -607,12 +607,14 @@ export function MessageFields({
                         onChange={(e) => {
                           const section = e.target.value as Section;
                           const title = options.sections.find((s) => s.key === section)?.title;
-                          const autoLabel = !button.text.trim() || (button.section.startsWith('xm:') && button.text === sectionTitle?.title);
-                          changeButton(index, { section, ...(autoLabel && title && (section.startsWith('xm:') || button.section.startsWith('xm:')) ? { text: title } : {}) });
+                          const wasModule = isModuleSection(button.section);
+                          const autoLabel = !button.text.trim() || (wasModule && button.text === sectionTitle?.title);
+                          const useTitle = autoLabel && (wasModule || isModuleSection(section));
+                          changeButton(index, useTitle && title ? { section, text: title } : { section });
                         }}
                       >
                         {!sectionTitle && <option value={button.section} disabled>Модуль недоступен</option>}
-                        {options.sections.filter((s) => hasBot(channel) || !s.key.startsWith('xm:') || s.key === button.section).map((section) => (
+                        {options.sections.filter((s) => hasBot(channel) || !isModuleSection(s.key) || s.key === button.section).map((section) => (
                           <option key={section.key} value={section.key}>
                             {section.available ? section.title : `${section.title} — модуль выключен`}
                           </option>
@@ -654,7 +656,7 @@ export function MessageFields({
                     </div>
                   )}
                   {problem && (tried || button.text.trim() || button.url.trim() || button.emoji_id.trim()) ? <span className="err">{problem}</span> : null}
-                  {button.kind === 'section' && button.section.startsWith('xm:') && hasBot(channel) && sectionTitle ? (
+                  {button.kind === 'section' && isModuleSection(button.section) && hasBot(channel) && sectionTitle ? (
                     <span className="cap">Откроет экран модуля как из главного меню. Кнопка появится только в Telegram.</span>
                   ) : null}
                   {button.kind === 'section' && sectionTitle && !sectionTitle.available ? (

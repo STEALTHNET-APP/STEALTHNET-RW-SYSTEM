@@ -15,6 +15,7 @@ import {
   coverUrl,
   failText,
   imageUrl,
+  isModuleSection,
   isVideo,
   posterUrl,
   localInput,
@@ -298,7 +299,8 @@ type PreviewProps = { text: string; image: Image | null; poster?: Poster | null;
 export function SitePreview({ text, image, poster = null, buttons, card }: PreviewProps) {
   const { title, body } = useMemo(() => splitNews(text), [text]);
   const video = isVideo(image);
-  const shown = card ? buttons.slice(0, 2) : buttons;
+  const siteButtons = buttons.filter((button) => !isModuleSection(button.section));
+  const shown = card ? siteButtons.slice(0, 2) : siteButtons;
   return (
     <div className="bc-preview" aria-label="Как выглядит на сайте">
       <span className="bc-preview-cap">{card ? 'Карточка в углу кабинета' : 'В уведомлениях кабинета'}</span>
@@ -332,7 +334,7 @@ export function SitePreview({ text, image, poster = null, buttons, card }: Previ
         </div>
       </div>
       {video && image?.telegram ? <span className="cap bc-preview-note">Ролик хранится в Telegram: на сайте будут только обложка и текст.</span> : null}
-      {shown.length < buttons.length ? <span className="cap bc-preview-note">На карточке две первые кнопки, остальные — в уведомлениях.</span> : null}
+      {shown.length < siteButtons.length ? <span className="cap bc-preview-note">На карточке две первые кнопки, остальные — в уведомлениях.</span> : null}
     </div>
   );
 }
