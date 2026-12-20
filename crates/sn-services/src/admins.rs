@@ -274,6 +274,16 @@ async fn clean_access(
     if permissions.is_empty() && !with_pages {
         return Err(nothing_marked());
     }
+    if !permissions.contains(&Permission::ClientsRead)
+        && permissions.iter().any(|p| {
+            matches!(
+                p,
+                Permission::ClientsFinance | Permission::ClientsDisconnect
+            )
+        })
+    {
+        return Err(access_rejected("Для этих прав включите просмотр клиентов"));
+    }
     if permissions.contains(&Permission::Admins) {
         return Err(access_rejected(
             "Управлять администраторами может только владелец",

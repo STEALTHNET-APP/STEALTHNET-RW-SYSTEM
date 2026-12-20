@@ -15,6 +15,7 @@ import { historyLine } from './history';
 import { CreditFrom } from './HistoryFrom';
 import { ClientReferrals } from './Referrals';
 import { ClientTariffBlocks, TariffBlockDialog, useTariffBlocks } from './TariffBlocks';
+import { ClientGifts } from './ClientGifts';
 import { ModuleCards } from './ModuleCards';
 import { ClientConsents } from './Consents';
 import { PasswordDialog } from './PasswordDialog';
@@ -910,7 +911,7 @@ export function ClientPhone() {
                       </span>
                       <span className="pc-small pc-muted">Добавлено {dateLong(d.added_at)}</span>
                     </span>
-                    {writable ? (
+                    {writable || (can('clients_disconnect') && !sub.ended_at) ? (
                       <button type="button" className="pc-text press" aria-label={`Отключить ${d.title}`} onClick={() => dropDevice(d)}>
                         Отключить
                       </button>
@@ -951,6 +952,7 @@ export function ClientPhone() {
       <ClientProfile phone card={card} utm={utm} onTelegram={() => setDialog('telegram')} onEmail={() => setDialog('email')} />
       <ClientReferrals phone clientId={clientId} botNote={blockedReason} onChanged={() => void loadHistory()} onBalance={() => void loadCard()} />
       <ModuleCards phone clientId={clientId} onChanged={() => void loadHistory()} />
+      {can('clients_finance') ? <ClientGifts phone key={clientId} clientId={clientId} /> : null}
 
       {lines.length ? (
         <section className="pc-group" aria-labelledby="pc-hist">
@@ -958,16 +960,12 @@ export function ClientPhone() {
             История
           </h2>
           <div className="pc-card pc-list">
-            {lines.map((l) => (
+            {lines.map((l, index) => (
               <div key={l.key} className="pc-hist">
                 <span className="pc-hist-text">
                   <b>{l.what}</b>
-                  {l.from ? (
-                    <>
-                      <CreditFrom from={l.from} className="pc-small pc-his-from" />
-                      <span className="pc-small pc-muted">{l.note}</span>
-                    </>
-                  ) : null}
+                  {l.from ? <CreditFrom from={l.from} className="pc-small pc-his-from" /> : null}
+                  {l.note && (l.from || history?.items[index]?.type === 'payment') ? <span className="pc-small pc-muted">{l.note}</span> : null}
                   <span className="pc-small pc-muted">{l.when}</span>
                   {refundsOk && l.refund ? (
                     <button type="button" className="pc-his-act press" onClick={() => setRefundFor(l.refund ?? null)}>

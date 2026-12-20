@@ -104,6 +104,12 @@ export function AccessEditor({ value, onChange, links, sources, pages, disabled,
                 </label>
               );
             })}
+            {group.title === 'Клиенты' ? (
+              <span className="cap">
+                В карточке клиента можно смотреть платежи, начисления, балансы и активации подарков без доступа к разделу «Деньги».
+                Устройства можно отключать по одному.
+              </span>
+            ) : null}
             {group.title === 'Маркетинг' && utm ? (
               <span className="acc-sub">
                 <span className="acc-sub-head">UTM-метки</span>

@@ -805,6 +805,8 @@ async fn старые_администраторы_после_обновлени
                 "clients_delete",
                 "discounts",
                 "balance",
+                "clients_finance",
+                "clients_disconnect",
             ]),
         ),
         (
@@ -826,6 +828,8 @@ async fn старые_администраторы_после_обновлени
                 "audit_log",
                 "discounts",
                 "balance",
+                "clients_finance",
+                "clients_disconnect",
             ]),
         ),
         (

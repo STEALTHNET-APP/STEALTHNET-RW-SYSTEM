@@ -166,6 +166,17 @@ impl<'a> ApiKeysOps<'a> {
                 "Ключу нельзя дать управление дополнительными ботами",
             ));
         }
+        if permissions.iter().any(|p| {
+            matches!(
+                p,
+                Permission::ClientsFinance | Permission::ClientsDisconnect
+            )
+        }) {
+            return Err(rejected(
+                "api_keys.permissions",
+                "Это право доступно только сотрудникам в панели",
+            ));
+        }
         if permissions.contains(&Permission::ClientsExport) {
             return Err(rejected(
                 "api_keys.permissions",
@@ -272,6 +283,8 @@ impl<'a> ApiKeysOps<'a> {
                         | Permission::RemnaSync
                         | Permission::BotManagement
                         | Permission::ClientsExport
+                        | Permission::ClientsFinance
+                        | Permission::ClientsDisconnect
                 ) && is_allowed(owner.role, &owner.admin_permissions, *p)
             })
             .collect();

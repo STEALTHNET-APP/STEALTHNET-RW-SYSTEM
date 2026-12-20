@@ -11,6 +11,8 @@ import './updates.css';
 
 const NEED_TITLE: Record<Permission, string> = {
   clients_read: 'Клиенты',
+  clients_finance: 'Просмотр финансов клиента',
+  clients_disconnect: 'Отключение устройств',
   clients_write: 'Клиенты: изменения',
   money: 'Деньги',
   refunds: 'Возвраты',

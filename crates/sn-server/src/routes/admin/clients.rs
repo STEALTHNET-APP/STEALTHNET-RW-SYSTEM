@@ -19,6 +19,11 @@ use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, Tele
 use sn_services::subscriptions::AutoRenewChange;
 use sn_store::{ClientConditions, ClientFilter, ClientListItem, ClientSort, ClientSortKey};
 
+// Only after ClientsRead, for a single client. Never use this for lists, exports or actions.
+pub(super) fn sees_card_finances(admin: &CurrentAdmin) -> bool {
+    admin.can(Permission::Money) || admin.can(Permission::ClientsFinance)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/clients", get(list))
@@ -30,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/export", get(export))
         .route("/clients/{id}", get(card))
         .route("/clients/{id}/history", get(history))
+        .route("/clients/{id}/gifts", get(gift_history))
         .route("/clients/{id}/module-cards", get(module_cards))
         .route("/clients/{id}/note", put(note))
         .route("/clients/{id}/balance", post(balance))
@@ -336,24 +342,39 @@ async fn card(
     let card = state.services.clients().card(ClientId(id)).await?;
     let consents = state.services.consents().history(ClientId(id)).await?;
     let mut value = json(&card)?;
-    let sees = Sees::of(&admin);
+    let money = sees_card_finances(&admin);
     if let Some(object) = value.as_object_mut() {
         if !consents.is_empty() {
             object.insert("consents".into(), json(&consents)?);
         }
-        if !sees.balance {
+        if !money && !admin.0.sees_client_balance() {
             object.remove("balance");
             object.remove("balance_held");
             object.remove("referral_balance");
         }
-        if !sees.money
-            && let Some(stats) = object.get_mut("stats").and_then(|s| s.as_object_mut())
-        {
+        if !money && let Some(stats) = object.get_mut("stats").and_then(|s| s.as_object_mut()) {
             stats.remove("paid_total");
             stats.remove("payments_count");
         }
     }
     Ok(Json(value))
+}
+
+async fn gift_history(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiQuery(paging): ApiQuery<Paging>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::ClientsRead)?;
+    admin.require(Permission::ClientsFinance)?;
+    admin.require_session()?;
+    let gifts = state
+        .services
+        .clients()
+        .gift_history(ClientId(id), paging.request())
+        .await?;
+    Ok(Json(json(&gifts)?))
 }
 
 async fn history(
@@ -367,7 +388,7 @@ async fn history(
         state
             .services
             .clients()
-            .history(ClientId(id), paging.request(), admin.can(Permission::Money))
+            .history(ClientId(id), paging.request(), sees_card_finances(&admin))
             .await?,
     ))
 }
@@ -857,11 +878,15 @@ async fn subscription_action(
         action.as_str(),
         "devices" | "connections" | "requests" | "removed-devices" | "app-links"
     );
-    admin.require(if reading {
-        Permission::ClientsRead
+    if reading {
+        admin.require(Permission::ClientsRead)?;
+    } else if action == "disconnect-device" && !admin.can(Permission::ClientsWrite) {
+        admin.require(Permission::ClientsRead)?;
+        admin.require(Permission::ClientsDisconnect)?;
+        admin.require_session()?;
     } else {
-        Permission::ClientsWrite
-    })?;
+        admin.require(Permission::ClientsWrite)?;
+    }
     if action == "delete" {
         admin.require(Permission::ClientsDelete)?;
     }

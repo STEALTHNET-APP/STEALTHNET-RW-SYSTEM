@@ -450,3 +450,57 @@ async fn окно_переноса_входа_показывает_баланс_
     }
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn подарки_только_участников_без_кода_и_чужой_суммы() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let token = custom(
+        &h,
+        &owner,
+        "gifts@example.com",
+        json!(["clients_read", "clients_finance"]),
+    )
+    .await;
+    let reader = custom(
+        &h,
+        &owner,
+        "view@example.com",
+        json!(["clients_read", "clients_disconnect"]),
+    )
+    .await;
+    let giver = h.client(777001).await;
+    let recipient = h.client(777002).await;
+    let other = h.client(777003).await;
+    let tariff = h.tariff().await;
+    let payment = paid_topup(&h, giver, 900).await;
+    let mut conn = h.services().store().conn().await.unwrap();
+    sqlx::query("INSERT INTO gifts (order_id,giver_id,tariff_id,period_id,days,tariff_name,code,status,redeemed_by,redeemed_at,grant_order_id) VALUES ($1,$2,$3,1,30,'Test','ABCD-EFGH-IJKL','redeemed',$4,now(),$1)")
+        .bind(payment.order_id.0).bind(giver.0).bind(tariff.id.0).bind(recipient.0).execute(conn.conn()).await.unwrap();
+    drop(conn);
+    let path = |id: ClientId| format!("/api/admin/clients/{}/gifts?limit=5", id.0);
+    assert_eq!(h.get(&path(giver), &reader).await.0, StatusCode::FORBIDDEN);
+    for id in [giver, recipient, other] {
+        let (status, body) = h.get(&path(id), &token).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body.to_string().contains("ABCD"));
+        let items = body["items"].as_array().unwrap();
+        if id == other {
+            assert!(items.is_empty());
+            continue;
+        }
+        assert_eq!(items.len(), 1);
+        let gift = &items[0];
+        assert_eq!(gift["status"], "redeemed");
+        assert_eq!(gift["redeemed_by"], recipient.0);
+        assert!(gift["redeemed_at"].is_string());
+        assert_eq!(gift["giver_id"], giver.0);
+        assert!(gift.get("code").is_none() && gift.get("public_id").is_none());
+        if id == recipient {
+            assert!(gift["paid"].is_null());
+        } else {
+            assert_eq!(gift["paid"]["minor"], 900);
+        }
+    }
+    h.db.cleanup().await;
+}

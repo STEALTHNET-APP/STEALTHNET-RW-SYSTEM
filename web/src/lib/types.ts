@@ -56,6 +56,8 @@ export type Maintenance = { message: { ru: string; en: string }; until: string |
 
 export type Permission =
   | 'clients_read'
+  | 'clients_finance'
+  | 'clients_disconnect'
   | 'clients_write'
   | 'money'
   | 'refunds'

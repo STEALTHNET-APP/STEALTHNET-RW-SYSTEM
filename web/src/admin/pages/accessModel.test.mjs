@@ -146,3 +146,14 @@ test('изменение баланса отмечается в «Клиента
   assert.deepEqual(staffRights('read_only', false, true), ['clients_read', 'balance']);
   assert.equal(staffRights('admin', true, true), null);
 });
+
+test('просмотр финансов и отключение устройств независимы и требуют только просмотр клиентов', () => {
+  for (const right of ['clients_finance', 'clients_disconnect']) {
+    const selected = toggled(NO_ACCESS, right);
+    assert.deepEqual(selected, access([right, 'clients_read']));
+    assert.deepEqual(toggled(selected, 'clients_read'), NO_ACCESS);
+  }
+  const both = toggled(toggled(NO_ACCESS, 'clients_finance'), 'clients_disconnect');
+  assert.deepEqual(toggled(both, 'clients_finance'), access(['clients_read', 'clients_disconnect']));
+  assert.deepEqual(toggled(both, 'clients_read'), NO_ACCESS);
+});

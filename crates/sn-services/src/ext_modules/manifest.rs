@@ -223,6 +223,8 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::ClientsDelete => "Клиенты: удаление",
         Permission::Discounts => "Личные скидки",
         Permission::Balance => "Изменение баланса",
+        Permission::ClientsFinance => "Просмотр финансов клиента",
+        Permission::ClientsDisconnect => "Отключение устройств",
     }
 }
 
@@ -261,6 +263,8 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::ClientsDelete => "удалять клиентов и их подписки",
         Permission::Discounts => "выдавать клиентам личные скидки и отзывать их",
         Permission::Balance => "пополнять и списывать основной и реферальный баланс клиентов",
+        Permission::ClientsFinance => "смотреть финансы и подарки в карточке клиента",
+        Permission::ClientsDisconnect => "отключать отдельные устройства клиента",
     }
 }
 
@@ -568,6 +572,9 @@ fn permission(raw: &str) -> Result<Permission, String> {
             Err("право «Дополнительные боты» модулю дать нельзя".into())
         }
         Ok(Permission::ClientsExport) => Err("право «Клиенты: выгрузка» модулю дать нельзя".into()),
+        Ok(Permission::ClientsFinance | Permission::ClientsDisconnect) => {
+            Err("это право доступно только сотрудникам в панели".into())
+        }
         Ok(permission) => Ok(permission),
         Err(_) => Err(format!(
             "неизвестное право «{raw}». Есть: {}",
@@ -583,6 +590,8 @@ fn permission(raw: &str) -> Result<Permission, String> {
                             | Permission::AuditLog
                             | Permission::BotManagement
                             | Permission::ClientsExport
+                            | Permission::ClientsFinance
+                            | Permission::ClientsDisconnect
                     )
                 })
                 .map(|p| p.as_str())
