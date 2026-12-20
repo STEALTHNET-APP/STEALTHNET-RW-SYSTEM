@@ -181,3 +181,22 @@ test('награда модуля называет личную скидку и 
   assert.equal(reward({ kind: 'promo', percent: 5, code: 'WIN-AB12' }).what, 'Личный промокод WIN-AB12 на скидку 5%');
   assert.equal(reward({ kind: 'days', days: 3 }).what, 'Награда от модуля');
 });
+
+const grantLine = (order) =>
+  historyLine(
+    {
+      type: 'order',
+      at: '2026-12-20T10:00:00Z',
+      order: { id: 'a1', kind: 'admin_grant', status: 'fulfilled', label: 'Базовый · 7 дней', tariff_id: 4, tariff_name: 'Базовый', days: 7, months: null, extra_devices: 0, total: { minor: 0, currency: 'RUB' }, ...order },
+    },
+    0,
+    who,
+  );
+
+test('выдача администратором показывает объём, только если трафик ограничен', () => {
+  const flat = (text) => text.replaceAll(' ', ' ');
+  assert.equal(flat(grantLine({ traffic_limit_bytes: 37 * 1024 ** 3 }).what), 'Выдана «Базовый» на 7 дней · 37 ГБ');
+  assert.equal(flat(grantLine({ traffic_limit_bytes: null }).what), 'Выдана «Базовый» на 7 дней');
+  assert.equal(flat(grantLine({}).what), 'Выдана «Базовый» на 7 дней');
+  assert.equal(grantLine({}).note, 'Без оплаты, администратор');
+});

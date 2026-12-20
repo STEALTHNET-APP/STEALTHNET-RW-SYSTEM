@@ -36,14 +36,54 @@ pub(crate) async fn picker(
     open: &str,
     message: Option<&mut String>,
 ) -> Keyboard {
+    let dated = if message.is_some() {
+        "sub.btn.item"
+    } else {
+        "sub.btn.item_open"
+    };
+    let summary =
+        message.filter(|_| open == "sub" && !c.content.template("sub.list_item").trim().is_empty());
+    buttons(
+        services,
+        c,
+        many,
+        open,
+        (dated, "sub.btn.item_open"),
+        summary,
+    )
+    .await
+}
+
+pub(crate) async fn renewal(
+    services: &Services,
+    c: &BotContent,
+    many: &[Subscription],
+    open: &str,
+) -> Keyboard {
+    buttons(
+        services,
+        c,
+        many,
+        open,
+        ("buy.btn.extend_item", "buy.btn.extend_item_open"),
+        None,
+    )
+    .await
+}
+
+async fn buttons(
+    services: &Services,
+    c: &BotContent,
+    many: &[Subscription],
+    open: &str,
+    (dated_key, open_key): (&str, &str),
+    mut summary: Option<&mut String>,
+) -> Keyboard {
     let offset = services.settings().remna_offset();
     let now = services.now();
     let bases = base_names(services, many).await;
     let held = all_ids(many, &held_ids(services, many).await);
     let mut keyboard = Keyboard::new();
-    let dated = message.is_some();
-    let mut summary =
-        message.filter(|_| open == "sub" && !c.content.template("sub.list_item").trim().is_empty());
     let mut room = summary
         .as_ref()
         .map_or(0, |s| TEXT_MAX.saturating_sub(visible_len(s)));
@@ -125,10 +165,10 @@ pub(crate) async fn picker(
                 room -= size;
             }
         }
-        let key = if dated && expiry.is_some() {
-            "sub.btn.item"
+        let key = if expiry.is_some() {
+            dated_key
         } else {
-            "sub.btn.item_open"
+            open_key
         };
         keyboard = keyboard.push(ui::button(c, key, &vars, format!("{open}:{}", sub.id)));
     }

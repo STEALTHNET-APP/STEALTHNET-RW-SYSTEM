@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../../lib/api';
-import { count, days, groupDigits, money, periodLabel, type Money } from '../../lib/format';
+import { count, days, gigabytes, groupDigits, money, periodLabel, traffic, type Money } from '../../lib/format';
 import type { Currency } from '../../lib/types';
 import type { Subscription } from '../clients/types';
 import { useSession } from '../session';
 import { useAppLinks } from './AppLinks';
 import { DevicePriceField } from './DevicePrice';
 import { mayPrice, ownPrice, parsePrice, priceText } from './devicePriceModel';
+import { customTraffic, trafficOptions, type GrantPeriodOption } from './grantTraffic';
 import { QrCode } from './QrCode';
 import { appLinkName } from './subscriptionText';
 import { BlockedTariffNote } from './TariffBlocks';
@@ -489,7 +490,13 @@ export function BlockDialog({ clientId, onClose, onDone }: BlockProps) {
   );
 }
 
-type GrantPeriodOption = { id: number; days: number; active: boolean };
+function packageLabel(bytes: number | null | undefined) {
+  if (!bytes) {
+    return 'Безлимит';
+  }
+  return bytes % GIB === 0 ? gigabytes(bytes / GIB) : traffic(bytes);
+}
+
 type GrantTariffOption = {
   id: number;
   name: string;
@@ -517,6 +524,9 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
   const [tariffId, setTariffId] = useState<number | null>(null);
   const [periodId, setPeriodId] = useState<number | 'custom' | null>(null);
   const [custom, setCustom] = useState('30');
+  const [trafficId, setTrafficId] = useState<number | 'custom' | null>(null);
+  const [customGb, setCustomGb] = useState('');
+  const gbField = useId();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -554,8 +564,16 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
   const periods = (tariff?.periods ?? []).filter((p) => p.active);
   const shown = periods.length > 0 ? periods : (tariff?.periods ?? []);
 
+  const options = trafficOptions(shown);
+  const varies = options.length > 1;
+  const choosingTraffic = periodId === 'custom' && options.length > 0;
+  const selectedTraffic = trafficId ?? options[0]?.id;
+  const choice = choosingTraffic ? customTraffic(options, selectedTraffic, customGb) : undefined;
+
   useEffect(() => {
     setPeriodId(shown[0]?.id ?? 'custom');
+    setTrafficId(null);
+    setCustomGb('');
   }, [tariffId]);
 
   const currentCategory = tariffs?.find((t) => t.id === currentTariffId)?.category_id ?? null;
@@ -572,8 +590,12 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
   const customValid = Number.isInteger(customDays) && customDays >= 1 && customDays <= 3650;
   const chosenDays = periodId === 'custom' ? (customValid ? customDays : 0) : (shown.find((p) => p.id === periodId)?.days ?? 0);
 
+  const selectedPackage = periodId === 'custom' ? options.find((p) => p.id === selectedTraffic) : shown.find((p) => p.id === periodId);
+  const volume = choice?.gigabytes ? gigabytes(choice.gigabytes) : selectedPackage ? packageLabel(selectedPackage.traffic_limit_bytes) : null;
+  const valid = !!tariff && chosenDays > 0 && choice !== null;
+
   const submit = async () => {
-    if (!tariff || chosenDays <= 0) {
+    if (!tariff || !valid) {
       return;
     }
     setBusy(true);
@@ -582,6 +604,9 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
       const body: Record<string, unknown> = { tariff_id: tariff.id };
       if (periodId === 'custom') {
         body.days = customDays;
+        if (choice) {
+          body.custom_traffic = choice;
+        }
       } else {
         body.period_id = periodId;
       }
@@ -634,14 +659,25 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
             </select>
           </div>
           <div className="field-row">
-            <span style={{ fontWeight: 600 }}>Срок</span>
-            <div role="group" aria-label="Срок" className="segs" style={{ alignSelf: 'flex-start' }}>
+            <span style={{ fontWeight: 600 }}>{varies ? 'Срок и трафик' : 'Срок'}</span>
+            <div role="group" aria-label={varies ? 'Срок и трафик' : 'Срок'} className={varies ? 'segs grant-packages' : 'segs'} style={varies ? undefined : { alignSelf: 'flex-start' }}>
               {shown.map((p) => (
                 <button key={p.id} type="button" aria-pressed={periodId === p.id} onClick={() => setPeriodId(p.id)} disabled={busy}>
                   {periodLabel(p.days)}
+                  {varies ? <strong>{packageLabel(p.traffic_limit_bytes)}</strong> : null}
                 </button>
               ))}
-              <button type="button" aria-pressed={periodId === 'custom'} onClick={() => setPeriodId('custom')} disabled={busy}>
+              <button
+                type="button"
+                aria-pressed={periodId === 'custom'}
+                onClick={() => {
+                  if (periodId !== 'custom') {
+                    setTrafficId(options.find((p) => p.traffic_limit_bytes === selectedPackage?.traffic_limit_bytes)?.id ?? null);
+                    setPeriodId('custom');
+                  }
+                }}
+                disabled={busy}
+              >
                 Свой срок
               </button>
             </div>
@@ -655,6 +691,40 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
               </span>
             ) : null}
           </div>
+          {choosingTraffic ? (
+            <div className="field-row">
+              <span style={{ fontWeight: 600 }}>Трафик</span>
+              <div role="group" aria-label="Трафик" className="segs grant-traffic">
+                {options.map((p) => (
+                  <button key={p.id} type="button" aria-pressed={selectedTraffic === p.id} onClick={() => setTrafficId(p.id)} disabled={busy}>
+                    {packageLabel(p.traffic_limit_bytes)}
+                  </button>
+                ))}
+                <button type="button" aria-pressed={selectedTraffic === 'custom'} onClick={() => setTrafficId('custom')} disabled={busy}>
+                  Свой объём
+                </button>
+              </div>
+              {selectedTraffic === 'custom' ? (
+                <>
+                  <label htmlFor={gbField} className="sr-only">Лимит трафика, ГБ</label>
+                  <span className="unit-field">
+                    <input
+                      id={gbField}
+                      className="field num"
+                      inputMode="numeric"
+                      placeholder="От 1 до 1 000 000"
+                      value={customGb}
+                      onChange={(event) => setCustomGb(event.target.value)}
+                      aria-invalid={!!customGb && choice === null}
+                      disabled={busy}
+                    />
+                    <span className="muted">ГБ</span>
+                  </span>
+                  {customGb && choice === null ? <span className="err" role="alert">Введите целое число от 1 до 1 000 000 ГБ.</span> : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <p className="cap">{explain}</p>
           <BlockedTariffNote clientId={clientId} tariffId={tariffId} />
           {ownDevicePrice && tariffId !== currentTariffId ? (
@@ -690,10 +760,11 @@ export function GrantDialog({ clientId, subscriptionId, currentTariffId, current
           {error}
         </p>
       ) : null}
-      <div className="dialog-actions">
+      <div className={varies || choosingTraffic ? 'dialog-actions grant-actions' : 'dialog-actions'}>
         {tariffs && tariffs.length > 0 ? (
-          <button type="button" className="btn-main btn" onClick={() => void submit()} disabled={busy || !tariff || chosenDays <= 0}>
+          <button type="button" className="btn-main btn" onClick={() => void submit()} disabled={busy || !valid}>
             {busy ? 'Выдаём…' : subscriptionId ? 'Сменить тариф' : `Выдать на ${days(chosenDays || 0)}`}
+            {!busy && (varies || choosingTraffic) && volume ? ` · ${volume}` : null}
           </button>
         ) : null}
         <button type="button" className="btn-line hov" onClick={onClose} disabled={busy}>

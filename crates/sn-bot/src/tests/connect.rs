@@ -454,6 +454,81 @@ async fn кнопка_подключить_в_сообщении_о_готово
 }
 
 #[tokio::test]
+async fn главное_меню_после_активации_покупки_и_пробы_включается_отдельно() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4113, "ru", 1).await;
+    let default = ready(&bench, &person, "trial").await;
+    assert_eq!(default.flat(), [("Подписка", "subs")]);
+    let save = |button| ContentUpdate {
+        buttons: BTreeMap::from([("notify.btn.ready_menu".to_string(), button)]),
+        ..ContentUpdate::default()
+    };
+    let custom = Some(ButtonOverride {
+        text: Some("🏡 На главную".into()),
+        ..ButtonOverride::default()
+    });
+    bench
+        .services
+        .bot_content_ops()
+        .update_content(&save(custom), bench.admin)
+        .await
+        .unwrap();
+    let trial = ready_with(
+        &bench,
+        &person,
+        serde_json::json!({
+            "order_kind": "trial", "subscription_id": person.ids[0],
+        }),
+    )
+    .await;
+    assert_eq!(trial.flat(), [("Подписка", "subs"), ("🏡 На главную", "m")]);
+    ready_button(&bench, false).await;
+    let paid = ready(&bench, &person, "new").await;
+    assert_eq!(paid.rows.len(), 3);
+    assert_eq!(
+        paid.flat(),
+        [
+            ("Подключить", "https://sub.example.com/short41130"),
+            ("Подписка", "subs"),
+            ("🏡 На главную", "m"),
+        ]
+    );
+    let renewed = ready(&bench, &person, "renewal").await;
+    assert_eq!(renewed.flat(), [("Подписка", "subs")]);
+    let menu = tap(&bench, &person, "m").await;
+    let seen = bench.server.received_requests().await.unwrap().len();
+    handle_update(&bench.ctx, say(9_000 + seen as i64, &person.from, "/start")).await;
+    let start = last_shown(&bench, seen).await;
+    assert_eq!(menu.text, start.text);
+    assert_eq!(menu.flat(), start.flat());
+    let chat = person.from["id"].as_i64().unwrap();
+    let blocked = client_of(&bench.services, chat).await.unwrap();
+    let status = async |status: ClientStatus| {
+        let mut conn = bench.db.store.conn().await.unwrap();
+        conn.clients()
+            .set_status(blocked.id, status, None)
+            .await
+            .unwrap();
+    };
+    status(ClientStatus::Blocked).await;
+    let shown = ready(&bench, &person, "new").await;
+    assert_eq!(shown.target("🏡 На главную"), None, "{shown:?}");
+    status(ClientStatus::Active).await;
+    bench
+        .services
+        .bot_content_ops()
+        .update_content(&save(None), bench.admin)
+        .await
+        .unwrap();
+    let reset = ready(&bench, &person, "new").await;
+    assert_eq!(reset.rows.len(), 2);
+    assert_eq!(reset.target("🏡 На главную"), None);
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn экран_подключения_собирается_из_приложений() {
     let Some(bench) = bench().await else { return };
     public_site(&bench.services).await;

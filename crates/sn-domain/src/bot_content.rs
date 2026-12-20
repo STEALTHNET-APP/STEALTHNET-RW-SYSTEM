@@ -1801,14 +1801,14 @@ pub static CATALOG: &[Entry] = &[
         Buy,
         "Кнопка продления подписки из списка",
         "Продлить {tariff} · до {date}",
-        &[TARIFF, DATE],
+        SUB_LIST_VARS,
     ),
     button(
         "buy.btn.extend_item_open",
         Buy,
         "Кнопка продления без даты",
         "Продлить {tariff}",
-        &[TARIFF],
+        SUB_LIST_VARS,
     ),
     button(
         "buy.btn.new",
@@ -5077,6 +5077,12 @@ pub static CATALOG: &[Entry] = &[
         Notify,
         "Кнопка «Подключить» в сообщении «Подписка готова»",
         "Подключить",
+    ),
+    extra(
+        "notify.btn.ready_menu",
+        Notify,
+        "Кнопка «Главное меню» в сообщении «Подписка готова»",
+        "Главное меню",
     ),
     hideable(
         "notify.btn.buy_traffic",

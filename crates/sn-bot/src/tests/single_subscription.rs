@@ -385,11 +385,23 @@ async fn при_лимите_категории_бот_продлевает_её
     let cart = Session::load(&services, 705).await.unwrap().cart.unwrap();
     assert_eq!(cart.subscription_id, Some(first));
     let second = give(&db, client.id, &standard, 84).await;
+    super::content::put_setting(
+        &services,
+        sn_services::bot_content::CONTENT_KEY,
+        serde_json::json!({
+            "buttons": {"buy.btn.extend_item": {"text": "{status_emoji} #{sub_index} {plan}"}}
+        }),
+    )
+    .await;
     handle_update(&ctx, callback_update(4, 705, "buy:new")).await;
     let screen = last_text(&server).await;
     assert!(
         screen.contains("В категории «С обходом» новую подписку оформить нельзя."),
         "{screen}"
+    );
+    assert_eq!(
+        &last_labels(&server).await[..2],
+        ["✅ #1 Стандарт", "✅ #2 Стандарт"]
     );
     let buttons = last_buttons(&server).await;
     assert!(
@@ -517,6 +529,191 @@ async fn строки_и_кнопки_подписок_показывают_ср
             "❌ #3 🌐 Базовый (истекла)"
         ]
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn выбор_продления_показывает_статус_и_дату_по_своему_шаблону() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let plan = tariff_in(&db, "Пакеты", "Базовый").await;
+    set_multi(&services, true).await;
+    super::content::put_setting(&services, sn_services::bot_content::CONTENT_KEY, serde_json::json!({
+        "texts": {"sub.list_item": "Не показывать при продлении"},
+        "buttons": {
+            "buy.btn.extend_item": {"text": "{status_emoji} #{sub_index} {plan} · {remaining} · {date_full}"},
+            "buy.btn.extend_item_open": {"text": "{mark} {tariff}"},
+            "sub.btn.item": {"text": "Карточка {sub_index}"}
+        }
+    })).await;
+    handle_update(&ctx, text_update(1, 777, "/start")).await;
+    let client = client_of(&services, 777).await.unwrap();
+    let now = services.now();
+    let mut actions = Vec::new();
+    for (user, days) in [(1, Some(4)), (2, Some(-1)), (3, None)] {
+        let id = give_mirror(
+            &db,
+            client.id,
+            &plan,
+            user,
+            RemnaMirror {
+                status: Some(SubscriptionStatus::Active),
+                expire_at: days.map(|n| now + Duration::days(n)),
+                ..Default::default()
+            },
+        )
+        .await;
+        actions.push(format!("buy:{id}"));
+    }
+    handle_update(&ctx, callback_update(2, 777, "buy:renew")).await;
+    let date = |days| {
+        (now + Duration::days(days))
+            .with_timezone(&services.settings().remna_offset())
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    assert_eq!(
+        &last_labels(&server).await[..3],
+        [
+            format!("✅ #1 Базовый · 4 дн. · {}", date(4)),
+            format!("❌ #2 Базовый · истекла · {}", date(-1)),
+            "🟢 Базовый · 3".to_string(),
+        ]
+    );
+    assert_eq!(&last_buttons(&server).await[..3], actions);
+    assert!(!last_text(&server).await.contains("Не показывать"));
+    handle_update(&ctx, callback_update(3, 777, "subs")).await;
+    assert_eq!(last_labels(&server).await[0], "Карточка 1");
+    db.cleanup().await;
+}
+
+async fn renewal_before(
+    services: &Services,
+    c: &sn_services::bot_content::BotContent,
+    subscriptions: &[sn_domain::subscription::Subscription],
+    open: &str,
+) -> crate::telegram::Keyboard {
+    use crate::ui::Text;
+    let offset = services.settings().remna_offset();
+    let names = crate::handler::subscription_names(services, subscriptions).await;
+    let mut keyboard = crate::telegram::Keyboard::new();
+    for (sub, name) in subscriptions.iter().zip(names) {
+        let data = format!("{open}:{}", sub.id);
+        keyboard = keyboard.push(match sub.mirror.expire_at {
+            Some(at) => crate::ui::button(
+                c,
+                "buy.btn.extend_item",
+                &[
+                    ("tariff", Text(&name)),
+                    ("date", Text(&crate::text::day_month(at, offset))),
+                ],
+                data,
+            ),
+            None => crate::ui::button(
+                c,
+                "buy.btn.extend_item_open",
+                &[("tariff", Text(&name))],
+                data,
+            ),
+        });
+    }
+    keyboard
+}
+
+#[tokio::test]
+async fn кнопки_продления_с_прежними_шаблонами_как_раньше() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    let plan = tariff_in(&db, "Пакеты", "Базовый").await;
+    let other = tariff_in(&db, "Обычный", "Премиум").await;
+    set_multi(&services, true).await;
+    handle_update(&ctx, text_update(1, 779, "/start")).await;
+    let client = client_of(&services, 779).await.unwrap();
+    let now = services.now();
+    let mut actions = Vec::new();
+    for (user, tariff, days) in [
+        (21, &plan, Some(4)),
+        (22, &other, Some(-2)),
+        (23, &plan, None),
+        (24, &other, Some(40)),
+    ] {
+        let id = give_mirror(
+            &db,
+            client.id,
+            tariff,
+            user,
+            RemnaMirror {
+                status: Some(if days.is_some_and(|n| n < 0) {
+                    SubscriptionStatus::Expired
+                } else {
+                    SubscriptionStatus::Active
+                }),
+                expire_at: days.map(|n| now + Duration::days(n)),
+                ..Default::default()
+            },
+        )
+        .await;
+        actions.push(format!("buy:{id}"));
+    }
+    let held = crate::handler::live(
+        services
+            .subscriptions()
+            .list_for_client(client.id)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(held.len(), 4);
+    let day = |days| {
+        crate::text::day_month(
+            now + Duration::days(days),
+            services.settings().remna_offset(),
+        )
+    };
+    for (content, labels) in [
+        (
+            serde_json::json!({}),
+            [
+                format!("Продлить Базовый · 1 · до {}", day(4)),
+                format!("Продлить Премиум · 2 · до {}", day(-2)),
+                "Продлить Базовый · 3".to_string(),
+                format!("Продлить Премиум · 4 · до {}", day(40)),
+            ],
+        ),
+        (
+            serde_json::json!({
+                "texts": {"sub.list_item": "{sub_index}. {plan}"},
+                "buttons": {
+                    "buy.btn.extend_item": {"text": "{tariff} до {date}", "style": "success"},
+                    "buy.btn.extend_item_open": {"text": "Ещё {tariff}"},
+                }
+            }),
+            [
+                format!("Базовый · 1 до {}", day(4)),
+                format!("Премиум · 2 до {}", day(-2)),
+                "Ещё Базовый · 3".to_string(),
+                format!("Премиум · 4 до {}", day(40)),
+            ],
+        ),
+    ] {
+        super::content::put_setting(&services, sn_services::bot_content::CONTENT_KEY, content)
+            .await;
+        let c = services.bot_content_in(sn_domain::client::Locale::Ru);
+        for open in ["buy".to_string(), format!("tb:{}", plan.id)] {
+            assert_eq!(
+                crate::sub_list::renewal(&services, &c, &held, &open).await,
+                renewal_before(&services, &c, &held, &open).await,
+                "{open}"
+            );
+        }
+        handle_update(&ctx, callback_update(2, 779, "buy:renew")).await;
+        assert_eq!(&last_labels(&server).await[..4], labels);
+        assert_eq!(&last_buttons(&server).await[..4], actions);
+        assert_eq!(last_buttons(&server).await[4], "buy:new");
+        let text = last_text(&server).await;
+        assert!(!text.contains("1. Базовый"), "{text}");
+    }
     db.cleanup().await;
 }
 

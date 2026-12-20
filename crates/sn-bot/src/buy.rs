@@ -83,29 +83,7 @@ async fn renewal_list(
     multi: bool,
     asked: bool,
 ) -> Screen {
-    let offset = services.settings().remna_offset();
-    let names = subscription_names(services, subscriptions).await;
-    let mut keyboard = Keyboard::new();
-    for (sub, name) in subscriptions.iter().zip(names) {
-        let data = format!("buy:{}", sub.id);
-        keyboard = keyboard.push(match sub.mirror.expire_at {
-            Some(at) => ui::button(
-                c,
-                "buy.btn.extend_item",
-                &[
-                    ("tariff", Text(&name)),
-                    ("date", Text(&text::day_month(at, offset))),
-                ],
-                data,
-            ),
-            None => ui::button(
-                c,
-                "buy.btn.extend_item_open",
-                &[("tariff", Text(&name))],
-                data,
-            ),
-        });
-    }
+    let mut keyboard = crate::sub_list::renewal(services, c, subscriptions, "buy").await;
     if multi && !asked {
         keyboard = keyboard.push(ui::button(c, "buy.btn.new", &[], "buy:new"));
     }
@@ -880,29 +858,8 @@ async fn category_choice(
     tariff_id: TariffId,
     back: Option<String>,
 ) -> Screen {
-    let offset = services.settings().remna_offset();
-    let names = subscription_names(services, &full.held).await;
-    let mut keyboard = Keyboard::new();
-    for (sub, name) in full.held.iter().zip(names) {
-        let data = format!("tb:{tariff_id}:{}", sub.id);
-        keyboard = keyboard.push(match sub.mirror.expire_at {
-            Some(at) => ui::button(
-                c,
-                "buy.btn.extend_item",
-                &[
-                    ("tariff", Text(&name)),
-                    ("date", Text(&text::day_month(at, offset))),
-                ],
-                data,
-            ),
-            None => ui::button(
-                c,
-                "buy.btn.extend_item_open",
-                &[("tariff", Text(&name))],
-                data,
-            ),
-        });
-    }
+    let keyboard =
+        crate::sub_list::renewal(services, c, &full.held, &format!("tb:{tariff_id}")).await;
     Screen::new(ui::text(
         c,
         "buy.category_choose",

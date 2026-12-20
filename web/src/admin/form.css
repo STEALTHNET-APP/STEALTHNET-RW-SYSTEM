@@ -251,3 +251,30 @@ select.field {
   align-items: center;
   gap: 10px;
 }
+
+.segs.grant-packages button,
+.segs.grant-traffic button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 36px;
+  padding: 7px 10px;
+}
+
+.segs.grant-packages strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+}
+
+.grant-actions .btn-main {
+  height: auto;
+  min-height: 44px;
+  padding: 10px 14px;
+}
+
+@media (max-width: 540px) {
+  .grant-packages button:last-child,
+  .grant-actions button {
+    flex-basis: 100%;
+  }
+}

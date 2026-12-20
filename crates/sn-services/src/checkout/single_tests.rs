@@ -334,6 +334,7 @@ async fn две_выдачи_админом_до_выдачи_первой_да�
     let client_id = client(&kit.services, 317).await;
     let tariff = standard(&kit.services).await;
     let request = GrantRequest {
+        custom_traffic: None,
         tariff_id: tariff.id,
         period_id: Some(tariff.periods[0].id),
         days: None,

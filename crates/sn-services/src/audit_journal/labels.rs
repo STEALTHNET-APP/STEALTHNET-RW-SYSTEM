@@ -2898,6 +2898,7 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "hourly",
         "Новых нарушителей за час, не больше",
     ),
+    ("client.grant", "traffic_limit_bytes", "Лимит трафика"),
 ];
 
 const NUMBERED: &[(&str, &str)] = &[
