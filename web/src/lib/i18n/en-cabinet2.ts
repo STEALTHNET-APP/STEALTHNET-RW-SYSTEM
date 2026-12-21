@@ -1,4 +1,6 @@
 export const CABINET2: Record<string, string> = {
+  'Открываем раздел…': 'Opening…',
+  'Раздел не открылся': 'Couldn\'t open this section',
   'Вход не подтвердился': 'Sign-in wasn\'t confirmed',
   'Вход через Telegram пока не настроен. Попробуйте позже или войдите по почте.': 'Telegram sign-in isn\'t set up yet. Try again later or sign in with email.',
   'Вход не начался': 'Couldn\'t start sign-in',

@@ -67,6 +67,10 @@ function launch(): Launch {
   }
 }
 
+export function launchParams(): Launch {
+  return launch();
+}
+
 function startSpare(params: Launch): WebApp | null {
   const proxy = window.TelegramWebviewProxy;
   if (!proxy) {

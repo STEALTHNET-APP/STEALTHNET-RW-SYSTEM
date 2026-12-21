@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, ApiError, CONSENT_EVENT } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
+import { extIcon, extPath, useExtButtons } from '../lib/extModules';
 import { avatarColor } from '../lib/format';
 import { Icon, type IconName } from '../lib/icons';
 import { applyLang, guessLang, msg, NATIVE, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
@@ -18,6 +19,7 @@ import { clientMoney } from './clientMoney';
 import { AddonsPage } from './Addons';
 import { ConsentGate } from './Consent';
 import { DevicesPage } from './Devices';
+import { ExtModulePage } from './ExtModule';
 import { FriendsPage } from './Friends';
 import { GiftsPage } from './Gifts';
 import { HelpPage } from './Help';
@@ -253,6 +255,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
             <Route path="friends" element={<FriendsPage />} />
             <Route path="gifts" element={<GiftsPage />} />
             <Route path="roulette" element={<RoulettePage />} />
+            <Route path="m/:module" element={<ExtModulePage />} />
             <Route path="carryover" element={<CarryoverPage />} />
             <Route path="help" element={<HelpPage />} />
             <Route path="help/:id" element={<HelpPage />} />
@@ -334,7 +337,10 @@ function useTabs() {
   const roulette = useProbe('/api/client/m/roulette/state', knowRoulette, rememberRoulette, rouletteReady);
   const help = supportScreen(site) || supportLink(site) !== null;
   const shown: Record<string, boolean> = { friends: referral === true, gifts: gifts === true, roulette: roulette === true, help };
-  return TABS.filter((t) => shown[t.key] ?? true);
+  const own = useExtButtons().map((item): Tab => ({ key: `m/${item.module}`, label: item.button, to: extPath('/cabinet', item.module), icon: extIcon(item.icon) }));
+  const tabs = TABS.filter((t) => shown[t.key] ?? true);
+  const at = tabs.findIndex((t) => t.key === 'help');
+  return at < 0 ? [...tabs, ...own] : [...tabs.slice(0, at), ...own, ...tabs.slice(at)];
 }
 
 function useAnswered(): number {
@@ -359,6 +365,9 @@ function TabLabel({ tab, answered }: { tab: Tab; answered: number }) {
 }
 
 function currentTab(path: string): string {
+  if (path.startsWith('/cabinet/m/')) {
+    return path.slice('/cabinet/'.length);
+  }
   if (path.startsWith('/cabinet/security')) {
     return 'security';
   }

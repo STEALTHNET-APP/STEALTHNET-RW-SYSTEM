@@ -21,7 +21,7 @@ const OPTIONS_MAX: usize = 50;
 pub const TEXT_MAX: usize = 300;
 pub const LARGE_TEXT_MAX: usize = 4000;
 const RESERVED_IDS: [&str; 5] = ["me", "install", "ext", "packages", "install-info"];
-const TOP_FIELDS: [&str; 15] = [
+const TOP_FIELDS: [&str; 16] = [
     "format",
     "id",
     "name",
@@ -35,12 +35,15 @@ const TOP_FIELDS: [&str; 15] = [
     "page",
     "client_card",
     "bot",
+    "cabinet",
     "settings",
     "run",
 ];
 const PAGE_FIELDS: [&str; 4] = ["url", "path", "title", "permission"];
 const CARD_FIELDS: [&str; 3] = ["path", "title", "permission"];
 const BOT_FIELDS: [&str; 2] = ["button", "path"];
+const CABINET_FIELDS: [&str; 3] = ["button", "path", "icon"];
+pub const CABINET_ICONS: [&str; 6] = ["blocks", "gift", "moon", "star", "trophy", "wheel"];
 pub const BUTTON_MAX: usize = 32;
 const RUN_FIELDS: [&str; 9] = [
     "port",
@@ -310,6 +313,13 @@ pub struct BotEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CabinetEntry {
+    pub button: String,
+    pub path: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Volume {
     pub name: String,
     pub path: String,
@@ -410,6 +420,8 @@ pub struct Manifest {
     pub client_card: Option<ClientCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<BotEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cabinet: Option<CabinetEntry>,
     pub settings: Vec<Field>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
@@ -887,6 +899,58 @@ fn bot_entry(
     Some(BotEntry {
         button: button?,
         path: path?,
+    })
+}
+
+fn cabinet_entry(
+    map: &Map<String, Value>,
+    kind: Kind,
+    granted: &[Permission],
+    problems: &mut Problems,
+) -> Option<CabinetEntry> {
+    let cabinet = package_only(map, "cabinet", kind, "Кнопка в кабинете", problems)?;
+    unknown(&cabinet, &CABINET_FIELDS, "cabinet", problems);
+    let button = text(
+        &cabinet,
+        "button",
+        "cabinet.button",
+        BUTTON_MAX,
+        true,
+        problems,
+    )
+    .filter(|button| {
+        let ok = !button.contains('\n');
+        if !ok {
+            problems.add("cabinet.button", "надпись на кнопке — одна строка");
+        }
+        ok
+    });
+    let path = inner_path(&cabinet, "path", "cabinet.path", true, problems);
+    let icon = match cabinet.get("icon") {
+        None => Some(CABINET_ICONS[0]),
+        Some(value) => {
+            let known = value
+                .as_str()
+                .and_then(|raw| CABINET_ICONS.into_iter().find(|icon| *icon == raw));
+            if known.is_none() {
+                problems.add(
+                    "cabinet.icon",
+                    format!("значок — один из: {}", CABINET_ICONS.join(", ")),
+                );
+            }
+            known
+        }
+    };
+    if !granted.contains(&Permission::ClientsRead) {
+        problems.add(
+            "cabinet",
+            "кнопка в кабинете передаёт модулю номер клиента и его Telegram ID: добавьте \"clients_read\" в permissions",
+        );
+    }
+    Some(CabinetEntry {
+        button: button?,
+        path: path?,
+        icon: icon?.to_string(),
     })
 }
 
@@ -1538,6 +1602,7 @@ pub fn parse_as(source: &str, kind: Kind) -> Result<Manifest, Vec<Problem>> {
         &mut problems,
     );
     let bot = bot_entry(&map, kind, &permissions, &mut problems);
+    let cabinet = cabinet_entry(&map, kind, &permissions, &mut problems);
     let settings = settings(&map, &mut problems);
     let run = run(&map, kind, &mut problems);
     if kind == Kind::Package
@@ -1567,6 +1632,7 @@ pub fn parse_as(source: &str, kind: Kind) -> Result<Manifest, Vec<Problem>> {
             page,
             client_card,
             bot,
+            cabinet,
             settings,
             run,
         }),

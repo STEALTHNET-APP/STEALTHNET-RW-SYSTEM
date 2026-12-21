@@ -56,6 +56,12 @@ async fn game_module(
             .to_string(),
         )
             .into_response(),
+        "/cabinet/open" => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            json!({ "url": "https://game.example/app/#launch=abc" }).to_string(),
+        )
+            .into_response(),
         _ => (StatusCode::OK, "раздел модуля").into_response(),
     }
 }
@@ -86,6 +92,7 @@ fn manifest_with(port: u16, rights: &[&str]) -> Value {
         "page": { "path": "/", "title": "Бонус-игра", "permission": "marketing" },
         "client_card": { "path": "/card", "title": "Бонус-игра" },
         "bot": { "button": "🎮 Игра", "path": "/bot/screen" },
+        "cabinet": { "button": "Игра", "path": "/cabinet/open", "icon": "trophy" },
         "run": {
             "port": port,
             "health_path": "/healthz",
@@ -771,5 +778,84 @@ async fn экран_бота_от_модуля_подписан_и_провер�
         .await;
     assert_eq!(missing, Err(ScreenFailure::Missing));
     drop(installed);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кнопка_модуля_в_кабинете_выдаёт_личную_ссылку() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let (port, seen) = spawn_game().await;
+    let _installed = install_game(&h, &owner, port).await;
+    let client = h.client(5_093_118_423).await;
+    let token = h.client_token(client).await;
+    let ask = async |method: Method, path: &str, site: &str| {
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header(
+                header::COOKIE,
+                format!("{}={token}", crate::extract::CLIENT_COOKIE),
+            )
+            .header("sec-fetch-site", site);
+        let body = if method == Method::POST {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from("{}")
+        } else {
+            Body::empty()
+        };
+        let response = router(h.state.clone())
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, body_json(response).await)
+    };
+    let list = "/api/client/modules";
+    let open = "/api/client/modules/game/open";
+    let (status, body) = ask(Method::GET, list, "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "items": [{ "module": "game", "button": "Игра", "icon": "trophy" }] })
+    );
+    let (status, body) = ask(Method::POST, open, "same-origin").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "url": "https://game.example/app/#launch=abc" })
+    );
+    let (line, sent, raw) = seen.last();
+    assert_eq!(line, "POST /cabinet/open");
+    assert!(sent.get("webhook-signature").is_some());
+    let raw: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(raw["type"], "cabinet_open");
+    assert_eq!(raw["module"], "game");
+    assert_eq!(raw["data"]["client_id"], client.0);
+    assert_eq!(raw["data"]["telegram_id"], 5_093_118_423_i64);
+    assert!(raw["data"]["place"].is_string());
+    let (status, body) = ask(Method::POST, open, "cross-site").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = ask(
+        Method::POST,
+        "/api/client/modules/nothing/open",
+        "same-origin",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "ext_modules.missing");
+    let (status, body) = h
+        .write(
+            Method::PATCH,
+            "/api/admin/ext-modules/game",
+            &owner,
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = ask(Method::GET, list, "same-origin").await;
+    assert_eq!(body, json!({ "items": [] }));
+    let (status, _) = ask(Method::POST, open, "same-origin").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     h.db.cleanup().await;
 }

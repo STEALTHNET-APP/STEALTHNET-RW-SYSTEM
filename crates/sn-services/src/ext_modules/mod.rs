@@ -1,6 +1,7 @@
 pub mod address;
 pub mod alerts;
 pub mod bot;
+pub mod cabinet;
 pub mod cards;
 pub mod delivery;
 pub mod inbound;
@@ -127,6 +128,11 @@ pub struct BotView {
     pub button: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CabinetView {
+    pub button: String,
+}
+
 pub const INBOUND_PREFIX: &str = "/api/ext/";
 
 pub fn inbound_address(module: &str) -> String {
@@ -144,6 +150,12 @@ fn client_card_view(manifest: &Manifest) -> Option<ClientCardView> {
 fn bot_view(manifest: &Manifest) -> Option<BotView> {
     manifest.bot.as_ref().map(|bot| BotView {
         button: bot.button.clone(),
+    })
+}
+
+fn cabinet_view(manifest: &Manifest) -> Option<CabinetView> {
+    manifest.cabinet.as_ref().map(|cabinet| CabinetView {
+        button: cabinet.button.clone(),
     })
 }
 
@@ -289,6 +301,7 @@ pub struct Preview {
     pub page: Option<PageView>,
     pub client_card: Option<ClientCardView>,
     pub bot: Option<BotView>,
+    pub cabinet: Option<CabinetView>,
     pub inbound: Option<String>,
     pub settings: Vec<String>,
     pub events: Vec<EventView>,
@@ -372,6 +385,7 @@ pub struct Card {
     pub page: Option<PageView>,
     pub client_card: Option<ClientCardView>,
     pub bot: Option<BotView>,
+    pub cabinet: Option<CabinetView>,
     pub inbound: Option<String>,
     pub has_settings: bool,
     pub key: KeyInfo,
@@ -685,6 +699,7 @@ pub(crate) fn build_preview(manifest: Manifest, existing: Option<&ModuleRow>) ->
         page: page_view(&manifest),
         client_card: client_card_view(&manifest),
         bot: bot_view(&manifest),
+        cabinet: cabinet_view(&manifest),
         inbound: inbound_view(&manifest),
         settings: manifest.settings.iter().map(|f| f.label.clone()).collect(),
         installed: existing.map(|row| InstalledVersion {
@@ -1147,6 +1162,7 @@ impl<'a> ExtModulesOps<'a> {
             page: page_view(&row.manifest),
             client_card: client_card_view(&row.manifest),
             bot: bot_view(&row.manifest),
+            cabinet: cabinet_view(&row.manifest),
             inbound: inbound_view(&row.manifest),
             has_settings: !row.manifest.settings.is_empty(),
             key,

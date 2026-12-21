@@ -19,6 +19,8 @@ use sn_services::checkout::{
     CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, ItemCheckoutRequest,
     ItemQuoteView, ItemRequest,
 };
+use sn_services::ext_modules::bot::{ScreenFailure, describe};
+use sn_services::ext_modules::cabinet::Place;
 use sn_services::login::TelegramLoginStatus;
 use sn_services::purchase_steps::PurchaseStep;
 use sn_services::signup::{Arrival, Registration, SignupStart};
@@ -73,6 +75,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/subscriptions/{id}/reissue", post(reissue))
         .route("/subscriptions/{id}/app-link", post(app_link))
+        .route("/modules", get(module_buttons))
+        .route("/modules/{id}/open", post(open_module))
         .route("/faq", get(faq))
         .route("/support/unread", get(support_unread))
         .route("/support/tickets", get(tickets).post(open_ticket))
@@ -1286,6 +1290,54 @@ async fn reissue(
         body["happ_link"] = link.into();
     }
     Ok(Json(body))
+}
+
+async fn module_buttons(
+    client: CurrentClient,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let items = if client.0.full_access {
+        state.services.ext_modules().cabinet_buttons().await?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(serde_json::json!({ "items": items })))
+}
+
+async fn open_module(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(module): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    let id = client.0.client_id;
+    let card = state.services.clients().card(id).await?;
+    let place = match client.channel() {
+        ClientChannel::Miniapp => Place::Miniapp,
+        _ => Place::Cabinet,
+    };
+    let locale = state.services.locale_of(card.client.locale);
+    match state
+        .services
+        .ext_modules()
+        .cabinet_open(&module, id, locale, place)
+        .await
+    {
+        Ok(url) => Ok(Json(serde_json::json!({ "url": url }))),
+        Err(ScreenFailure::Missing) => Err(ApiError::new(
+            axum::http::StatusCode::NOT_FOUND,
+            "ext_modules.missing",
+            "Этого раздела больше нет. Обновите страницу",
+        )),
+        Err(failure) => {
+            tracing::warn!(module = module.as_str(), why = %describe(&failure), "раздел внешнего модуля не открылся из кабинета");
+            Err(ApiError::new(
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "ext_modules.unavailable",
+                "Раздел сейчас недоступен. Попробуйте через минуту",
+            ))
+        }
+    }
 }
 
 async fn support_unread(

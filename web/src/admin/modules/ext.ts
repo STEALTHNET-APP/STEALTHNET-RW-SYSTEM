@@ -43,6 +43,7 @@ export type ExtCard = {
   page: ExtPage | null;
   client_card?: ExtClientCard | null;
   bot?: ExtBot | null;
+  cabinet?: ExtBot | null;
   inbound?: string | null;
   has_settings: boolean;
   key: { prefix: string | null; state: KeyState; owner: string | null; last_used_at: string | null };
@@ -70,6 +71,7 @@ export type Preview = {
   page: ExtPage | null;
   client_card?: ExtClientCard | null;
   bot?: ExtBot | null;
+  cabinet?: ExtBot | null;
   inbound?: string | null;
   settings: string[];
   events: ExtEvent[];

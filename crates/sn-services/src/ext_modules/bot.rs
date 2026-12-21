@@ -1,3 +1,4 @@
+use super::manifest::Manifest;
 use super::{ExtModulesOps, address, runtime, secret_key, signing, store};
 use crate::error::ServiceResult;
 use crate::settings::read_secret;
@@ -73,11 +74,11 @@ struct RawScreen {
     buttons: Vec<Vec<RawButton>>,
 }
 
-fn invalid(message: impl Into<String>) -> ScreenFailure {
+pub(super) fn invalid(message: impl Into<String>) -> ScreenFailure {
     ScreenFailure::Invalid(message.into())
 }
 
-fn https(raw: &str) -> Option<String> {
+pub(super) fn https(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw.trim()).ok()?;
     (url.scheme() == "https"
         && url.has_host()
@@ -171,6 +172,28 @@ impl ExtModulesOps<'_> {
         module: &str,
         request: ScreenRequest<'_>,
     ) -> Result<ModuleScreen, ScreenFailure> {
+        let data = json!({
+            "client_id": request.client_id,
+            "telegram_id": request.telegram_id,
+            "locale": request.locale,
+            "first_name": request.first_name,
+        });
+        let body = self
+            .ask_module(module, SCREEN_KIND, "scr", data, |manifest| {
+                manifest.bot.as_ref().map(|bot| bot.path.as_str())
+            })
+            .await?;
+        parse_screen(&body)
+    }
+
+    pub(super) async fn ask_module(
+        &self,
+        module: &str,
+        kind: &str,
+        prefix: &str,
+        data: Value,
+        path: impl Fn(&Manifest) -> Option<&str>,
+    ) -> Result<Vec<u8>, ScreenFailure> {
         if !runtime::valid_module(module) {
             return Err(ScreenFailure::Missing);
         }
@@ -187,7 +210,7 @@ impl ExtModulesOps<'_> {
             .map_err(unreachable)?
             .filter(|row| row.enabled && row.managed)
             .ok_or(ScreenFailure::Missing)?;
-        let (Some(bot), Some(run)) = (row.manifest.bot.as_ref(), row.manifest.run.as_ref()) else {
+        let (Some(path), Some(run)) = (path(&row.manifest), row.manifest.run.as_ref()) else {
             return Err(ScreenFailure::Missing);
         };
         let key = read_secret(&mut conn, self.services.secrets(), &secret_key(module))
@@ -203,21 +226,16 @@ impl ExtModulesOps<'_> {
             self.services.update_config().as_deref(),
             module,
             run.port,
-            &bot.path,
+            path,
         );
         let now = self.services.now();
-        let id = format!("scr_{}", signing::nonce());
+        let id = format!("{prefix}_{}", signing::nonce());
         let body = serde_json::to_vec(&json!({
             "id": id,
-            "type": SCREEN_KIND,
+            "type": kind,
             "module": module,
             "occurred_at": now,
-            "data": {
-                "client_id": request.client_id,
-                "telegram_id": request.telegram_id,
-                "locale": request.locale,
-                "first_name": request.first_name,
-            },
+            "data": data,
         }))
         .unwrap_or_default();
         let signature = signing::signature(&key, &id, now.timestamp(), &body)
@@ -258,7 +276,7 @@ impl ExtModulesOps<'_> {
             }
             buffer.extend_from_slice(&chunk);
         }
-        parse_screen(&buffer)
+        Ok(buffer)
     }
 }
 

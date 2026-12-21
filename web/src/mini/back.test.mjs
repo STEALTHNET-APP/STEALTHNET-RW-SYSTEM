@@ -24,6 +24,7 @@ test('с вложенного экрана назад ведёт на родит
   assert.equal(backTarget('/app/profile/email'), '/app/profile');
   assert.equal(backTarget('/app/support/12'), '/app/support');
   assert.equal(backTarget('/app/support/12/'), '/app/support');
+  assert.equal(backTarget('/app/m/game'), '/app');
 });
 
 test('с выбора тарифа назад ведёт к вопросу, а с вопроса на главную', () => {

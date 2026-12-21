@@ -592,6 +592,8 @@ fn раздел_карточки_кнопка_бота_и_входящий_пу�
     manifest["permissions"] = serde_json::json!(["clients_read", "clients_write"]);
     manifest["client_card"] = serde_json::json!({ "path": "/card", "title": "Бонус-игра" });
     manifest["bot"] = serde_json::json!({ "button": "🎮 Игра", "path": "/bot/screen" });
+    manifest["cabinet"] =
+        serde_json::json!({ "button": "Игра", "path": "/cabinet/open", "icon": "trophy" });
     manifest["run"]["inbound_path"] = serde_json::json!("/in");
     let parsed = parse_package(&manifest.to_string()).unwrap();
     let card = parsed.client_card.clone().unwrap();
@@ -601,6 +603,10 @@ fn раздел_карточки_кнопка_бота_и_входящий_пу�
     let bot = parsed.bot.clone().unwrap();
     assert_eq!(bot.button, "🎮 Игра");
     assert_eq!(bot.path, "/bot/screen");
+    let cabinet = parsed.cabinet.clone().unwrap();
+    assert_eq!(cabinet.button, "Игра");
+    assert_eq!(cabinet.path, "/cabinet/open");
+    assert_eq!(cabinet.icon, "trophy");
     assert_eq!(
         parsed.run.as_ref().unwrap().inbound_path.as_deref(),
         Some("/in")
@@ -611,10 +617,21 @@ fn раздел_карточки_кнопка_бота_и_входящий_пу�
     let mut old = serde_json::to_value(&parsed).unwrap();
     old.as_object_mut().unwrap().remove("client_card");
     old.as_object_mut().unwrap().remove("bot");
+    old.as_object_mut().unwrap().remove("cabinet");
     old["run"].as_object_mut().unwrap().remove("inbound_path");
     let old: crate::ext_modules::manifest::Manifest = serde_json::from_value(old).unwrap();
-    assert!(old.client_card.is_none() && old.bot.is_none());
+    assert!(old.client_card.is_none() && old.bot.is_none() && old.cabinet.is_none());
     let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "cabinet",
+            serde_json::json!({ "button": "Игра", "path": "/open", "icon": "skull" }),
+            "cabinet.icon: значок — один из: blocks, gift, moon, star, trophy, wheel",
+        ),
+        (
+            "cabinet",
+            serde_json::json!({ "button": "Игра", "path": "open" }),
+            "cabinet.path: путь внутри модуля начинается с /",
+        ),
         (
             "client_card",
             serde_json::json!({ "path": "card" }),

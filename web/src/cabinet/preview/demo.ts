@@ -414,6 +414,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState, asks = false
     [/^\/api\/client\/m\/gifts\/mine$/, () => mine],
     [/^\/api\/client\/m\/roulette\/state$/, () => roulette],
     [/^\/api\/client\/m\/roulette\/spin$/, () => spinNow()],
+    [/^\/api\/client\/modules$/, () => ({ items: [] })],
     [/^\/api\/client\/faq$/, () => ({ items: [{ question: names.question, answer: names.reply }] })],
     [/^\/api\/client\/support\/unread$/, () => ({ tickets: 1 })],
     [/^\/api\/client\/support\/tickets$/, () => (state === 'new' ? [] : [ticket])],

@@ -395,6 +395,15 @@ function DetailRows({ preview }: { preview: PackagePreview }) {
           </span>
         </div>
       ) : null}
+      {preview.cabinet ? (
+        <div className="row">
+          <span className="rl">Кнопка в кабинете</span>
+          <span className="rc">
+            <span>«{preview.cabinet.button}»</span>
+            <span className="cap">На сайте и в мини-приложении. Открывает страницу модуля, ему уходят номер клиента и Telegram ID.</span>
+          </span>
+        </div>
+      ) : null}
       <div className="row">
         <span className="rl">События</span>
         <EventList events={preview.events} empty={noEventsNote(run)} />

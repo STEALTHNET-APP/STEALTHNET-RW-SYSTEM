@@ -37,6 +37,7 @@ import { MiniPromo } from './MiniPromo';
 import { MiniEmail, MiniLanguage, MiniPassword, MiniTotp } from './MiniAccount';
 import { MiniTopUp } from './MiniTopUp';
 import { MiniTrial } from './MiniTrial';
+import { MiniExtModule } from './MiniExtModule';
 import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
 import { MiniCarryover } from './MiniCarryover';
@@ -467,6 +468,7 @@ export function MiniApp() {
           <Route path="gifts" element={<MiniGifts />} />
           <Route path="promo" element={<MiniPromo />} />
           <Route path="roulette" element={<MiniRoulette />} />
+          <Route path="m/:module" element={<MiniExtModule />} />
           <Route path="withdraw" element={<MiniWithdraw />} />
           <Route path="carryover" element={<MiniCarryover />} />
           <Route path="support" element={<MiniSupport />} />

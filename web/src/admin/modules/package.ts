@@ -258,6 +258,9 @@ export function plainSummary(preview: PackagePreview): string {
   if (preview.bot) {
     parts.push(`В главном меню бота появится кнопка «${preview.bot.button}».`);
   }
+  if (preview.cabinet) {
+    parts.push(`В кабинете на сайте и в мини-приложении появится кнопка «${preview.cabinet.button}».`);
+  }
   if (preview.inbound) {
     parts.push('Модуль принимает запросы сторонних сервисов через адрес панели.');
   }

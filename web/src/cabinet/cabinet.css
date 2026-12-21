@@ -103,6 +103,10 @@
   padding: 0 10px;
 }
 
+:where(.cb-head-in:has(.cb-tab:nth-child(8))) .cb-tab {
+  padding: 0 8px;
+}
+
 .cb-tab[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--ink);

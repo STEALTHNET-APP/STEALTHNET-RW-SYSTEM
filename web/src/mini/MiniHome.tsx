@@ -33,6 +33,7 @@ import {
 import { homeNoteOf } from './homeNote';
 import { EMPTY_TEXTS } from './labels';
 import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
+import { useExtRows } from './MiniExtModule';
 import { actionLabel, Row, rowLabel, supportTarget, trialText, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
 import { MiniAutorenew } from './MiniAutorenew';
@@ -447,7 +448,8 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
 
 function Sections({ block, extras }: { block: SectionsBlock; extras: Extras }) {
   const { subs } = useMini();
-  const rows = useRows(extras, audienceOf(subs))(block.items ?? []);
+  const own = useRows(extras, audienceOf(subs))(block.items ?? []);
+  const rows = [...own, ...useExtRows()];
   if (rows.length === 0) {
     return null;
   }
