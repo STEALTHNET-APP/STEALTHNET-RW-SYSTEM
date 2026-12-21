@@ -148,6 +148,7 @@ mod tribute;
 mod username_template;
 mod utm;
 mod wata;
+mod withdrawals_right;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const PASSWORD: &str = "очень-надёжный-пароль";

@@ -190,7 +190,7 @@ function GiftReferrers({ referrers }: { referrers: Referrer[] }) {
 function ReferralDesk() {
   const { can } = useSession();
   const data = useReferral();
-  const ready = data.allowed && !data.off;
+  const ready = data.full && !data.off;
   const reload = () => void data.reload();
   const terms = useTerms(ready, reload);
   const gift = (terms.terms?.model ?? data.summary?.model) === 'gift';
@@ -207,7 +207,7 @@ function ReferralDesk() {
   const [adding, setAdding] = useState(false);
 
   if (!data.allowed) {
-    return <NoAccess title="Рефералы" text="Раздел доступен администраторам с правом «Деньги»." />;
+    return <NoAccess title="Рефералы" text="Раздел доступен администраторам с правом «Деньги» или «Заявки на вывод»." />;
   }
 
   const open = (w: Withdrawal, verdict: Verdict) => {
@@ -276,9 +276,11 @@ function ReferralDesk() {
               Сеть
             </Link>
           ) : null}
-          <Link to="/admin/modules/referral" className="btn-line hov pr-link">
-            Настроить
-          </Link>
+          {data.full ? (
+            <Link to="/admin/modules/referral" className="btn-line hov pr-link">
+              Настроить
+            </Link>
+          ) : null}
         </span>
       </div>
 
@@ -292,9 +294,13 @@ function ReferralDesk() {
         </p>
       ) : null}
 
-      <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+      {data.full ? (
+        <>
+          <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} />
 
-      <NoticesCard gift={gift} />
+          <NoticesCard gift={gift} />
+        </>
+      ) : null}
 
       {gifts ? <GiftsCard data={rewards} counts={given} /> : null}
 
@@ -482,7 +488,7 @@ function ReferralDesk() {
         ) : null}
       </section>
 
-      <section className="card pr-list" aria-labelledby="rf-r-h">
+      <section className="card pr-list" aria-labelledby="rf-r-h" hidden={!data.full}>
         <div className="pr-top rf-people">
           <h2 id="rf-r-h" className="section-title">
             Участники программы

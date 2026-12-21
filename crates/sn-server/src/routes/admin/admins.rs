@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admins/{id}/clients-export", post(set_clients_export))
         .route("/admins/{id}/discounts", post(set_discounts))
         .route("/admins/{id}/balance", post(set_balance))
+        .route("/admins/{id}/withdrawals", post(set_withdrawals))
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,6 +258,23 @@ async fn set_balance(
             .services
             .admins()
             .set_balance(admin.0.admin_id, AdminId(id), body.on)
+            .await?,
+    ))
+}
+
+async fn set_withdrawals(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<GrantBody>,
+) -> ApiResult<Json<AdminView>> {
+    admin.require(Permission::Admins)?;
+    admin.require_session()?;
+    Ok(Json(
+        state
+            .services
+            .admins()
+            .set_withdrawals(admin.0.admin_id, AdminId(id), body.on)
             .await?,
     ))
 }

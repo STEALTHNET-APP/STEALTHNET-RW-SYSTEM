@@ -192,7 +192,8 @@ function disabledModule(err: unknown): boolean {
 
 export function useReferral() {
   const { can, me } = useSession();
-  const allowed = can('money');
+  const allowed = can('withdrawals');
+  const full = can('money');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [queue, setQueue] = useState<Withdrawal[] | null>(null);
   const [queueNext, setQueueNext] = useState<number | null>(null);
@@ -247,9 +248,11 @@ export function useReferral() {
       return;
     }
     void loadQueue();
-    void loadSummary();
-    void loadReferrers();
-  }, [allowed, loadQueue, loadSummary, loadReferrers]);
+    if (full) {
+      void loadSummary();
+      void loadReferrers();
+    }
+  }, [allowed, full, loadQueue, loadSummary, loadReferrers]);
 
   useEffect(() => {
     if (!allowed) {
@@ -307,8 +310,10 @@ export function useReferral() {
     if (filter === 'decided' || filter === decided.status) {
       setHistory((list) => (list ? [decided, ...list.filter((x) => x.id !== w.id)] : list));
     }
-    void loadSummary();
-    void loadReferrers();
+    if (full) {
+      void loadSummary();
+      void loadReferrers();
+    }
     return decided;
   };
 
@@ -322,7 +327,7 @@ export function useReferral() {
   };
 
   const reloadQueue = async () => {
-    await Promise.all([loadQueue(), loadSummary()]);
+    await Promise.all(full ? [loadQueue(), loadSummary()] : [loadQueue()]);
   };
 
   const reload = useCallback(async () => {
@@ -331,6 +336,7 @@ export function useReferral() {
 
   return {
     allowed,
+    full,
     summary,
     queue,
     queueNext,

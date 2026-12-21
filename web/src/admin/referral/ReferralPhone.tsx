@@ -40,7 +40,7 @@ type Ask = { id: number; verdict: Verdict };
 export function ReferralPhone() {
   const { can } = useSession();
   const data = useReferral();
-  const ready = data.allowed && !data.off;
+  const ready = data.full && !data.off;
   const reload = () => void data.reload();
   const terms = useTerms(ready, reload);
   const gift = (terms.terms?.model ?? data.summary?.model) === 'gift';
@@ -70,7 +70,7 @@ export function ReferralPhone() {
     return (
       <div className="hp">
         <PhoneHeader title="Рефералы" />
-        <p className="hp-quiet hp-card">Раздел доступен администраторам с правом «Деньги».</p>
+        <p className="hp-quiet hp-card">Раздел доступен администраторам с правом «Деньги» или «Заявки на вывод».</p>
       </div>
     );
   }
@@ -127,11 +127,13 @@ export function ReferralPhone() {
   return (
     <div className="hp rf-phone">
       <PhoneHeader title="Рефералы">
-        <Link to="/admin/modules/referral" className="ph-circ press" aria-label="Настроить рефералов">
-          <span className="ph-dot">
-            <Icon name="sliders" size={19} />
-          </span>
-        </Link>
+        {data.full ? (
+          <Link to="/admin/modules/referral" className="ph-circ press" aria-label="Настроить рефералов">
+            <span className="ph-dot">
+              <Icon name="sliders" size={19} />
+            </span>
+          </Link>
+        ) : null}
       </PhoneHeader>
       {summary ? (
         <p className="np-sum" aria-live="polite">
@@ -151,9 +153,13 @@ export function ReferralPhone() {
         </p>
       ) : null}
 
-      <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+      {data.full ? (
+        <>
+          <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} />
 
-      <NoticesCard phone gift={gift} />
+          <NoticesCard phone gift={gift} />
+        </>
+      ) : null}
 
       {gifts ? <GiftsPhone data={rewards} counts={given} /> : null}
 
@@ -317,7 +323,7 @@ export function ReferralPhone() {
         ) : null}
       </section>
 
-      <section className="hp-group" aria-labelledby="rf-pr">
+      <section className="hp-group" aria-labelledby="rf-pr" hidden={!data.full}>
         <h2 id="rf-pr" className="hp-h2">
           Участники программы
         </h2>

@@ -48,11 +48,11 @@ export function HomePhone() {
       api<{ items: PaymentItem[] }>('/api/admin/payments?limit=3')
         .then((page) => setPayments(page.items))
         .catch(() => setPayments([]));
-      if (referral) {
-        api<{ items: Withdrawal[] }>('/api/admin/m/referral/withdrawals?status=pending&limit=100')
-          .then((page) => setWithdrawals(page.items))
-          .catch(() => setWithdrawals([]));
-      }
+    }
+    if (referral && can('withdrawals')) {
+      api<{ items: Withdrawal[] }>('/api/admin/m/referral/withdrawals?status=pending&limit=100')
+        .then((page) => setWithdrawals(page.items))
+        .catch(() => setWithdrawals([]));
     }
   }, [can, referral]);
 

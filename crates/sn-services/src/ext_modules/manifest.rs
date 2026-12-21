@@ -225,6 +225,7 @@ pub const fn permission_title(permission: Permission) -> &'static str {
         Permission::Balance => "Изменение баланса",
         Permission::ClientsFinance => "Просмотр финансов клиента",
         Permission::ClientsDisconnect => "Отключение устройств",
+        Permission::Withdrawals => "Заявки на вывод",
     }
 }
 
@@ -265,6 +266,7 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::Balance => "пополнять и списывать основной и реферальный баланс клиентов",
         Permission::ClientsFinance => "смотреть финансы и подарки в карточке клиента",
         Permission::ClientsDisconnect => "отключать отдельные устройства клиента",
+        Permission::Withdrawals => "подтверждать и отклонять заявки на вывод реферальных денег",
     }
 }
 

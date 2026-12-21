@@ -58,6 +58,7 @@ export type Permission =
   | 'clients_read'
   | 'clients_finance'
   | 'clients_disconnect'
+  | 'withdrawals'
   | 'clients_write'
   | 'money'
   | 'refunds'

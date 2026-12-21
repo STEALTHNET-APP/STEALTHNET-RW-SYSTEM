@@ -37,6 +37,7 @@ pub struct AdminView {
     pub clients_export: bool,
     pub discounts: bool,
     pub balance: bool,
+    pub withdrawals: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -157,6 +158,7 @@ fn view(admin: AdminRecord, logins: &LastLogins) -> AdminView {
         clients_export: is_allowed(admin.role, &admin.permissions, Permission::ClientsExport),
         discounts: is_allowed(admin.role, &admin.permissions, Permission::Discounts),
         balance: is_allowed(admin.role, &admin.permissions, Permission::Balance),
+        withdrawals: is_allowed(admin.role, &admin.permissions, Permission::Withdrawals),
         permissions: (admin.role == AdminRole::Custom).then(|| admin.permissions.clone()),
         utm_links: admin.utm_links,
         utm_sums: admin.utm_sums,
@@ -813,6 +815,15 @@ impl<'a> AdminsOps<'a> {
         on: bool,
     ) -> ServiceResult<AdminView> {
         self.grant(actor, id, Permission::Discounts, on).await
+    }
+
+    pub async fn set_withdrawals(
+        &self,
+        actor: AdminId,
+        id: AdminId,
+        on: bool,
+    ) -> ServiceResult<AdminView> {
+        self.grant(actor, id, Permission::Withdrawals, on).await
     }
 
     pub async fn set_balance(

@@ -13,6 +13,11 @@ test('поддержка не видит в меню разделы маркет
   }
 });
 
+test('«Рефералы» открываются правом на заявки на вывод', () => {
+  assert.equal(menuAllowed('referral', (permission) => permission === 'withdrawals'), true);
+  assert.equal(menuAllowed('analytics', (permission) => permission === 'withdrawals'), false);
+});
+
 test('«Автоматизации» видны только с правом «Модули»', () => {
   const only = (list) => (permission) => list.includes(permission);
   assert.equal(menuAllowed('automations', support), false);

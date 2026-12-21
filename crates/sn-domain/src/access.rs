@@ -46,10 +46,11 @@ pub enum Permission {
     Balance,
     ClientsFinance,
     ClientsDisconnect,
+    Withdrawals,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 29] = [
+    pub const ALL: [Permission; 30] = [
         Permission::ClientsRead,
         Permission::ClientsWrite,
         Permission::Money,
@@ -79,6 +80,7 @@ impl Permission {
         Permission::Balance,
         Permission::ClientsFinance,
         Permission::ClientsDisconnect,
+        Permission::Withdrawals,
     ];
 
     pub const MARKETING_PARTS: [Permission; 7] = [
@@ -122,6 +124,7 @@ impl Permission {
             Permission::Balance => "balance",
             Permission::ClientsFinance => "clients_finance",
             Permission::ClientsDisconnect => "clients_disconnect",
+            Permission::Withdrawals => "withdrawals",
         }
     }
 
@@ -134,7 +137,9 @@ impl Permission {
             | Permission::Contests
             | Permission::Roulette
             | Permission::Utm => Some(Permission::Marketing),
-            Permission::Discounts | Permission::Balance => Some(Permission::Money),
+            Permission::Discounts | Permission::Balance | Permission::Withdrawals => {
+                Some(Permission::Money)
+            }
             _ => None,
         }
     }
@@ -493,6 +498,35 @@ mod tests {
             !principal(AdminRole::Owner, &[Permission::ClientsWrite], Some(4))
                 .can(Permission::Discounts)
         );
+    }
+
+    #[test]
+    fn заявки_на_вывод_входят_в_деньги_и_не_открывают_их() {
+        assert_eq!(
+            Permission::parse("withdrawals").unwrap(),
+            Permission::Withdrawals
+        );
+        for role in [AdminRole::Owner, AdminRole::Admin] {
+            assert!(is_allowed(role, &[], Permission::Withdrawals), "{role:?}");
+        }
+        for role in [AdminRole::Support, AdminRole::ReadOnly, AdminRole::Custom] {
+            assert!(!is_allowed(role, &[], Permission::Withdrawals), "{role:?}");
+            assert!(
+                is_allowed(role, &[Permission::Money], Permission::Withdrawals),
+                "{role:?}"
+            );
+            for closed in [
+                Permission::Money,
+                Permission::Refunds,
+                Permission::Balance,
+                Permission::Discounts,
+            ] {
+                assert!(
+                    !is_allowed(role, &[Permission::Withdrawals], closed),
+                    "{role:?} {closed:?}"
+                );
+            }
+        }
     }
 
     #[test]

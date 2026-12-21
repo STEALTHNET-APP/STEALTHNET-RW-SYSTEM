@@ -314,7 +314,7 @@ async fn withdrawals(
     admin: Admin,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Page<AdminWithdrawal>>, WebError> {
-    admin.require(Permission::Money)?;
+    admin.require(Permission::Withdrawals)?;
     let filter = WithdrawalFilter::parse(query.status.as_deref()).ok_or_else(|| {
         WebError::rejected(
             "validation.invalid_value",
@@ -338,7 +338,7 @@ async fn decide(
     Path(id): Path<i64>,
     Json(decision): Json<Decision>,
 ) -> Result<Json<Withdrawal>, WebError> {
-    admin.require(Permission::Money)?;
+    admin.require(Permission::Withdrawals)?;
     Ok(Json(
         super::decide(&ctx, id, &decision, Some(admin.0.admin_id)).await?,
     ))

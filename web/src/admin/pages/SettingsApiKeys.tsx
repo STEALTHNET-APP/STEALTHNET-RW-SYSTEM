@@ -29,6 +29,7 @@ const GRANTS: Array<[Permission, string]> = [
   ['clients_login', 'Вход за клиента'],
   ['discounts', 'Личные скидки'],
   ['balance', 'Изменение баланса'],
+  ['withdrawals', 'Заявки на вывод'],
   ['support', 'Поддержка'],
   ['money', 'Деньги'],
   ['refunds', 'Возвраты'],

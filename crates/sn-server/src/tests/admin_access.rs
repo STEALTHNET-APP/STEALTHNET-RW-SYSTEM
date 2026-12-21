@@ -807,6 +807,7 @@ async fn старые_администраторы_после_обновлени
                 "balance",
                 "clients_finance",
                 "clients_disconnect",
+                "withdrawals",
             ]),
         ),
         (
@@ -830,6 +831,7 @@ async fn старые_администраторы_после_обновлени
                 "balance",
                 "clients_finance",
                 "clients_disconnect",
+                "withdrawals",
             ]),
         ),
         (

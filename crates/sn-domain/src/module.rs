@@ -210,7 +210,7 @@ pub static CATALOG: [ModuleInfo; 33] = [
         "Рефералы",
         "share",
         3,
-        Permission::Money,
+        Permission::Withdrawals,
     ),
     info(
         ModuleId::Promolinks,

@@ -2,7 +2,7 @@ import type { Permission } from '../lib/types';
 
 const MODULE_NEED: Record<string, Permission | Permission[]> = {
   analytics: ['money', 'infrastructure'],
-  referral: 'money',
+  referral: 'withdrawals',
   broadcast: 'broadcast',
   promo: 'promo',
   promolinks: 'promolinks',

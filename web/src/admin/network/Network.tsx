@@ -268,7 +268,7 @@ export function Network() {
   const round = useRef(0);
   const allowed = can('clients_read');
   const given = (location.state as { back?: Back } | null)?.back;
-  const back: Back = given ?? (can('money') ? { to: '/admin/m/referral', label: 'Рефералы' } : { to: '/admin/clients', label: 'Клиенты' });
+  const back: Back = given ?? (can('withdrawals') ? { to: '/admin/m/referral', label: 'Рефералы' } : { to: '/admin/clients', label: 'Клиенты' });
 
   useEffect(() => {
     if (!allowed) {

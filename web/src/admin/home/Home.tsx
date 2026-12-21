@@ -105,7 +105,7 @@ export function useOverview() {
 function useTodoSources() {
   const { can, me } = useSession();
   const support = can('support');
-  const referral = can('money') && me.menu.some((m) => m.module === 'referral');
+  const referral = can('withdrawals') && me.menu.some((m) => m.module === 'referral');
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[] | null>(null);
 
