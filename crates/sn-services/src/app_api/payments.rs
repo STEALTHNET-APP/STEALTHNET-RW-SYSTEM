@@ -411,10 +411,18 @@ impl AppApi<'_> {
         )
     }
 
+    async fn target_of(&self, viewer: Viewer) -> AppResult<Option<Subscription>> {
+        match viewer.key.is_some() || self.services.settings().multi_subscriptions {
+            true => self.main_of(viewer).await,
+            false => Ok(None),
+        }
+    }
+
     async fn standing(&self, viewer: Viewer) -> AppResult<Standing> {
-        let kept: Vec<Subscription> = match self.services.settings().multi_subscriptions {
-            true => self.main_of(viewer).await?.into_iter().collect(),
-            false => {
+        let kept: Vec<Subscription> = match self.target_of(viewer).await? {
+            Some(target) => vec![target],
+            None if self.services.settings().multi_subscriptions => Vec::new(),
+            None => {
                 let mut conn = self.services.store().conn().await?;
                 let all = conn.subscriptions().by_client(viewer.client_id).await?;
                 all.into_iter().filter(|s| s.ended_at.is_none()).collect()
@@ -528,10 +536,7 @@ impl AppApi<'_> {
 
     async fn basket(&self, viewer: Viewer, picked: &Picked) -> AppResult<Basket> {
         Ok(Basket {
-            subscription_id: match self.services.settings().multi_subscriptions {
-                true => self.main_of(viewer).await?.map(|main| main.id),
-                false => None,
-            },
+            subscription_id: self.target_of(viewer).await?.map(|target| target.id),
             extra_devices: 0,
             devices: picked.offer.tariff.devices.included,
             return_path: RETURN_PATH,

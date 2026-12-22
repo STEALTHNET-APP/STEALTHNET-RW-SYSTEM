@@ -403,3 +403,208 @@ async fn правило_продления_сужает_тарифы_прило�
     app.pay(me, &buy(&own, 30), None).await.unwrap();
     kit.db.cleanup().await;
 }
+
+async fn several(kit: &Kit, on: bool) {
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.settings()
+            .set_as(
+                keys::MULTI_SUBSCRIPTIONS,
+                &MultiSubscriptions::new(on, RenewalScope::Any),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    kit.services.reload().await.unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+}
+
+async fn fresh(kit: &Kit, subscription: &Subscription) -> Subscription {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    conn.subscriptions().get(subscription.id).await.unwrap()
+}
+
+async fn added_days(kit: &Kit, held: [&Subscription; 2]) -> [i64; 2] {
+    let mut days = [0; 2];
+    for (days, before) in days.iter_mut().zip(held) {
+        let after = fresh(kit, before).await.mirror.expire_at.unwrap();
+        let added = after - before.mirror.expire_at.unwrap();
+        *days = (added + Duration::hours(1)).num_days();
+    }
+    days
+}
+
+async fn renew(kit: &Kit, viewer: impl Into<Viewer>, tariff: &Tariff, keep: bool) {
+    let app = kit.services.app_api();
+    let request = buy(tariff, 30);
+    let paying = match keep {
+        true => Box::pin(app.pay_with_devices(viewer, &request, None)).await,
+        false => Box::pin(app.pay(viewer, &request, None)).await,
+    }
+    .unwrap();
+    mark_paid(kit, paying.payment_id.unwrap()).await;
+    deliver(kit, paying.order_id).await;
+}
+
+async fn replaced(kit: &Kit, viewer: impl Into<Viewer>) -> Vec<(String, bool)> {
+    let plans = kit.services.app_api().plans(viewer).await.unwrap().plans;
+    plans
+        .into_iter()
+        .map(|plan| (plan.name, plan.replaces_subscription))
+        .collect()
+}
+
+fn marks(own: bool, other: bool) -> Vec<(String, bool)> {
+    vec![
+        ("Одно устройство".into(), own),
+        ("Другая категория".into(), other),
+    ]
+}
+
+#[tokio::test]
+async fn без_нескольких_подписок_по_ключу_продлевается_подписка_ключа() {
+    let Some(kit) = key_kit().await else { return };
+    let plan = plan_for(&kit, "Одно устройство", 1).await;
+    several(&kit, true).await;
+    let owner = client(&kit.services, 7_006).await;
+    let first = provision(&kit, owner, &plan, 30).await;
+    let second = provision(&kit, owner, &plan, 30).await;
+    assert_ne!(first.id, second.id);
+    several(&kit, false).await;
+    let held = [&first, &second];
+
+    let entered = try_key(&kit, &link(&first)).await.unwrap();
+    let me = viewer(&kit, &entered.login).await;
+    renew(&kit, me, &plan, false).await;
+    assert_eq!(added_days(&kit, held).await, [30, 0], "обычная оплата");
+    renew(&kit, me, &plan, true).await;
+    assert_eq!(
+        added_days(&kit, held).await,
+        [60, 0],
+        "сохранять нечего, но подписка та же"
+    );
+    assert_eq!(
+        viewer(&kit, &entered.login).await,
+        me,
+        "вход остался на своей подписке"
+    );
+
+    let newer = try_key(&kit, &link(&second)).await.unwrap();
+    let newer = viewer(&kit, &newer.login).await;
+    renew(&kit, newer, &plan, false).await;
+    assert_eq!(added_days(&kit, held).await, [60, 30]);
+    renew(&kit, owner, &plan, false).await;
+    assert_eq!(
+        added_days(&kit, held).await,
+        [60, 60],
+        "без ключа продлевается самая новая, как раньше"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn по_ключу_о_замене_предупреждают_для_подписки_ключа() {
+    let Some(kit) = key_kit().await else { return };
+    let plan = plan_for(&kit, "Одно устройство", 1).await;
+    let other = plan_for(&kit, "Другая категория", 1).await;
+    several(&kit, true).await;
+    let owner = client(&kit.services, 7_007).await;
+    let first = provision(&kit, owner, &plan, 90).await;
+    let second = provision(&kit, owner, &other, 30).await;
+    let by_first = try_key(&kit, &link(&first)).await.unwrap();
+    let by_first = viewer(&kit, &by_first.login).await;
+    let by_second = try_key(&kit, &link(&second)).await.unwrap();
+    let by_second = viewer(&kit, &by_second.login).await;
+    for on in [true, false] {
+        several(&kit, on).await;
+        assert_eq!(replaced(&kit, by_first).await, marks(false, true), "{on}");
+        assert_eq!(replaced(&kit, by_second).await, marks(true, false), "{on}");
+    }
+    assert_eq!(
+        replaced(&kit, owner).await,
+        marks(false, false),
+        "без ключа у каждой категории своя подписка, как раньше"
+    );
+
+    renew(&kit, by_first, &other, false).await;
+    let changed = fresh(&kit, &first).await;
+    assert_eq!(changed.tariff_id, Some(other.id));
+    let left = changed.mirror.expire_at.unwrap() - Utc::now();
+    assert!(
+        (left - Duration::days(30)).num_minutes().abs() <= 1,
+        "оставшиеся дни не перенеслись, об этом и предупреждали: {left}"
+    );
+    assert_eq!(
+        fresh(&kit, &second).await.mirror.expire_at,
+        second.mirror.expire_at
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn закрытая_после_входа_подписка_уступает_место_действующей() {
+    let Some(kit) = key_kit().await else { return };
+    let plan = plan_for(&kit, "Одно устройство", 1).await;
+    let other = plan_for(&kit, "Другая категория", 1).await;
+    several(&kit, true).await;
+    let owner = client(&kit.services, 7_008).await;
+    let first = provision(&kit, owner, &plan, 30).await;
+    let second = provision(&kit, owner, &other, 30).await;
+    several(&kit, false).await;
+    let entered = try_key(&kit, &link(&first)).await.unwrap();
+    close(&kit, &first).await;
+    let me = viewer(&kit, &entered.login).await;
+    assert_eq!(me.key.unwrap().subscription_id, first.id);
+    assert_eq!(replaced(&kit, me).await, marks(true, false));
+    renew(&kit, me, &other, false).await;
+    assert_eq!(added_days(&kit, [&first, &second]).await, [0, 30]);
+    assert_eq!(
+        viewer(&kit, &entered.login)
+            .await
+            .key
+            .unwrap()
+            .subscription_id,
+        second.id,
+        "вход перешёл на оплаченную подписку"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn за_отключённую_подписку_ключа_не_платят_и_другую_не_продлевают() {
+    let Some(kit) = key_kit().await else { return };
+    let plan = plan_for(&kit, "Одно устройство", 1).await;
+    several(&kit, true).await;
+    let owner = client(&kit.services, 7_009).await;
+    let first = provision(&kit, owner, &plan, 30).await;
+    let second = provision(&kit, owner, &plan, 30).await;
+    several(&kit, false).await;
+    let entered = try_key(&kit, &link(&first)).await.unwrap();
+    let me = viewer(&kit, &entered.login).await;
+    set_user(&kit, &first, |user| {
+        user.status = SubscriptionStatus::Disabled.into();
+    })
+    .await;
+    let orders = count(&kit, "orders").await;
+    let app = kit.services.app_api();
+    for keep in [false, true] {
+        let request = buy(&plan, 30);
+        let refusal = refused(match keep {
+            true => Box::pin(app.pay_with_devices(me, &request, None)).await,
+            false => Box::pin(app.pay(me, &request, None)).await,
+        });
+        assert_eq!(
+            (refusal.status, refusal.code.as_ref()),
+            (400, "subscription_disabled")
+        );
+    }
+    assert_eq!(count(&kit, "orders").await, orders, "счёт не выставлен");
+    renew(&kit, owner, &plan, false).await;
+    assert_eq!(
+        added_days(&kit, [&first, &second]).await,
+        [0, 30],
+        "без ключа, как раньше, продлевается новая"
+    );
+    kit.db.cleanup().await;
+}
