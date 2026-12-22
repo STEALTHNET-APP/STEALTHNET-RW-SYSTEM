@@ -55,7 +55,7 @@
   margin-top: 8px;
   height: 48px;
   padding: 0 22px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
   background: var(--btn);
   color: var(--btn-ink);
   font-weight: 700;
@@ -76,5 +76,5 @@
 }
 
 :where([data-design='c']) .soon-btn {
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
 }

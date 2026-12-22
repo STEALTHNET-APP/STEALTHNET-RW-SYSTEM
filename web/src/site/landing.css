@@ -122,7 +122,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
   font-weight: 700;
   white-space: nowrap;
   box-sizing: border-box;
@@ -255,7 +255,7 @@
   left: 0;
   top: 10px;
   width: min(430px, 92%);
-  border-radius: 14px;
+  border-radius: var(--r-card, 14px);
   border: 1px solid var(--line);
   background: var(--surface);
   overflow: hidden;
@@ -516,7 +516,7 @@
   gap: 2px;
   max-width: 100%;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface);
 }
 
@@ -526,7 +526,7 @@
   max-width: 100%;
   padding: 6px 18px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--r-field-in, 9px);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -564,7 +564,7 @@
   flex-direction: column;
   gap: 14px;
   padding: 26px;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--surface);
   border: 1px solid var(--card-line);
 }
@@ -681,7 +681,7 @@
   justify-content: space-between;
   gap: 20px 32px;
   padding: 40px;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--band);
   color: #ffffff;
 }
@@ -856,7 +856,7 @@
 .ld-phone .ld-btn.big,
 .ld-phone .ld-btn2.big {
   height: 52px;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   font-size: 16px;
   font-weight: 700;
 }
@@ -923,7 +923,7 @@
 }
 
 .ld-phone .ld-seg {
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
 }
 
 .ld-phone .ld-seg button {
@@ -931,7 +931,7 @@
   min-width: 40%;
   min-width: fit-content;
   min-height: 44px;
-  border-radius: 10px;
+  border-radius: var(--r-field-in, 10px);
 }
 
 .ld-terms {
@@ -947,7 +947,7 @@
   align-items: center;
   gap: 2px 12px;
   padding: 10px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   border: 2px solid transparent;
   background: var(--surface);
   color: var(--ink);
@@ -1040,7 +1040,7 @@
 
 .ld-btn.full {
   width: 100%;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
 }
 
 .ld-list {
@@ -1097,7 +1097,7 @@
   flex-direction: column;
   align-items: stretch;
   padding: 24px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   color: var(--band-ink);
 }
 
@@ -1112,7 +1112,7 @@
 
 .ld-phone .ld-btn.dark,
 .ld-phone .ld-btn2.dark {
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
 }
 
 .ld-phone .ld-btn2.dark {
@@ -1183,7 +1183,7 @@
   max-height: 520px;
   width: auto;
   height: auto;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
 }
 
 .ld-item-pic {
@@ -1205,7 +1205,7 @@
 .ld-phone .ld-pic-img {
   width: 100%;
   max-height: none;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
 }
 
 .ld-phone .ld-item-pic {

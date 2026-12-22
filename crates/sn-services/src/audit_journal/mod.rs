@@ -723,7 +723,7 @@ fn settings_place(action: &str) -> Option<TargetView> {
         | "settings.proxy_down"
         | "settings.proxy_restored" => ("Исходящий прокси", "/admin/settings/general#proxy"),
         "settings.site" => ("Сайт в поиске", "/admin/settings/general#seo"),
-        "settings.appearance" | "settings.logo" | "settings.favicon" => {
+        "settings.appearance" | "settings.logo" | "settings.favicon" | "settings.theme" => {
             ("Оформление", "/admin/settings/look")
         }
         "settings.trial" | "settings.multi_subscriptions" => ("Тарифы", "/admin/tariffs"),

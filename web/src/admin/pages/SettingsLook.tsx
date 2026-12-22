@@ -7,6 +7,7 @@ import { useSite } from '../../lib/site';
 import type { AdminDesign, AdminTheme, Appearance, ClientDesign, ClientTheme, Site, SubscriptionNames } from '../../lib/types';
 import { Switch } from '../ui';
 import { useSession } from '../session';
+import { ThemeCard } from '../themes/ThemeCard';
 import { SettingsLayout } from './SettingsLayout';
 
 type PreviewTheme = 'dark' | 'light';
@@ -502,6 +503,7 @@ export function SettingsLook() {
 
   return (
     <SettingsLayout>
+      <ThemeCard clientTheme={saved.client_theme === 'dark' || saved.client_theme === 'light' ? saved.client_theme : null} />
       <BrandCards />
       <section aria-label="Админка" className="card">
         <div className="card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

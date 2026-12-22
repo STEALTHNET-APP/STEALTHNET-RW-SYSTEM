@@ -5,6 +5,7 @@ import { applyLang, type Lang } from '../../lib/i18n';
 import { usePhone } from '../../lib/media';
 import { usePreviewStyles } from '../../lib/ownStyles';
 import { designOf, useSurface } from '../../lib/theme';
+import { servedThemeLogo, withThemeLogo } from '../../lib/themeLogo';
 import { CabinetShell, type CabinetCtx } from '../CabinetApp';
 import { Login } from '../Login';
 import type { News } from '../newsDesk';
@@ -37,7 +38,7 @@ export function CabinetPreview() {
       if (!data || data.type !== CABINET_PREVIEW.draft) {
         return;
       }
-      setDraft(data);
+      setDraft({ ...data, site: withThemeLogo(data.site, servedThemeLogo(document)) });
       if (data.focus) {
         setFocus({ part: data.focus, at: Date.now() });
       }

@@ -267,7 +267,7 @@ html[data-tg-swipes='css'] body {
   gap: 5px;
   padding: 10px 2px 9px;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -455,7 +455,7 @@ html[data-tg-swipes='css'] body {
   flex-direction: row;
   gap: 16px;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   text-align: left;
 }
@@ -503,7 +503,7 @@ html[data-tg-swipes='css'] body {
   max-width: 640px;
   padding: 0;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -670,7 +670,7 @@ html:has(.mn-preview) {
   flex-direction: column;
   gap: 8px;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
 }
 
@@ -799,7 +799,7 @@ html:has(.mn-preview) {
   justify-content: center;
   gap: 10px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   background: var(--btn);
   color: var(--btn-ink);
   font: inherit;
@@ -855,7 +855,7 @@ html:has(.mn-preview) {
   justify-content: center;
   gap: 8px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -866,7 +866,7 @@ html:has(.mn-preview) {
 .mn-list {
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   overflow: hidden;
   flex-shrink: 0;
@@ -1003,7 +1003,7 @@ button.mn-tab {
 .mn-seg {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: var(--surface-2);
   flex-shrink: 0;
 }
@@ -1021,7 +1021,7 @@ button.mn-tab {
 .mn-seg button {
   height: 44px;
   border: 2px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: transparent;
   background-clip: padding-box;
   color: var(--ink-2);
@@ -1119,7 +1119,7 @@ button.mn-tab {
   align-items: center;
   gap: 14px;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   color: var(--ink);
   text-decoration: none;
@@ -1156,7 +1156,7 @@ button.mn-tab {
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   border: 2px solid transparent;
   background: var(--surface);
   color: var(--ink);
@@ -1239,7 +1239,7 @@ button.mn-tab {
 }
 
 .mn-card {
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   flex-shrink: 0;
 }
@@ -1345,7 +1345,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -1363,7 +1363,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 16px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface);
   color: var(--ink-2);
   font: inherit;
@@ -1407,7 +1407,7 @@ button.mn-tab {
 .mn-note {
   margin: 0;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
   font-size: 14px;
 }
@@ -1486,7 +1486,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 14px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   background: var(--surface-2);
   color: var(--ink);
   font: inherit;
@@ -1562,7 +1562,7 @@ button.mn-tab {
   height: 44px;
   margin: -4px 0 -8px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -1576,7 +1576,7 @@ button.mn-tab {
   gap: 10px;
   margin: 0;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
   font-size: 14px;
   line-height: 1.4;
@@ -1606,7 +1606,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-btn, 10px);
   background: var(--btn);
   color: var(--btn-ink);
   font: inherit;
@@ -1618,7 +1618,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-btn, 10px);
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -1670,7 +1670,7 @@ button.mn-tab {
 .mn-url {
   display: block;
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: var(--surface-2);
   color: var(--ink-2);
   font-size: 12.5px;
@@ -1837,7 +1837,7 @@ button.mn-tab {
 
 .mn-amount {
   height: 56px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   border: 2px solid transparent;
   background: var(--surface);
   color: var(--ink);
@@ -1861,7 +1861,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 12px;
   border: 2px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -1878,7 +1878,7 @@ button.mn-tab {
   min-height: 96px;
   padding: 10px 12px;
   border: 2px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
   color: var(--ink);
   font: inherit;
@@ -2008,7 +2008,7 @@ button.mn-tab {
   gap: 1px;
   padding: 8px 12px;
   border: 2px solid transparent;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -2128,7 +2128,7 @@ button.mn-tab {
   align-items: center;
   gap: 14px;
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
 }
 
@@ -2162,7 +2162,7 @@ button.mn-tab {
 .mr-reel {
   position: relative;
   height: 150px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   overflow: hidden;
   flex-shrink: 0;
@@ -2266,7 +2266,7 @@ button.mn-tab {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--accent-soft);
   color: var(--ink);
 }
@@ -2312,7 +2312,7 @@ button.mn-tab {
 .mr-human {
   margin: 0;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   color: var(--ink);
   font-size: 15px;
@@ -2701,7 +2701,7 @@ button.mn-tab {
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--surface);
   overflow: hidden;
 }
@@ -2784,7 +2784,7 @@ button.mn-tab {
   height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -2878,7 +2878,7 @@ button.mn-tab {
 .mn-chb-claim {
   height: 50px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink);

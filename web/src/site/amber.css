@@ -4,7 +4,7 @@
 
 :where([data-design='c']) .ld-btn,
 :where([data-design='c']) .ld-btn2 {
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
 }
 
 :where([data-design='c']) .ld-card,
@@ -14,11 +14,11 @@
 }
 
 :where([data-design='c']) .ld-card {
-  border-radius: 22px;
+  border-radius: var(--r-card, 22px);
 }
 
 :where([data-design='c']) .ld-win {
-  border-radius: 20px;
+  border-radius: var(--r-card, 20px);
 }
 
 :where([data-design='c']) .ld-win-bar2 span {
@@ -40,7 +40,7 @@
 
 :where([data-design='c']) .ld-term {
   border-color: var(--card-line);
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--face);
   background-origin: border-box;
 }
@@ -56,6 +56,6 @@
 }
 
 :where([data-design='c']) .ld-band {
-  border-radius: 26px;
+  border-radius: var(--r-card, 26px);
   background: radial-gradient(ellipse at 88% 0%, color-mix(in srgb, var(--cool) 24%, transparent), transparent 62%), var(--band);
 }

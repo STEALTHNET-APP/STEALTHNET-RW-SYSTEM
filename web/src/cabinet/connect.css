@@ -10,7 +10,7 @@
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  border-radius: 10px;
+  border-radius: var(--r-field, 10px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink-2);
@@ -82,7 +82,7 @@
 .cb-sub-plats button {
   height: 36px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--r-field, 10px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink-2);

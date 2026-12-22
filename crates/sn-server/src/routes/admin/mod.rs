@@ -47,6 +47,7 @@ mod subscription_list;
 mod subscription_traffic;
 mod support;
 mod system;
+mod themes;
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -87,6 +88,7 @@ pub fn routes() -> Router<AppState> {
         .merge(settings::routes())
         .merge(landing::routes())
         .merge(own_site::routes())
+        .merge(themes::routes())
         .merge(miniapp::routes())
         .merge(cabinet::routes())
         .merge(connect_apps::routes())

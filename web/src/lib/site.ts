@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, MAINTENANCE_EVENT } from './api';
 import { servedBrand, servedLanguages, tabTitle } from './tabTitle';
+import { servedThemeLogo, withThemeLogo } from './themeLogo';
 import type { Site } from './types';
 
 const served = typeof document === 'undefined' ? null : document;
@@ -31,7 +32,7 @@ export function useSiteData(): SiteData {
     const controller = new AbortController();
     setLoading(true);
     api<Site>('/api/public/site', { signal: controller.signal })
-      .then(setSite)
+      .then((loaded) => setSite(withThemeLogo(loaded, servedThemeLogo(served))))
       .catch((err: unknown) => {
         if (!(err instanceof DOMException)) {
           setSite((known) => known ?? DEFAULT_SITE);

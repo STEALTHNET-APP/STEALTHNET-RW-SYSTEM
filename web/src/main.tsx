@@ -21,6 +21,7 @@ const CabinetApp = lazy(() => import('./cabinet/CabinetApp').then((m) => ({ defa
 const MiniApp = lazy(() => import('./mini/MiniApp').then((m) => ({ default: m.MiniApp })));
 const CabinetPreview = lazy(() => import('./cabinet/preview/CabinetPreview').then((m) => ({ default: m.CabinetPreview })));
 const MiniPreview = lazy(() => import('./mini/MiniPreview').then((m) => ({ default: m.MiniPreview })));
+const ThemePreview = lazy(() => import('./admin/themes/ScreenPreview').then((m) => ({ default: m.ScreenPreview })));
 const Landing = lazy(() => import('./site/Landing').then((m) => ({ default: m.Landing })));
 const LandingPreview = lazy(() => import('./site/Landing').then((m) => ({ default: m.LandingPreview })));
 const PayPage = lazy(() => import('./pay/PayPage').then((m) => ({ default: m.PayPage })));
@@ -53,6 +54,7 @@ function SiteNote({ site, failed, loading, onRetry }: { site: Site | null; faile
 }
 
 const CABINET_PREVIEW_PATH = '/admin/cabinet-preview';
+const THEME_PREVIEW_PATH = '/admin/theme-preview';
 
 const ADMIN = servedAdmin(document, import.meta.env.DEV);
 
@@ -61,6 +63,13 @@ function App() {
     return (
       <Suspense fallback={<Blank />}>
         <CabinetPreview />
+      </Suspense>
+    );
+  }
+  if (ADMIN && window.location.pathname === THEME_PREVIEW_PATH) {
+    return (
+      <Suspense fallback={<Blank />}>
+        <ThemePreview />
       </Suspense>
     );
   }

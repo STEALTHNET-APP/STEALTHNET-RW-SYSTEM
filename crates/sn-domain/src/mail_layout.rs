@@ -39,10 +39,10 @@ const NIGHT_MUTED: Rgb = Rgb(0x8d, 0x96, 0xa3);
 const NIGHT_LINE: Rgb = Rgb(0x2a, 0x2f, 0x37);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Rgb(u8, u8, u8);
+pub(crate) struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
-    fn parse(raw: &str) -> Option<Rgb> {
+    pub(crate) fn parse(raw: &str) -> Option<Rgb> {
         let raw = raw.trim();
         let digits = raw.strip_prefix('#').unwrap_or(raw);
         if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -57,11 +57,11 @@ impl Rgb {
         Some(Rgb(part(0)?, part(2)?, part(4)?))
     }
 
-    fn hex(self) -> String {
+    pub(crate) fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
     }
 
-    fn luminance(self) -> f64 {
+    pub(crate) fn luminance(self) -> f64 {
         let channel = |c: u8| {
             let c = f64::from(c) / 255.0;
             if c <= 0.03928 {
@@ -73,7 +73,7 @@ impl Rgb {
         0.2126 * channel(self.0) + 0.7152 * channel(self.1) + 0.0722 * channel(self.2)
     }
 
-    fn mix(self, other: Rgb, share: f64) -> Rgb {
+    pub(crate) fn mix(self, other: Rgb, share: f64) -> Rgb {
         let blend = |a: u8, b: u8| {
             (f64::from(a) + (f64::from(b) - f64::from(a)) * share)
                 .round()

@@ -927,6 +927,10 @@ impl Services {
         crate::landing::LandingOps::new(self)
     }
 
+    pub fn themes(&self) -> crate::themes::ThemeOps<'_> {
+        crate::themes::ThemeOps::new(self)
+    }
+
     pub fn own_site(&self) -> crate::own_site::OwnSiteOps<'_> {
         crate::own_site::OwnSiteOps::new(self)
     }

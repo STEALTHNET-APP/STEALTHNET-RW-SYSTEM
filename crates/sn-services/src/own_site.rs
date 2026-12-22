@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sn_domain::ids::AdminId;
 use sn_domain::module::ModuleId;
 use sn_domain::own_site::{
-    self, ARCHIVE_MAX_BYTES, FILES_MAX, INDEX, OwnSite, OwnSiteArchive, SITE_MAX_BYTES,
+    self, ARCHIVE_MAX_BYTES, FILES_MAX, INDEX, OwnSite, OwnSiteArchive, PathIssue, SITE_MAX_BYTES,
     SKIPPED_SHOWN, SkipReason, Skipped,
 };
 use sn_domain::settings::keys;
@@ -153,7 +153,7 @@ pub fn version_of(files: &[OwnSiteFile]) -> String {
     hex::encode(hasher.finalize())[..VERSION_LEN].to_string()
 }
 
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let clean: String = name.chars().filter(|c| !c.is_control()).collect();
     if clean.chars().count() > SHOWN_NAME_MAX {
         let cut: String = clean.chars().take(SHOWN_NAME_MAX).collect();
@@ -171,13 +171,59 @@ fn megabytes(bytes: u64) -> u64 {
     bytes / MEGABYTE
 }
 
-struct Entry {
-    index: usize,
-    path: String,
-    size: u64,
+pub(crate) struct Entry {
+    pub index: usize,
+    pub path: String,
+    pub size: u64,
 }
 
-fn single_top(entries: &[Entry]) -> Option<String> {
+pub(crate) enum ListIssue {
+    Entries,
+    Broken,
+    Name,
+    Link(String),
+    Path(String, PathIssue),
+    Encrypted,
+    Compression(String),
+}
+
+impl From<ListIssue> for ServiceError {
+    fn from(issue: ListIssue) -> ServiceError {
+        match issue {
+            ListIssue::Entries => rejected(
+                "own_site.entries",
+                format!(
+                    "В архиве больше {} записей. Положите в архив только файлы сайта",
+                    own_site::ENTRIES_MAX
+                ),
+            ),
+            ListIssue::Broken => {
+                rejected("own_site.broken", "Архив повреждён, соберите его заново")
+            }
+            ListIssue::Name => rejected(
+                "own_site.name",
+                "Имя файла в архиве не прочитано. Соберите архив заново",
+            ),
+            ListIssue::Link(name) => rejected(
+                "own_site.link",
+                format!(
+                    "{name}: в архиве ссылка на другой файл. Ссылки не поддерживаются, положите в архив сам файл"
+                ),
+            ),
+            ListIssue::Path(name, issue) => rejected("own_site.path", format!("{name}: {issue}")),
+            ListIssue::Encrypted => rejected(
+                "own_site.encrypted",
+                "Архив с паролем не подходит, соберите архив без пароля",
+            ),
+            ListIssue::Compression(name) => rejected(
+                "own_site.compression",
+                format!("{name}: файл сжат неизвестным способом. Соберите обычный zip-архив"),
+            ),
+        }
+    }
+}
+
+pub(crate) fn single_top(entries: &[Entry]) -> Option<String> {
     let mut top: Option<&str> = None;
     for entry in entries {
         let (first, _) = entry.path.split_once('/')?;
@@ -190,35 +236,18 @@ fn single_top(entries: &[Entry]) -> Option<String> {
     top.map(str::to_string)
 }
 
-fn listed(zip: &mut ZipArchive<Cursor<&[u8]>>) -> ServiceResult<Vec<Entry>> {
+pub(crate) fn listed(zip: &mut ZipArchive<Cursor<&[u8]>>) -> Result<Vec<Entry>, ListIssue> {
     if zip.len() > own_site::ENTRIES_MAX {
-        return Err(rejected(
-            "own_site.entries",
-            format!(
-                "В архиве больше {} записей. Положите в архив только файлы сайта",
-                own_site::ENTRIES_MAX
-            ),
-        ));
+        return Err(ListIssue::Entries);
     }
     let mut entries = Vec::new();
     for index in 0..zip.len() {
-        let raw = zip
-            .by_index_raw(index)
-            .map_err(|_| rejected("own_site.broken", "Архив повреждён, соберите его заново"))?;
+        let raw = zip.by_index_raw(index).map_err(|_| ListIssue::Broken)?;
         let Ok(name) = raw.name().map(|n| n.to_string()) else {
-            return Err(rejected(
-                "own_site.name",
-                "Имя файла в архиве не прочитано. Соберите архив заново",
-            ));
+            return Err(ListIssue::Name);
         };
         if raw.is_symlink() {
-            return Err(rejected(
-                "own_site.link",
-                format!(
-                    "{}: в архиве ссылка на другой файл. Ссылки не поддерживаются, положите в архив сам файл",
-                    shown(&name)
-                ),
-            ));
+            return Err(ListIssue::Link(shown(&name)));
         }
         if raw.is_dir() {
             continue;
@@ -226,30 +255,16 @@ fn listed(zip: &mut ZipArchive<Cursor<&[u8]>>) -> ServiceResult<Vec<Entry>> {
         let path = match own_site::entry_path(&name) {
             Ok(Some(path)) => path,
             Ok(None) => continue,
-            Err(issue) => {
-                return Err(rejected(
-                    "own_site.path",
-                    format!("{}: {issue}", shown(&name)),
-                ));
-            }
+            Err(issue) => return Err(ListIssue::Path(shown(&name), issue)),
         };
         if raw.encrypted() {
-            return Err(rejected(
-                "own_site.encrypted",
-                "Архив с паролем не подходит, соберите архив без пароля",
-            ));
+            return Err(ListIssue::Encrypted);
         }
         if !matches!(
             raw.compression(),
             CompressionMethod::Stored | CompressionMethod::Deflated
         ) {
-            return Err(rejected(
-                "own_site.compression",
-                format!(
-                    "{}: файл сжат неизвестным способом. Соберите обычный zip-архив",
-                    shown(&name)
-                ),
-            ));
+            return Err(ListIssue::Compression(shown(&name)));
         }
         entries.push(Entry {
             index,

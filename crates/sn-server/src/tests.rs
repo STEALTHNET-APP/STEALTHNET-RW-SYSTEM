@@ -144,6 +144,7 @@ mod support_role;
 mod svg_images;
 mod telegram_link;
 mod telegram_webhook;
+mod themes;
 mod torrents;
 mod traffic_limits;
 mod tribute;

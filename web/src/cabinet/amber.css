@@ -268,13 +268,13 @@
 
 :where([data-design='c']) .cb-card,
 :where([data-design='c']) .cb-solo-box {
-  border-radius: 22px;
+  border-radius: var(--r-card, 22px);
   background: var(--face);
   box-shadow: var(--lift);
 }
 
 :where([data-design='c']) .cb-solo-box {
-  border-radius: 26px;
+  border-radius: var(--r-card, 26px);
 }
 
 :where([data-design='c']) .cb-balance-card {
@@ -282,13 +282,19 @@
 }
 
 :where([data-design='c']) .cb-main,
-:where([data-design='c']) .cb-second,
-:where([data-design='c']) .cb-balance,
+:where([data-design='c']) .cb-second {
+  border-radius: var(--r-btn, 14px);
+}
+
+:where([data-design='c']) .cb-balance {
+  border-radius: 14px;
+}
+
 :where([data-design='c']) .cb-field input,
 :where([data-design='c']) .cb-field textarea,
 :where([data-design='c']) .cb-receipt input,
 :where([data-design='c']) .cb-promo-field input {
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
 }
 
 :where([data-design='c']) .cb-field input,
@@ -355,7 +361,7 @@
 
 :where([data-design='c']) .cb-plats button,
 :where([data-design='c']) .cb-apps button {
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
 }
 
 :where([data-design='c']) .cb-plats button[aria-pressed='true'] {
@@ -388,7 +394,7 @@
 }
 
 :where([data-design='c']) .cb-subs-item {
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--face);
 }
 
@@ -430,19 +436,19 @@
 
 :where([data-design='c']) .cb-term-card,
 :where([data-design='c']) .cb-method {
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
 }
 
 :where([data-design='c']) .cb-phone .cb-card {
   border: 1px solid var(--card-line);
-  border-radius: 20px;
+  border-radius: var(--r-card, 20px);
 }
 
 :where([data-design='c']) .cb-phone .cb-subs-item {
   border-color: var(--card-line);
   border-width: 1px;
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
 }
 
 :where([data-design='c']) .cb-phone .cb-subs-item[aria-pressed='true'] {
@@ -463,7 +469,7 @@
   top: 68px;
   width: 248px;
   border: 1px solid var(--card-line);
-  border-radius: 20px;
+  border-radius: var(--r-card, 20px);
 }
 
 :where([data-design='c']) .cb-menu-item {

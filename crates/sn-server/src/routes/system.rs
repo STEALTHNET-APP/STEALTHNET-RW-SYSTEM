@@ -36,6 +36,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/public/landing/{file}", get(landing_file))
         .route("/api/public/miniapp/{file}", get(miniapp_file))
         .route("/api/public/cabinet/{file}", get(cabinet_file))
+        .route("/api/public/theme/{file}", get(theme_file))
         .route("/api/public/pages/{*path}", get(document_page))
         .route("/api/public/connect-apps", get(connect_apps))
         .route("/api/public/app-icon/{file}", get(app_icon))
@@ -405,6 +406,34 @@ async fn cabinet_file(
         return style_file(state.services.cabinet().style(), tag, &headers);
     }
     image_response(state.services.cabinet().image_file(tag).await, extension)
+}
+
+async fn theme_file(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some((tag, extension)) = file.split_once('.') else {
+        return ApiError::not_found().into_response();
+    };
+    let themes = state.services.themes();
+    if extension == "css" {
+        return style_file(themes.style_of(tag), tag, &headers);
+    }
+    match themes.public_file(tag, extension).await {
+        Ok(Some(found)) => (
+            [
+                (header::CONTENT_TYPE, found.content_type),
+                (header::CACHE_CONTROL, IMAGE_CACHE.to_string()),
+                (header::CONTENT_SECURITY_POLICY, STYLE_POLICY.to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            ],
+            found.bytes,
+        )
+            .into_response(),
+        Ok(None) => ApiError::not_found().into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 async fn connect_apps(State(state): State<AppState>, headers: HeaderMap) -> Response {

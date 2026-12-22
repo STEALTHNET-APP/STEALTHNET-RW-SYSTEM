@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "Мята",
+  "version": "1.0",
+  "colors": {
+    "light": {
+      "background": "#E6F5EE",
+      "card": "#FFFFFF",
+      "soft": "#EDF6F2",
+      "line": "#D3E7DE",
+      "text": "#0B2119",
+      "text_second": "#2F4A40",
+      "text_muted": "#4D675D",
+      "button": "#0B7A53",
+      "button_text": "#FFFFFF",
+      "accent": "#0B7A53"
+    },
+    "dark": {
+      "background": "#0A1713",
+      "card": "#11231D",
+      "soft": "#1A3029",
+      "line": "#254239",
+      "text": "#EAF6F1",
+      "text_second": "#BCD3CA",
+      "text_muted": "#93AEA3",
+      "button": "#35D69B",
+      "button_text": "#04150E",
+      "accent": "#35D69B"
+    }
+  },
+  "radius": {
+    "card": 22,
+    "button": 14,
+    "field": 12
+  }
+}

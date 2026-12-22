@@ -24,12 +24,15 @@ pub struct StyleFile {
 
 impl StyleFile {
     pub fn of<P: Place>(css: &PlacedCss<P>) -> Option<Arc<StyleFile>> {
-        let text = css.style();
+        StyleFile::plain(css.style(), P::SITE.files)
+    }
+
+    pub fn plain(text: String, files: &'static str) -> Option<Arc<StyleFile>> {
         (!text.is_empty()).then(|| {
             Arc::new(StyleFile {
                 version: short_hash(text.as_bytes()),
                 text,
-                files: P::SITE.files,
+                files,
             })
         })
     }

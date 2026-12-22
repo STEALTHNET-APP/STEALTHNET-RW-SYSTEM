@@ -1,0 +1,162 @@
+.th {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px;
+}
+
+.th-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.th-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.th-wide,
+.th-narrow {
+  display: grid;
+  gap: 16px;
+}
+
+.th-wide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.th-narrow {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.th-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+}
+
+.th-shot figcaption {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.th-win {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.th-win iframe {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.th-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.th-grow {
+  flex: 1 1 auto;
+}
+
+.th-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  margin-right: 12px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.th-quiet:hover {
+  color: var(--ink);
+}
+
+.th-quiet:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.th-err {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.th-err strong {
+  color: var(--bad);
+}
+
+.th-err ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.th-err code {
+  overflow-wrap: anywhere;
+}
+
+.th-note {
+  color: var(--ink-2);
+}
+
+.th-note:empty {
+  display: none;
+}
+
+.th-swipe {
+  display: flex;
+  gap: 12px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scroll-padding: 0 20px;
+  scroll-snap-type: x proximity;
+}
+
+.th-swipe .th-shot {
+  flex: 0 0 232px;
+  scroll-snap-align: start;
+}
+
+.th-bar {
+  position: sticky;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 4;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.adm[data-layout='phone'] .th-tools .segs button {
+  padding: 0 8px;
+}

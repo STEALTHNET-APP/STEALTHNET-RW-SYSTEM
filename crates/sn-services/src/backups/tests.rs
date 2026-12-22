@@ -266,6 +266,12 @@ async fn scalar_i64(store: &Store, sql: &str) -> i64 {
 async fn копия_и_восстановление_возвращают_базу_вместе_с_подписками_и_снимком_remnawave() {
     let Some(env) = env().await else { return };
     seed(&env).await;
+    exec(
+        &env.store,
+        "INSERT INTO theme_files (theme, path, content_type, bytes, sha256) \
+         VALUES ('0123456789abcdef', 'logo.png', 'image/png', '\\x89504e4700ff'::bytea, 'demo')",
+    )
+    .await;
     let before = fingerprint(&env.store).await;
     let made = env.ops().make_now(RunKind::Manual, None).await.unwrap();
     assert!(made.name.ends_with(".tar.gz"), "{}", made.name);

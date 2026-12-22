@@ -135,7 +135,7 @@
   max-height: calc(100dvh - 48px);
   overflow: hidden auto;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--pop, var(--surface));
   color: var(--ink);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);

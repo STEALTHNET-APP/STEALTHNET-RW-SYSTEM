@@ -225,7 +225,7 @@
   z-index: 10;
   min-width: 180px;
   padding: 6px;
-  border-radius: 14px;
+  border-radius: var(--r-card, 14px);
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
@@ -274,7 +274,7 @@
   flex-direction: column;
   gap: 18px;
   padding: 26px;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--surface);
   border: 1px solid var(--card-line);
   box-sizing: border-box;
@@ -412,7 +412,7 @@
   align-items: center;
   gap: 10px 16px;
   padding: 12px 12px 12px 16px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
   background: var(--surface-2);
 }
 
@@ -438,7 +438,7 @@
   min-height: 40px;
   padding-top: 8px;
   padding-bottom: 8px;
-  border-radius: 10px;
+  border-radius: var(--r-btn, 10px);
   white-space: normal;
   text-align: center;
 }
@@ -460,7 +460,7 @@
   justify-content: center;
   gap: 8px;
   padding: 0 22px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
   font: inherit;
   font-weight: 700;
   white-space: nowrap;
@@ -524,7 +524,7 @@
   margin-left: -12px;
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -539,7 +539,7 @@
 .cb-cancel {
   height: 40px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: var(--r-btn, 10px);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
@@ -553,7 +553,7 @@
   flex-direction: column;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
 }
 
@@ -573,13 +573,13 @@
 
 .cb-ask .cb-main.sm {
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--r-btn, 10px);
 }
 
 .cb-result {
   margin: 0;
   padding: 12px 16px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
 }
 
@@ -594,7 +594,7 @@
 .cb-phone .cb-promo-box .cb-ask-btns > * {
   flex: 0 0 auto;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
 }
 
 .cb-phone .cb-pay .cb-promo .cb-second,
@@ -603,7 +603,7 @@
   width: auto;
   height: 44px;
   padding: 0 16px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
 }
 
 .cb-plats {
@@ -615,7 +615,7 @@
 .cb-plats button {
   height: 40px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: var(--r-field, 10px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink-2);
@@ -717,7 +717,7 @@
   display: flex;
   align-items: center;
   padding: 0 14px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   border: 1px solid var(--line);
   color: var(--ink-2);
   font-size: 13px;
@@ -918,7 +918,7 @@
   align-items: stretch;
   gap: 16px;
   padding: 28px;
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--surface);
   border: 1px solid var(--card-line);
   box-sizing: border-box;
@@ -940,7 +940,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   overflow: hidden;
 }
 
@@ -1032,7 +1032,7 @@
   display: flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
 }
 
@@ -1047,7 +1047,7 @@
   height: 36px;
   padding: 0 16px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--r-field-in, 9px);
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -1135,7 +1135,7 @@
 .cb-promo-field input {
   height: 44px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
@@ -1189,7 +1189,7 @@
   gap: 14px;
   padding: 18px;
   border: 1px solid var(--card-line, transparent);
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
   background: var(--surface);
   box-sizing: border-box;
 }
@@ -1268,7 +1268,7 @@
   align-items: flex-start;
   gap: 4px;
   padding: 16px 18px;
-  border-radius: 12px;
+  border-radius: var(--r-card, 12px);
   border: 2px solid var(--line);
   background: var(--surface);
   color: var(--ink);
@@ -1361,7 +1361,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--surface-2);
 }
 
@@ -1369,7 +1369,7 @@
   width: 44px;
   height: 42px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-field-in, 8px);
   background: transparent;
   color: var(--ink);
   font: inherit;
@@ -1408,7 +1408,7 @@
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  border-radius: 12px;
+  border-radius: var(--r-card, 12px);
   border: 2px solid var(--line);
   background: transparent;
   color: var(--ink);
@@ -1579,7 +1579,7 @@
   display: flex;
   align-items: center;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   background: var(--fill);
   font-weight: 700;
 }
@@ -1610,7 +1610,7 @@
   z-index: 10;
   width: 220px;
   padding: 6px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--pop);
   box-shadow: var(--shadow);
   display: flex;
@@ -1663,7 +1663,7 @@
 .cb-phone .cb-card {
   gap: 16px;
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   border: 0;
 }
 
@@ -1703,7 +1703,7 @@
 .cb-phone .cb-main,
 .cb-phone .cb-second {
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--r-btn, 14px);
   width: 100%;
 }
 
@@ -1728,7 +1728,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
   padding: 0;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: var(--fill);
 }
 
@@ -1736,7 +1736,7 @@
   height: 44px;
   padding-inline: 0;
   border: 2px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: transparent;
   color: var(--ink-2);
   font-weight: 600;
@@ -1775,7 +1775,7 @@
   align-self: stretch;
   margin-left: 0;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
 }
 
 .cb-phone .cb-text:hover {
@@ -1784,7 +1784,7 @@
 
 .cb-phone .cb-ask {
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: var(--fill);
   margin-bottom: 6px;
 }
@@ -1792,7 +1792,7 @@
 .cb-phone .cb-ask-btns button {
   flex: 1 1 0;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-btn, 12px);
 }
 
 .cb-phone .cb-ask-btns.col {
@@ -1811,7 +1811,7 @@
 
 .cb-phone .cb-result {
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
   background: var(--fill);
 }
 
@@ -2040,7 +2040,7 @@
 
 .cb-phone .cb-amount {
   font-size: 20px;
-  border-radius: 14px;
+  border-radius: var(--r-field, 14px);
 }
 
 @media (max-width: 340px) {
@@ -2104,7 +2104,7 @@ a.cb-card[id] {
   width: 100%;
   min-height: 96px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
@@ -2640,7 +2640,7 @@ a.cb-card[id] {
   align-items: flex-start;
   gap: 2px;
   padding: 10px 16px;
-  border-radius: 14px;
+  border-radius: var(--r-card, 14px);
   border: 1px solid var(--card-line, transparent);
   background: var(--surface);
   color: var(--ink);
@@ -2719,7 +2719,7 @@ a.cb-card[id] {
   min-height: 60px;
   padding: 9px 12px;
   border: 2px solid transparent;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   scroll-snap-align: start;
 }
 
@@ -2945,7 +2945,7 @@ a.cb-card[id] {
 .cb-receipt input {
   height: 44px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--r-field, 12px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
@@ -3100,7 +3100,7 @@ a.cb-card[id] {
   position: relative;
   height: 176px;
   flex-shrink: 0;
-  border-radius: 16px;
+  border-radius: var(--r-card, 16px);
   background: var(--bg);
   overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%);
@@ -3264,7 +3264,7 @@ a.cb-card[id] {
 
 .cb-phone .cb-rl-reel {
   height: 150px;
-  border-radius: 14px;
+  border-radius: var(--r-card, 14px);
 }
 
 .cb-phone .cb-rl-strip {

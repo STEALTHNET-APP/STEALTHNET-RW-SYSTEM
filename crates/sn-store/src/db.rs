@@ -272,6 +272,10 @@ pub trait Db: Send {
         OwnSiteRepo::new(self.conn())
     }
 
+    fn themes(&mut self) -> ThemeRepo<'_> {
+        ThemeRepo::new(self.conn())
+    }
+
     fn admins(&mut self) -> AdminsRepo<'_> {
         AdminsRepo::new(self.conn())
     }

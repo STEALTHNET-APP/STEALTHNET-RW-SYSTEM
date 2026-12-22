@@ -29,12 +29,12 @@
 :where([data-design='c']) .mr-reel,
 :where([data-design='c']) .mr-won,
 :where([data-design='c']) .mr-human {
-  border-radius: 20px;
+  border-radius: var(--r-card, 20px);
 }
 
 :where([data-design='c']) .mn-sub {
   padding: 26px 16px 24px;
-  border-radius: 26px;
+  border-radius: var(--r-card, 26px);
 }
 
 :where([data-design='c']) .mn-sub .mn-tone.ink2,
@@ -48,12 +48,15 @@
 }
 
 :where([data-design='c']) .mn-main {
-  border-radius: 16px;
+  border-radius: var(--r-btn, 16px);
 }
 
-:where([data-design='c']) .mn-pairbtn,
+:where([data-design='c']) .mn-pairbtn {
+  border-radius: var(--r-btn, 18px);
+}
+
 :where([data-design='c']) .mn-quick-btn {
-  border-radius: 18px;
+  border-radius: var(--r-card, 18px);
 }
 
 :where([data-design='c']) .mn-term,
@@ -61,13 +64,22 @@
 :where([data-design='c']) .mn-amount,
 :where([data-design='c']) .mn-field input {
   border-color: var(--card-line);
-  border-radius: 18px;
   background: var(--face);
   background-origin: border-box;
 }
 
+:where([data-design='c']) .mn-term,
+:where([data-design='c']) .mn-subs-item,
+:where([data-design='c']) .mn-amount {
+  border-radius: var(--r-card, 18px);
+}
+
 :where([data-design='c']) .mn-field input {
-  border-radius: 14px;
+  border-radius: var(--r-field, 18px);
+}
+
+:where([data-design='c']) .mn-field input {
+  border-radius: var(--r-field, 14px);
 }
 
 :where([data-design='c']) .mn-term[aria-checked='true'],

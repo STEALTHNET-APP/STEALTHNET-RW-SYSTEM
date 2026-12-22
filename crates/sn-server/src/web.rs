@@ -11,6 +11,7 @@ use sn_domain::client::Locale;
 use sn_domain::format;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::CoreSettings;
+use sn_domain::theme::{Scope, StoredTheme};
 use sn_services::branding::{TabIcon, tab_icon, touch_icon};
 use sn_services::documents::{PublicPage, find_page};
 use std::path::Path;
@@ -38,13 +39,14 @@ pub fn preview_bot(user_agent: &str) -> Option<&'static str> {
         .find(|bot| lower.contains(&bot.to_ascii_lowercase()))
 }
 
-const CRAWLED_API: [&str; 7] = [
+const CRAWLED_API: [&str; 8] = [
     "/api/public/site",
     "/api/public/catalog",
     "/api/public/landing",
     "/api/public/pages/",
     "/api/public/logo/",
     "/api/public/favicon/",
+    "/api/public/theme/",
     "/api/public/icon.svg",
 ];
 
@@ -105,6 +107,9 @@ const MINI_APP: &str = "/app";
 const CABINET: &str = "/cabinet";
 const ROOT: &str = "<div id=\"root\">";
 pub const ADMIN_MARK: &str = "sn-admin";
+const THEME_LOGO: &str = "sn-theme-logo";
+const THEME_QUERY: &str = "theme=";
+const MINI_PREVIEW: &str = "/admin/mini-preview";
 
 fn is_api(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
@@ -120,6 +125,7 @@ fn landing_preview(path: &str) -> bool {
         "/admin/document-preview",
         "/admin/mini-preview",
         "/admin/cabinet-preview",
+        "/admin/theme-preview",
     ]
     .iter()
     .any(|frame| path == *frame || path.starts_with(&format!("{frame}/")))
@@ -446,6 +452,61 @@ fn with_lang(html: String, locale: Locale) -> String {
     }
 }
 
+fn asked_theme(query: Option<&str>) -> Option<&str> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(THEME_QUERY))
+}
+
+fn theme_tags(state: &AppState, path: &str, query: Option<&str>) -> Option<String> {
+    let page = Page::of(path);
+    let frame = landing_preview(path);
+    if page == Page::Admin && !frame {
+        return None;
+    }
+    let themes = state.services.themes();
+    let settings = state.services.settings();
+    let (style, logo) = match asked_theme(query).filter(|_| frame) {
+        Some(id) => (
+            themes.preview_style(id),
+            settings.themes.find(id).and_then(StoredTheme::logo_url),
+        ),
+        None => {
+            let current = settings.themes.current.as_ref()?;
+            let mini = page == Page::MiniApp || path.starts_with(MINI_PREVIEW);
+            let covers = current.scope == Scope::All || mini;
+            (
+                themes.style().filter(|_| covers),
+                current.theme.logo_url().filter(|_| covers),
+            )
+        }
+    };
+    let mut tags = String::new();
+    if let Some(logo) = logo {
+        tags.push_str(&format!(
+            "  <meta name=\"{THEME_LOGO}\" content=\"{}\">\n  ",
+            escape_html(&logo)
+        ));
+    }
+    if let Some(style) = style {
+        tags.push_str(&format!(
+            "  <link rel=\"stylesheet\" href=\"{}\">\n  ",
+            escape_html(&style.path())
+        ));
+    }
+    (!tags.is_empty()).then_some(tags)
+}
+
+fn with_theme(mut html: String, tags: Option<String>) -> String {
+    if let Some(tags) = tags {
+        match html.find("</head>") {
+            Some(at) => html.insert_str(at, &tags),
+            None => html.insert_str(0, &tags),
+        }
+    }
+    html
+}
+
 fn inject(template: &str, head: &str) -> String {
     let mut html = template.to_string();
     while cut(&mut html, "<meta name=\"robots\"", ">").is_some() {}
@@ -507,7 +568,7 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
         {
             tracing::info!(bot, path = %path, "сборщик превью ссылок открыл страницу");
         }
-        return page(&state, &dir, &path, wanted).await;
+        return page(&state, &dir, &path, request.uri().query(), wanted).await;
     }
     let ask = crate::own_site::Ask {
         uri: request.uri(),
@@ -589,13 +650,20 @@ async fn document(
         ),
         page.lang,
     );
+    let html = with_theme(html, theme_tags(state, path, None));
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
     robots_header(response.headers_mut(), searchable(settings.site.indexing));
     Some(response)
 }
 
-async fn page(state: &AppState, dir: &Path, path: &str, wanted: Option<Locale>) -> Response {
+async fn page(
+    state: &AppState,
+    dir: &Path,
+    path: &str,
+    query: Option<&str>,
+    wanted: Option<Locale>,
+) -> Response {
     let Ok(template) = tokio::fs::read_to_string(dir.join("index.html")).await else {
         return ApiError::not_found().into_response();
     };
@@ -622,7 +690,10 @@ async fn page(state: &AppState, dir: &Path, path: &str, wanted: Option<Locale>) 
     if page == Page::Landing {
         body.push_str(&state.static_landing.html(state, locale).await);
     }
-    let html = with_lang(with_body(inject(&template, &tags), &body), locale);
+    let html = with_theme(
+        with_lang(with_body(inject(&template, &tags), &body), locale),
+        theme_tags(state, path, query),
+    );
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
     robots_header(response.headers_mut(), page_robots(&settings, page));
@@ -721,6 +792,7 @@ mod tests {
                  Allow: /api/public/pages/\n\
                  Allow: /api/public/logo/\n\
                  Allow: /api/public/favicon/\n\
+                 Allow: /api/public/theme/\n\
                  Allow: /api/public/icon.svg\n\
                  Disallow: /api/\n"
             ),
