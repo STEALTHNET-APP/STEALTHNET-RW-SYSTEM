@@ -1,10 +1,10 @@
 use crate::BotError;
 use crate::handler::{Screen, Turn, id_arg, main_menu};
 use crate::telegram::Keyboard;
-use crate::text::{escape, lowercase_first};
+use crate::text::lowercase_first;
 use crate::ui::{self, Lines, Text};
 use chrono::FixedOffset;
-use sn_domain::bot_content::Section;
+use sn_domain::bot_content::{Section, sanitize_markup};
 use sn_domain::client::Client;
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
@@ -25,7 +25,7 @@ fn card_text(c: &BotContent, contest: &ClientContest, offset: FixedOffset) -> St
         &[("title", Text(&contest.title))],
     ));
     if let Some(description) = &contest.description {
-        lines.add(escape(description));
+        lines.add(sanitize_markup(description));
     }
     if contest.prize.is_tiered() {
         lines.add(ui::text(c, "contest.prizes", &[]));

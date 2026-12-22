@@ -4,6 +4,8 @@ import { api } from '../../lib/api';
 import { count, dateLong, groupDigits, plural, timeHM } from '../../lib/format';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
+import { escapeTg } from '../../lib/tgMarkup';
+import { TgSpan, TgText } from '../../lib/TgText';
 import { PhoneHeader } from '../phone';
 import { useSession } from '../session';
 import {
@@ -276,10 +278,9 @@ function Journal({ c }: { c: Contest }) {
 
 function filled(text: string, c: Contest): string {
   return text
-    .replace(/<[^>]+>/g, '')
-    .replaceAll('{title}', c.title)
-    .replaceAll('{prizes}', c.prizes.map((p) => (c.prize.kind === 'tiered' ? `${p.places} — ${p.label}` : p.label)).join('; '))
-    .replaceAll('{prize}', c.prize_label)
+    .replaceAll('{title}', escapeTg(c.title))
+    .replaceAll('{prizes}', c.prizes.map((p) => (c.prize.kind === 'tiered' ? `${p.places} — ${p.label}` : p.label)).map(escapeTg).join('; '))
+    .replaceAll('{prize}', escapeTg(c.prize_label))
     .replaceAll('{winners}', String(c.winners))
     .replaceAll('{date}', when(c.ends_at));
 }
@@ -292,7 +293,7 @@ function Messages({ items, c }: { items: MessageView[]; c: Contest }) {
           <b className="ct-mwhen">{m.send_at ? when(m.send_at) : 'После итогов'}</b>
           <span className="ct-mbody">
             <span>{m.audience_title}</span>
-            <span className="ct-sub ct-mtext">{filled(m.text, c)}</span>
+            <TgSpan className="ct-sub ct-mtext" html={filled(m.text, c)} />
             {m.text_en ? <span className="ct-sub">Есть текст на английском</span> : null}
           </span>
           <span className={m.state === 'skipped' ? 'ct-mstate warn' : 'ct-mstate'}>{deliveryText(m)}</span>
@@ -303,10 +304,7 @@ function Messages({ items, c }: { items: MessageView[]; c: Contest }) {
 }
 
 function preview(c: Contest): { text: string[]; buttons: string[] } {
-  const lines = [c.title];
-  if (c.description) {
-    lines.push(c.description);
-  }
+  const lines: string[] = [];
   if (c.prize.kind === 'tiered') {
     lines.push('Призы:');
     for (const p of c.prizes) {
@@ -335,12 +333,10 @@ function Preview({ c }: { c: Contest }) {
     <div className="ct-preview">
       <p className="ct-plabel">Так видит клиент в боте</p>
       <div className="ct-bubble">
+        <b className="ct-btitle">{c.title}</b>
+        {c.description ? <TgText html={c.description} /> : null}
         {p.text.map((line, i) =>
-          i === 0 ? (
-            <b key={i} className="ct-btitle">
-              {line}
-            </b>
-          ) : line ? (
+          line ? (
             <span key={i}>{line}</span>
           ) : (
             <span key={i} className="ct-gap" />

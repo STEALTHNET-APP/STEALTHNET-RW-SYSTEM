@@ -14,6 +14,7 @@ use sn_domain::paging::{Page, PageRequest};
 pub fn admin(ctx: ModuleContext) -> Router {
     Router::new()
         .route("/options", get(options))
+        .route("/clean", post(clean))
         .route("/contests", get(list).post(create))
         .route("/contests/{id}", get(one).put(update).delete(remove))
         .route("/contests/{id}/cancel", post(cancel))
@@ -43,6 +44,21 @@ async fn options(
 ) -> Result<Json<Options>, WebError> {
     admin.require(Permission::Contests)?;
     Ok(Json(super::options(&ctx).await?))
+}
+
+#[derive(Deserialize)]
+struct Pasted {
+    html: String,
+}
+
+async fn clean(
+    admin: Admin,
+    Json(body): Json<Pasted>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    admin.require(Permission::Contests)?;
+    Ok(Json(serde_json::json!({
+        "html": sn_domain::documents::clean_paste(&body.html)
+    })))
 }
 
 async fn list(

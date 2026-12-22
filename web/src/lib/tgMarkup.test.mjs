@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstParagraph, parseTg, problemText, safeLink, tgLength, tgLine, tgPlain, tgToHtml } from './tgMarkup.ts';
+import { firstParagraph, parseTg, problemText, safeLink, tgLength, tgLine, tgPlain, tgToHtml, toggleQuote } from './tgMarkup.ts';
 
 const clean = (html) => tgToHtml(parseTg(html).nodes);
 const problem = (html) => {
@@ -85,4 +85,25 @@ test('свёрнутый вид — первый абзац с оформлен�
   const split = firstParagraph(parseTg('<b>начало\n\nконец</b>').nodes);
   assert.equal(tgToHtml(split.nodes), '<b>начало</b>');
   assert.equal(firstParagraph(parseTg('один абзац\nвторая строка\n\n   ').nodes).more, false);
+});
+
+const quoted = (html, from, to) => tgToHtml(toggleQuote(parseTg(html).nodes, from, to));
+
+test('цитата берёт выделенные строки целиком и одним блоком', () => {
+  assert.equal(quoted('Призы:\n1 место — <b>500</b>\n2 место — <b>250</b>\nУдачи', 9, 30), 'Призы:\n<blockquote>1 место — <b>500</b>\n2 место — <b>250</b></blockquote>\nУдачи');
+  assert.equal(quoted('Первая\nВторая', 0, 7), '<blockquote>Первая</blockquote>\nВторая');
+  assert.equal(quoted('<b>Первая\nВторая</b>', 8, 8), '<b>Первая\n</b><blockquote><b>Вторая</b></blockquote>\n');
+});
+
+test('повторное нажатие снимает цитату и собирает раздробленные', () => {
+  assert.equal(quoted('А\n<blockquote>Б\nВ</blockquote>\nГ', 4, 4), 'А\nБ\nВ\nГ');
+  const split = '<blockquote>1 место</blockquote>\n<blockquote><b>500</b></blockquote>';
+  assert.equal(quoted(split, 0, 11), '1 место\n<b>500</b>');
+  assert.equal(quoted(quoted(split, 0, 11), 0, 11), '<blockquote>1 место\n<b>500</b></blockquote>\n');
+  assert.equal(quoted('А<blockquote>Б</blockquote>В', 1, 2), 'А\nБ\nВ');
+});
+
+test('цитата не создаётся из пустой строки и не трогает соседние', () => {
+  assert.equal(quoted('А\n\nБ', 2, 2), 'А\n\nБ');
+  assert.equal(quoted('<blockquote>А</blockquote>\nБ', 2, 3), '<blockquote>А</blockquote>\n<blockquote>Б</blockquote>\n');
 });

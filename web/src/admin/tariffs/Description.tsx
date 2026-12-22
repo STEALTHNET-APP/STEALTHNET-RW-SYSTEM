@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { api } from '../../lib/api';
-import { escapeTg, parseTg, problemText, safeLink, tgLength } from '../../lib/tgMarkup';
-import { editorHtml, fillEditor, linkAt, pastedHtml, tgFragment } from './tgDom';
+import { escapeTg, parseTg, problemText, safeLink, tgLength, tgToHtml, toggleQuote } from '../../lib/tgMarkup';
+import { editorHtml, fillEditor, linkAt, pastedHtml, selectText, textOffsets, tgFragment } from './tgDom';
 
 export const DESCRIPTION_MAX = 2000;
 export const DESCRIPTION_RAW_MAX = 8000;
@@ -67,18 +67,20 @@ type Props = {
   disabled: boolean;
   botLabel?: string;
   answer?: { label: string; hint: string; clean: string };
-  own?: { label: string; hint: string; what: string; max: number; rawMax: number };
+  own?: { label: string; hint: string; what: string; max: number; rawMax: number; clean?: string };
+  quotes?: boolean;
   placeholder?: string;
   lang?: 'ru' | 'en';
 };
 
-export function DescriptionField({ value, name, onChange, disabled, botLabel, answer, own, placeholder = PLACEHOLDER, lang }: Props) {
+export function DescriptionField({ value, name, onChange, disabled, botLabel, answer, own, quotes = false, placeholder = PLACEHOLDER, lang }: Props) {
   const id = useId();
   const box = useRef<HTMLDivElement | null>(null);
   const emitted = useRef<string | null>(null);
   const range = useRef<Range | null>(null);
   const [mode, setMode] = useState<'visual' | 'code'>('visual');
   const [marks, setMarks] = useState<Record<Mark, boolean>>({ b: false, i: false, u: false, s: false });
+  const [quoted, setQuoted] = useState(false);
   const [link, setLink] = useState<LinkDraft | null>(null);
   const [empty, setEmpty] = useState(!value.trim());
   const [working, setWorking] = useState(false);
@@ -111,6 +113,8 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
       u: document.queryCommandState('underline'),
       s: document.queryCommandState('strikeThrough'),
     });
+    const start = range.current.startContainer;
+    setQuoted(Boolean((start instanceof Element ? start : start.parentElement)?.closest('blockquote')));
   };
 
   useEffect(() => {
@@ -148,6 +152,22 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
     document.execCommand('styleWithCSS', false, 'false');
     document.execCommand(command, false, arg);
     emit();
+    save();
+  };
+
+  const quote = () => {
+    restore();
+    const el = box.current;
+    const selection = document.getSelection();
+    if (!el || !selection || selection.rangeCount === 0 || !el.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      return;
+    }
+    const [from, to] = textOffsets(el, selection.getRangeAt(0));
+    const next = tgToHtml(toggleQuote(parseTg(editorHtml(el)).nodes, from, to));
+    fillEditor(el, next);
+    emitted.current = next;
+    onChange(next);
+    selectText(el, from, to);
     save();
   };
 
@@ -203,7 +223,7 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
     const selection = document.getSelection();
     const anchor = el && selection && selection.rangeCount > 0 && el.contains(selection.getRangeAt(0).commonAncestorContainer) ? selection.getRangeAt(0).cloneRange() : null;
     const cleaned = rich
-      ? api<{ html: string }>(answer?.clean ?? '/api/admin/tariffs/description/clean', { method: 'POST', body: { html: rich } })
+      ? api<{ html: string }>(answer?.clean ?? own?.clean ?? '/api/admin/tariffs/description/clean', { method: 'POST', body: { html: rich } })
           .then((view) => pastedHtml(view.html, plain))
           .catch(() => escapeTg(plain.replace(/\r\n?/g, '\n')))
       : Promise.resolve(escapeTg(plain.replace(/\r\n?/g, '\n')));
@@ -274,7 +294,7 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
         <span id={`${id}-label`} className="tf-desc-label">
           {botLabel ?? answer?.label ?? own?.label ?? 'Описание для клиента'}
         </span>
-        <div role="toolbar" aria-label={answer ? 'Оформление ответа' : 'Оформление описания'} className="tf-desc-tools">
+        <div role="toolbar" aria-label={answer ? 'Оформление ответа' : own?.clean ? `Оформление: ${own.label}` : 'Оформление описания'} className="tf-desc-tools">
           {mode === 'visual'
             ? MARKS.map((m) => (
                 <button
@@ -295,6 +315,11 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
           {mode === 'visual' ? (
             <button type="button" className="tf-tool" title="Ссылка (Ctrl+K)" aria-expanded={link !== null} onMouseDown={(e) => e.preventDefault()} onClick={openLink} disabled={disabled}>
               Ссылка
+            </button>
+          ) : null}
+          {mode === 'visual' && quotes ? (
+            <button type="button" className="tf-tool" title="Цитата: выделенные строки одним блоком" aria-pressed={quoted} onMouseDown={(e) => e.preventDefault()} onClick={quote} disabled={disabled}>
+              Цитата
             </button>
           ) : null}
           <div role="group" aria-label="Вид поля" className="segs tf-desc-mode">
@@ -386,7 +411,7 @@ export function DescriptionField({ value, name, onChange, disabled, botLabel, an
         <span id={`${id}-meta`} className={problem ? 'err' : 'cap'}>
           {problem ?? note ?? (botLabel
             ? mode === 'visual' ? 'Видно только в боте. Для премиум-эмодзи откройте «Разметка».' : 'Пример премиум-эмодзи <tg-emoji emoji-id="5368324170671202286">🔥</tg-emoji>'
-            : mode === 'visual' ? (answer?.hint ?? own?.hint ?? 'Переносы строк и пустые строки сохраняются в боте и на сайте') : 'Разметка Telegram: <b>, <i>, <u>, <s>, <a href="https://…">')}
+            : mode === 'visual' ? (answer?.hint ?? own?.hint ?? 'Переносы строк и пустые строки сохраняются в боте и на сайте') : `Разметка Telegram: <b>, <i>, <u>, <s>, ${quotes ? '<blockquote>, ' : ''}<a href="https://…">`)}
         </span>
         <span className={length > max ? 'err num' : 'cap num'}>
           {length} / {max}

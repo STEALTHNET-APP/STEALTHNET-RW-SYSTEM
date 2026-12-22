@@ -2118,3 +2118,25 @@ async fn отметка_о_выдаче_своего_приза_через_ма�
     );
     db.cleanup().await;
 }
+
+#[test]
+fn описание_конкурса_проверяется_как_разметка_telegram() {
+    let clean = |raw: &str| clean_description(Some(raw)).map_err(|err| err.to_string());
+    assert_eq!(clean_description(None).unwrap(), None);
+    assert_eq!(clean("  \n ").unwrap(), None);
+    assert_eq!(
+        clean("<strong>Призы</strong> & бонусы").unwrap().as_deref(),
+        Some("<strong>Призы</strong> &amp; бонусы")
+    );
+    assert!(clean(&format!("<b>{}</b>", "я".repeat(DESCRIPTION_MAX))).is_ok());
+    assert!(
+        clean(&"я".repeat(DESCRIPTION_MAX + 1))
+            .unwrap_err()
+            .contains("длиннее 2000")
+    );
+    assert!(
+        clean("<b>Призы")
+            .unwrap_err()
+            .contains("Описание: тег <b> не закрыт")
+    );
+}

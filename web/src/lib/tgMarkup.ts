@@ -336,6 +336,47 @@ export function dropTg(nodes: TgNode[], count: number): TgNode[] {
   return walk(nodes);
 }
 
+function unquote(nodes: TgNode[], plain: string, from: number, to: number): { nodes: TgNode[]; found: boolean } {
+  let at = 0;
+  let found = false;
+  const walk = (list: TgNode[]): TgNode[] =>
+    list.flatMap((node): TgNode[] => {
+      if (typeof node === 'string') {
+        at += node.length;
+        return [node];
+      }
+      const start = at;
+      const children = walk(node.children);
+      if (node.tag !== 'quote' || start > to || at < from) {
+        return [{ ...node, children }];
+      }
+      found = true;
+      const before = start > 0 && plain[start - 1] !== '\n' ? ['\n'] : [];
+      const after = at < plain.length && plain[at] !== '\n' ? ['\n'] : [];
+      return [...before, ...children, ...after];
+    });
+  return { nodes: walk(nodes), found };
+}
+
+export function toggleQuote(source: TgNode[], from: number, to: number): TgNode[] {
+  const whole = plainOf(source);
+  const nodes = cutTg(source, Math.max(to, whole.trimEnd().length));
+  const plain = plainOf(nodes);
+  const last = to > from && plain[to - 1] === '\n' ? to - 1 : to;
+  const start = from > 0 ? plain.lastIndexOf('\n', from - 1) + 1 : 0;
+  const next = plain.indexOf('\n', last);
+  const end = next < 0 ? plain.length : next;
+  const bare = unquote(nodes, plain, start, end);
+  if (bare.found) {
+    return bare.nodes;
+  }
+  if (!plain.slice(start, end).trim()) {
+    return nodes;
+  }
+  const rest = dropTg(nodes, end);
+  return [...cutTg(nodes, start), { tag: 'quote', children: dropTg(cutTg(nodes, end), start) }, ...(rest.length ? rest : ['\n'])];
+}
+
 export function firstParagraph(nodes: TgNode[]): { nodes: TgNode[]; more: boolean } {
   const plain = plainOf(nodes);
   const lead = plain.length - plain.trimStart().length;

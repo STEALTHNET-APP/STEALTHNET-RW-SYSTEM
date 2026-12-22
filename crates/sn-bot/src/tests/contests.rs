@@ -478,3 +478,40 @@ async fn в_веб_режиме_карточка_конкурса_открыва
     assert_eq!(targets(&shown_to(&server, 611).await), chat);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn оформление_описания_конкурса_видно_в_боте() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    services
+        .modules()
+        .set_enabled(services.store(), ModuleId::Contests, true, None)
+        .await
+        .unwrap();
+    let module = services.module_context();
+    let mut rich = draft("Розыгрыш", false);
+    rich.description = Some(
+        "<strong>Призы</strong> & подарки\n<blockquote>1 место — <b>500</b>\n2 место</blockquote>"
+            .into(),
+    );
+    let created = contests::create(&module, &rich, None).await.unwrap();
+    handle_update(&ctx, text_update(1, 602, "/start")).await;
+    handle_update(&ctx, callback_update(2, 602, "x:contests")).await;
+    let shown = last_text(&server).await;
+    assert!(
+        shown.contains(
+            "<strong>Призы</strong> &amp; подарки\n<blockquote>1 место — <b>500</b>\n2 место</blockquote>"
+        ),
+        "{shown}"
+    );
+    sqlx::query("UPDATE contests SET description = 'Старый текст <3 & всё' WHERE id = $1")
+        .bind(created.id)
+        .execute(services.store().conn().await.unwrap().conn())
+        .await
+        .unwrap();
+    handle_update(&ctx, callback_update(3, 602, "x:contests")).await;
+    let shown = last_text(&server).await;
+    assert!(shown.contains("Старый текст &lt;3 &amp; всё"), "{shown}");
+    db.cleanup().await;
+}

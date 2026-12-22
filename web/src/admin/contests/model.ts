@@ -144,6 +144,9 @@ export type Options = {
   friends_max: number;
   title_max: number;
   description_max: number;
+  description_markup_max: number;
+  text_max: number;
+  text_markup_max: number;
 };
 
 export type ListFilter = 'all' | 'live' | 'done';

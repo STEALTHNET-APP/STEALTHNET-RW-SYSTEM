@@ -2,6 +2,8 @@ import { useId, useState, type ReactNode } from 'react';
 import { api } from '../../lib/api';
 import { count } from '../../lib/format';
 import type { Currency } from '../../lib/types';
+import { DescriptionField, descriptionProblem } from '../tariffs/Description';
+import '../tariffs/tariffs.css';
 import {
   AUDIENCES,
   BASE,
@@ -238,8 +240,32 @@ export function ContestForm({ phone, currency, options, initial, contest, onCanc
     }));
   };
 
+  const descriptionRules = {
+    label: 'Описание',
+    hint: 'Необязательно. Видят клиенты в боте на экране конкурса',
+    what: 'описание',
+    max: options?.description_max ?? 2000,
+    rawMax: options?.description_markup_max ?? 8000,
+    clean: `${BASE}/clean`,
+  };
+  const messageRules = {
+    hint: 'Подстановки можно оформлять, как обычный текст',
+    what: 'текст',
+    max: options?.text_max ?? 4096,
+    rawMax: options?.text_markup_max ?? 16384,
+    clean: `${BASE}/clean`,
+  };
+
   const submit = async () => {
     const built = buildBody(draft, currency, options);
+    const { what, max, rawMax } = descriptionRules;
+    built.errors.description = descriptionProblem(draft.description, what, max, rawMax) ?? undefined;
+    const broken = (draft.messages ?? []).findIndex(
+      (m) => !m.locked && [m.text, m.textEn].some((text) => descriptionProblem(text, messageRules.what, messageRules.max, messageRules.rawMax)),
+    );
+    if (broken >= 0) {
+      built.errors.messages ??= `Сообщение ${broken + 1}: исправьте оформление текста`;
+    }
     const found = Object.values(built.errors).some(Boolean);
     setErrors(built.errors);
     setFailure(found ? 'Исправьте отмеченные поля' : null);
@@ -261,7 +287,6 @@ export function ContestForm({ phone, currency, options, initial, contest, onCanc
 
   const ids = {
     title: `${base}-title`,
-    description: `${base}-desc`,
     winners: `${base}-winners`,
     starts: `${base}-starts`,
     ends: `${base}-ends`,
@@ -312,18 +337,16 @@ export function ContestForm({ phone, currency, options, initial, contest, onCanc
               aria-describedby={described(ids.title, errors.title)}
             />
           </Field>
-          <Field id={ids.description} label="Описание" error={errors.description} hint="Необязательно. Пара строк о конкурсе для клиента">
-            <textarea
-              id={ids.description}
-              className="field ct-area"
-              rows={2}
-              value={draft.description}
-              onChange={(e) => set('description', e.target.value)}
-              maxLength={options?.description_max ?? 1000}
-              aria-describedby={described(ids.description, errors.description)}
-            />
-          </Field>
         </div>
+        <DescriptionField
+          value={draft.description}
+          name={draft.title}
+          onChange={(value) => set('description', value)}
+          disabled={busy}
+          own={descriptionRules}
+          quotes
+          placeholder="Например: что разыгрываете, как получить билеты и кто может участвовать"
+        />
       </fieldset>
 
       <fieldset className="ct-block" disabled={busy || locked}>
@@ -586,26 +609,27 @@ export function ContestForm({ phone, currency, options, initial, contest, onCanc
                 </div>
               </div>
               {english ? (
-                <textarea
+                <DescriptionField
                   key="en"
-                  className="field ct-area"
-                  rows={phone ? 4 : 3}
-                  lang="en"
                   value={m.textEn}
-                  disabled={m.locked}
-                  onChange={(e) => setMessage(m.key, { textEn: e.target.value })}
+                  name=""
+                  lang="en"
+                  disabled={busy || m.locked}
+                  onChange={(textEn) => setMessage(m.key, { textEn })}
+                  own={{ ...messageRules, label: `Текст сообщения ${index + 1} на английском` }}
+                  quotes
                   placeholder="Пусто — клиенты с английским получат русский текст"
-                  aria-label={`Текст сообщения ${index + 1} на английском`}
                 />
               ) : (
-                <textarea
+                <DescriptionField
                   key="ru"
-                  className="field ct-area"
-                  rows={phone ? 4 : 3}
                   value={m.text}
-                  disabled={m.locked}
-                  onChange={(e) => setMessage(m.key, { text: e.target.value })}
-                  aria-label={`Текст сообщения ${index + 1}`}
+                  name=""
+                  disabled={busy || m.locked}
+                  onChange={(text) => setMessage(m.key, { text })}
+                  own={{ ...messageRules, label: `Текст сообщения ${index + 1}` }}
+                  quotes
+                  placeholder="Что получат клиенты"
                 />
               )}
             </div>

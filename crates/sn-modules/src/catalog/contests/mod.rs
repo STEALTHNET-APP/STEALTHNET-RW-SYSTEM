@@ -5,7 +5,7 @@ mod store;
 mod tests;
 
 use crate::catalog::antibot::{self, Guard, Target};
-use crate::catalog::broadcast::{self, BotSection, ButtonSpec, Progress, clean_text};
+use crate::catalog::broadcast::{self, BotSection, ButtonSpec, Progress, RAW_MAX, clean_text};
 use crate::catalog::prize::{self, Prize, PrizeDraft};
 use crate::catalog::promo::PromoKind;
 use crate::catalog::{db_now, installation_currency};
@@ -16,12 +16,15 @@ use async_trait::async_trait;
 use axum::Router;
 use chrono::{DateTime, Datelike, Duration, FixedOffset, Offset, Timelike, Utc};
 use serde::{Deserialize, Serialize};
+use sn_domain::bot_content::TEXT_MAX;
 use sn_domain::client::Locale;
+use sn_domain::error::DomainError;
 use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::ledger::LedgerKind;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Currency, Money};
 use sn_domain::paging::{Page, PageRequest};
+use sn_domain::tariff::clean_rich;
 use sn_domain::{format, lang};
 use sn_store::{ActorKind, AuditEntry, ClientPerson, Db, StoreError};
 use std::collections::{HashMap, HashSet};
@@ -34,7 +37,8 @@ pub const TASK: &str = "run";
 pub const TASK_EVERY_SECS: u64 = 60;
 pub const ENTITY: &str = "contest";
 pub const TITLE_MAX: usize = 100;
-pub const DESCRIPTION_MAX: usize = 1000;
+pub const DESCRIPTION_MAX: usize = 2000;
+pub const DESCRIPTION_MARKUP_MAX: usize = 8000;
 pub const WINNERS_MAX: u32 = 100;
 pub const TIERS_MAX: usize = 20;
 pub const MESSAGES_MAX: usize = 6;
@@ -710,6 +714,9 @@ pub struct Options {
     pub friends_max: u32,
     pub title_max: usize,
     pub description_max: usize,
+    pub description_markup_max: usize,
+    pub text_max: usize,
+    pub text_markup_max: usize,
 }
 
 fn invalid(message: impl Into<String>) -> ModuleError {
@@ -1031,15 +1038,16 @@ fn clean_title(raw: &str) -> Result<String, ModuleError> {
 }
 
 fn clean_description(raw: Option<&str>) -> Result<Option<String>, ModuleError> {
-    let Some(text) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
-        return Ok(None);
-    };
-    if text.chars().count() > DESCRIPTION_MAX {
-        return Err(invalid(format!(
-            "Описание длиннее {DESCRIPTION_MAX} знаков"
-        )));
-    }
-    Ok(Some(text.to_string()))
+    clean_rich(
+        "текст",
+        raw.unwrap_or_default(),
+        DESCRIPTION_MAX,
+        DESCRIPTION_MARKUP_MAX,
+    )
+    .map_err(|err| match err {
+        DomainError::InvalidValue { reason, .. } => invalid(format!("Описание: {reason}")),
+        other => invalid(other.to_string()),
+    })
 }
 
 fn clean_conditions(
@@ -1370,6 +1378,9 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, ModuleError> {
         friends_max: FRIENDS_MAX,
         title_max: TITLE_MAX,
         description_max: DESCRIPTION_MAX,
+        description_markup_max: DESCRIPTION_MARKUP_MAX,
+        text_max: TEXT_MAX,
+        text_markup_max: RAW_MAX,
     })
 }
 

@@ -155,6 +155,12 @@ a.ct-trow:hover {
   line-height: 1.45;
 }
 
+.pf.ct-form .field.tf-desc-text,
+.pf.ct-form .field.tf-desc-visual {
+  height: auto;
+  min-height: 110px;
+}
+
 .ct-start {
   display: flex;
   flex-wrap: wrap;
@@ -526,6 +532,7 @@ a.ct-trow:hover {
 }
 
 .ct-mtext {
+  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -594,6 +601,18 @@ a.ct-trow:hover {
   border: 1px solid var(--card-line);
   font-size: 14px;
   line-height: 1.45;
+}
+
+.ct-bubble .tgh-quote {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.ct-mtext .tgh-quote {
+  display: inline;
+  padding: 0;
+  border: 0;
 }
 
 .ct-btitle {

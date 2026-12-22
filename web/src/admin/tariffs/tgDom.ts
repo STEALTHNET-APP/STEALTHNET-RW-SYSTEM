@@ -1,4 +1,4 @@
-import { escapeTg, parseTg, safeLink, tgToHtml, type TgNode, type TgTag } from '../../lib/tgMarkup';
+import { escapeTg, parseTg, safeLink, tgLength, tgToHtml, type TgNode, type TgTag } from '../../lib/tgMarkup';
 
 const ELEMENTS: Record<TgTag, string> = { b: 'b', i: 'i', u: 'u', s: 's', a: 'a', code: 'code', pre: 'pre', quote: 'blockquote', spoiler: 'span', emoji: 'span' };
 
@@ -40,7 +40,7 @@ function appendTg(parent: Node, nodes: TgNode[]): void {
 export function fillEditor(root: HTMLElement, html: string): void {
   root.replaceChildren();
   appendTg(root, parseTg(html).nodes);
-  if (!root.lastChild || root.lastChild.nodeName === 'BR') {
+  if (!root.lastChild || root.lastChild.nodeName === 'BR' || root.lastChild.nodeName === 'BLOCKQUOTE') {
     root.appendChild(root.ownerDocument.createElement('br'));
   }
 }
@@ -204,6 +204,52 @@ export function pastedHtml(clean: string, plain: string): string {
   }
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   return editorHtml(doc.body, false).replace(/^\n+|\n+$/g, '');
+}
+
+export function textOffsets(root: HTMLElement, range: Range): [number, number] {
+  const until = (node: Node, offset: number) => {
+    const part = root.ownerDocument.createRange();
+    part.setStart(root, 0);
+    part.setEnd(node, offset);
+    return tgLength(editorHtml(part.cloneContents()));
+  };
+  return [until(range.startContainer, range.startOffset), until(range.endContainer, range.endOffset)];
+}
+
+function pointAt(root: HTMLElement, offset: number): [Node, number] {
+  let left = offset;
+  const walk = (parent: Node): [Node, number] | null => {
+    for (const [index, child] of Array.from(parent.childNodes).entries()) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const length = child.textContent?.length ?? 0;
+        if (left <= length) {
+          return [child, left];
+        }
+        left -= length;
+      } else if (child.nodeName === 'BR') {
+        if (left === 0) {
+          return [parent, index];
+        }
+        left -= 1;
+      } else {
+        const found = walk(child);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  };
+  return walk(root) ?? [root, root.childNodes.length];
+}
+
+export function selectText(root: HTMLElement, from: number, to: number): void {
+  const range = root.ownerDocument.createRange();
+  range.setStart(...pointAt(root, from));
+  range.setEnd(...pointAt(root, to));
+  const selection = root.ownerDocument.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
 }
 
 export function linkAt(node: Node | null, root: HTMLElement): HTMLAnchorElement | null {

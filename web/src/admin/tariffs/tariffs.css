@@ -712,9 +712,12 @@
 }
 
 .tf-desc-visual blockquote {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
   margin: 0;
   padding-left: 10px;
-  border-left: 2px solid var(--line);
+  border-left: 2px solid var(--muted);
 }
 
 .tf-desc-visual code,
