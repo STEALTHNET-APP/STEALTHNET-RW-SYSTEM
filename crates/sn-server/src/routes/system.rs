@@ -37,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/public/miniapp/{file}", get(miniapp_file))
         .route("/api/public/cabinet/{file}", get(cabinet_file))
         .route("/api/public/theme/{file}", get(theme_file))
+        .route("/api/public/own-site-image/{file}", get(own_site_image))
         .route("/api/public/pages/{*path}", get(document_page))
         .route("/api/public/connect-apps", get(connect_apps))
         .route("/api/public/app-icon/{file}", get(app_icon))
@@ -407,6 +408,13 @@ async fn cabinet_file(
         return style_file(state.services.cabinet().style(), tag, &headers);
     }
     image_response(state.services.cabinet().image_file(tag).await, extension)
+}
+
+async fn own_site_image(State(state): State<AppState>, Path(file): Path<String>) -> Response {
+    let Some((tag, extension)) = file.split_once('.') else {
+        return ApiError::not_found().into_response();
+    };
+    image_response(state.services.own_site().image_file(tag).await, extension)
 }
 
 async fn theme_file(

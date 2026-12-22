@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { rejectionOf, shownTheme, zipProblem } from './model.ts';
+import { rejectionOf } from '../rejection.ts';
+import { shownTheme, zipProblem } from './model.ts';
 
 const limits = { archive_bytes: 10 * 1024 * 1024 };
 const current = { id: 'now', scope: 'mini' };

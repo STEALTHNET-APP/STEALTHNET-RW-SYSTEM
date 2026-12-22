@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, uploadWithProgress } from '../../lib/api';
 import { count, dateTime } from '../../lib/format';
 import { Icon } from '../../lib/icons';
-import { archiveProblem, archiveUrl, fileSize, type MainPage, type OwnSiteView } from './model';
+import { Rejected } from '../Rejected';
+import { rejectionOf, type Rejection } from '../rejection';
+import { archiveProblem, archiveUrl, fileSize, SAMPLE, type MainPage, type OwnSiteView } from './model';
 import './own-site.css';
 
 const VIEW = '/api/admin/settings/own-site';
@@ -17,6 +19,7 @@ export type OwnSite = {
   progress: number | null;
   uploading: string | null;
   error: string | null;
+  rejection: Rejection | null;
   setError: (error: string | null) => void;
   upload: (file: File) => Promise<OwnSiteView | null>;
   turn: (enabled: boolean) => Promise<OwnSiteView | null>;
@@ -29,7 +32,12 @@ export function useOwnSite(): OwnSite {
   const [busy, setBusy] = useState<Busy>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setText] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<Rejection | null>(null);
+  const setError = useCallback((text: string | null) => {
+    setText(text);
+    setRejection(null);
+  }, []);
 
   useEffect(() => {
     api<OwnSiteView>(VIEW)
@@ -37,7 +45,7 @@ export function useOwnSite(): OwnSite {
       .catch((err: unknown) => setLoadError(err instanceof ApiError ? err.message : 'Настройки своего сайта не загрузились'));
   }, []);
 
-  const run = useCallback(async (kind: Busy, job: () => Promise<OwnSiteView>, failed: string) => {
+  const run = useCallback(async (kind: Busy, job: () => Promise<OwnSiteView>, failed: string, archive = '') => {
     setBusy(kind);
     setError(null);
     try {
@@ -45,7 +53,9 @@ export function useOwnSite(): OwnSite {
       setView(next);
       return next;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : failed);
+      const found = err instanceof ApiError ? rejectionOf(err.details, archive) : null;
+      setError(found ? null : err instanceof ApiError ? err.message : failed);
+      setRejection(found);
       return null;
     } finally {
       setBusy(null);
@@ -67,9 +77,10 @@ export function useOwnSite(): OwnSite {
         'upload',
         () => uploadWithProgress<OwnSiteView>(archiveUrl(file.name), file, (p) => setProgress(Math.min(100, Math.floor((p.loaded / Math.max(1, p.total)) * 100)))),
         'Архив не загрузился',
+        file.name,
       );
     },
-    [run, view],
+    [run, setError, view],
   );
 
   const turn = useCallback(
@@ -79,7 +90,7 @@ export function useOwnSite(): OwnSite {
 
   const remove = useCallback(() => run('remove', () => api<OwnSiteView>(ARCHIVE, { method: 'DELETE' }), 'Архив не удалился'), [run]);
 
-  return { view, loadError, busy, progress, uploading, error, setError, upload, turn, remove };
+  return { view, loadError, busy, progress, uploading, error, rejection, setError, upload, turn, remove };
 }
 
 type PickerProps = {
@@ -130,7 +141,15 @@ function Progress({ site }: { site: OwnSite }) {
   );
 }
 
-function Archive({ site, removeAsk }: { site: OwnSite; removeAsk: string }) {
+function SampleLink() {
+  return (
+    <a className="link" href={SAMPLE} download="site-sample.zip">
+      Скачать образец
+    </a>
+  );
+}
+
+function Archive({ site, blocks, removeAsk }: { site: OwnSite; blocks: number; removeAsk: string }) {
   const [asking, setAsking] = useState(false);
   const archive = site.view?.archive;
   if (!archive) {
@@ -148,6 +167,15 @@ function Archive({ site, removeAsk }: { site: OwnSite; removeAsk: string }) {
           </span>
         </span>
       </div>
+      {archive.template ? (
+        blocks ? (
+          <span className="muted">{count(blocks, 'блок', 'блока', 'блоков')} можно править здесь</span>
+        ) : null
+      ) : (
+        <span className="muted">
+          Чтобы менять тексты, ссылки и картинки здесь, отметьте их в HTML. <SampleLink />
+        </span>
+      )}
       {archive.skipped_total ? (
         <details className="ows-skipped">
           <summary>Не попали на сайт: {count(archive.skipped_total, 'файл', 'файла', 'файлов')}</summary>
@@ -206,7 +234,7 @@ function Empty({ site, onUploaded }: { site: OwnSite; onUploaded: (view: OwnSite
         <div className="ows-empty">
           <span className="muted">
             В корне архива — index.html, рядом стили, картинки и скрипты. Архив до {limits ? fileSize(limits.archive_bytes) : '20 МБ'}, до{' '}
-            {limits ? count(limits.files, 'файла', 'файлов', 'файлов') : '1000 файлов'}.
+            {limits ? count(limits.files, 'файла', 'файлов', 'файлов') : '1000 файлов'}. Чтобы потом менять тексты здесь, возьмите за основу образец. <SampleLink />
           </span>
           <button type="button" className="btn-main" onClick={pick} disabled={site.busy !== null}>
             Загрузить архив
@@ -219,6 +247,9 @@ function Empty({ site, onUploaded }: { site: OwnSite; onUploaded: (view: OwnSite
 
 function Problems({ site }: { site: OwnSite }) {
   const text = site.loadError ?? site.error;
+  if (site.rejection) {
+    return <Rejected rejection={site.rejection} />;
+  }
   return text ? (
     <span className="err" role="alert">
       {text}
@@ -267,16 +298,18 @@ export function MainPagePicker({ current, wanted, busy, landingLocked, ownOff, o
 
 const KEEPS = 'Кабинет, мини-приложение, оплата и ссылки подписок работают как раньше.';
 const LANDING_LATER = 'Встроенный лендинг можно готовить здесь, клиенты увидят его после выбора «Лендинг».';
+const LANDING_ABOVE = 'Чтобы готовить встроенный лендинг, выберите «Лендинг» над превью.';
 
 type MainPageCardProps = {
   site: OwnSite;
   page: MainPage;
   wanted: MainPage | null;
   landingLocked: string | null;
+  blocks: number;
   onUploaded: (view: OwnSiteView) => void;
 };
 
-export function MainPageCard({ site, page, wanted, landingLocked, onUploaded }: MainPageCardProps) {
+export function MainPageCard({ site, page, wanted, landingLocked, blocks, onUploaded }: MainPageCardProps) {
   const view = site.view;
   const archive = view?.archive ?? null;
   if (wanted === 'own' && view && !archive) {
@@ -298,10 +331,10 @@ export function MainPageCard({ site, page, wanted, landingLocked, onUploaded }: 
         <span className="ows-text">
           <span className="ows-title">Свой сайт на главной</span>
           <span className="muted">
-            Главная открывает ваш сайт из архива. {LANDING_LATER} {KEEPS}
+            Главная открывает ваш сайт из архива. {archive?.template ? LANDING_ABOVE : LANDING_LATER} {KEEPS}
           </span>
         </span>
-        <Archive site={site} removeAsk="Удалить сайт? Главная будет вести в кабинет." />
+        <Archive site={site} blocks={blocks} removeAsk="Удалить сайт? Главная будет вести в кабинет." />
         <Progress site={site} />
         <Problems site={site} />
       </div>
@@ -318,7 +351,7 @@ export function MainPageCard({ site, page, wanted, landingLocked, onUploaded }: 
           </span>
           {landingLocked ? <span className="muted">{landingLocked}</span> : null}
         </span>
-        <Archive site={site} removeAsk="Удалить сайт из панели?" />
+        <Archive site={site} blocks={blocks} removeAsk="Удалить сайт из панели?" />
         <Progress site={site} />
         <Problems site={site} />
       </div>
@@ -331,7 +364,7 @@ export function MainPageCard({ site, page, wanted, landingLocked, onUploaded }: 
           <span className="ows-title">Свой сайт загружен</span>
           <span className="muted">На главной сейчас встроенный лендинг. Ваш сайт откроется вместо него после выбора «Свой сайт».</span>
         </span>
-        <Archive site={site} removeAsk="Удалить сайт из панели?" />
+        <Archive site={site} blocks={blocks} removeAsk="Удалить сайт из панели?" />
         <Progress site={site} />
         <Problems site={site} />
       </div>

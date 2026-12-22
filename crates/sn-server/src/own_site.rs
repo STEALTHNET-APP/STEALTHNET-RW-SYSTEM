@@ -9,6 +9,8 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use base64::Engine;
+use sha2::{Digest, Sha256};
 use sn_domain::module::ModuleId;
 use sn_domain::own_site::{self, Found, INDEX};
 use sn_modules::catalog::referral::clean_code;
@@ -18,7 +20,7 @@ use sn_modules::catalog::web::ClientAddr;
 use sn_services::own_site::{SiteFile, SiteFiles};
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub const REF_COOKIE: &str = "sn_ref";
 pub const UTM_COOKIE: &str = "sn_utm";
@@ -29,6 +31,23 @@ const REVALIDATE: &str = "no-cache";
 const REFERRER: &str = "strict-origin-when-cross-origin";
 const ENTRY_MARK: &str = "-tg";
 const TELEGRAM_ENTRY: &str = "<script>(function(){var h=location.hash;if(/[#&?]tgWebAppData=/.test(h))location.replace('/app'+location.search+h)})()</script>";
+const EDIT_ENTRY: &str = include_str!("own_site_edit.js");
+const EDIT_QUERY: &str = "edit=1";
+const EDIT_ETAG: &str = "-edit";
+static SCRIPTS: LazyLock<String> = LazyLock::new(|| {
+    let entry = TELEGRAM_ENTRY
+        .trim_start_matches("<script>")
+        .trim_end_matches("</script>");
+    [entry, EDIT_ENTRY]
+        .map(|text| {
+            let digest = Sha256::digest(text.as_bytes());
+            format!(
+                "'sha256-{}'",
+                base64::engine::general_purpose::STANDARD.encode(digest)
+            )
+        })
+        .join(" ")
+});
 const ROBOT_WORDS: [&str; 5] = ["bot", "crawl", "spider", "preview", "headless"];
 pub const PREVIEW_PREFIX: &str = "/api/public/own-site/";
 const PREVIEW_GONE: &str =
@@ -60,11 +79,19 @@ async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> R
     let Some(decoded) = own_site::decode_path(&path) else {
         return in_preview(StatusCode::NOT_FOUND.into_response());
     };
+    let policy = policy_of(&files, &asked);
+    let editing = files.template.is_some()
+        && uri
+            .query()
+            .is_some_and(|query| query.split('&').any(|part| part == EDIT_QUERY));
     let response = match own_site::lookup(&decoded, |key| files.has(key)) {
         Some(Found::Slash(target)) => {
             slash(&format!("{PREVIEW_PREFIX}{version}{target}"), uri.query())
         }
         Some(Found::File(key)) => match files.get(&key) {
+            Some(file) if editing && own_site::is_page(&file.content_type) => {
+                deliver(&state, &asked, &with_editor(&file), StatusCode::OK, false)
+            }
             Some(file) => deliver(&state, &asked, &file, StatusCode::OK, false),
             None => StatusCode::NOT_FOUND.into_response(),
         },
@@ -73,7 +100,56 @@ async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> R
             None => StatusCode::NOT_FOUND.into_response(),
         },
     };
-    in_preview(response)
+    let mut response = in_preview(response);
+    restrict(&mut response, policy);
+    response
+}
+
+fn source_host(asked: &HeaderMap) -> Option<&str> {
+    asked
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .filter(|host| {
+            !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+        })
+}
+
+fn policy_of(files: &SiteFiles, asked: &HeaderMap) -> Option<HeaderValue> {
+    files.template.as_ref()?;
+    let own = match source_host(asked) {
+        Some(host) => format!("'self' https://{host} http://{host}"),
+        None => "'self'".to_string(),
+    };
+    let scripts = SCRIPTS.as_str();
+    HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src {scripts}; style-src {own} 'unsafe-inline'; \
+         img-src {own} data:; font-src {own} data:; media-src {own} data:; \
+         manifest-src {own}; form-action {own}; base-uri 'none'; {SANDBOX}"
+    ))
+    .ok()
+}
+
+fn restrict(response: &mut Response, policy: Option<HeaderValue>) {
+    if let Some(policy) = policy {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+}
+
+fn with_editor(file: &SiteFile) -> SiteFile {
+    let mut bytes = file.bytes.to_vec();
+    bytes.extend_from_slice(b"\n<script>");
+    bytes.extend_from_slice(EDIT_ENTRY.as_bytes());
+    bytes.extend_from_slice(b"</script>");
+    SiteFile {
+        content_type: file.content_type.clone(),
+        bytes: Bytes::from(bytes),
+        etag: format!("{}{EDIT_ETAG}\"", file.etag.trim_end_matches('"')),
+    }
 }
 
 fn gone() -> Response {
@@ -130,7 +206,8 @@ pub async fn respond(state: &AppState, dir: &Path, ask: Ask<'_>) -> Option<Respo
             return None;
         }
     };
-    match own_site::lookup(&decoded, |key| files.has(key)) {
+    let policy = policy_of(&files, ask.headers);
+    let mut response = match own_site::lookup(&decoded, |key| files.has(key)) {
         Some(Found::Slash(target)) => Some(slash(&target, ask.uri.query())),
         Some(Found::File(key)) => {
             if !ask.page && panel_has(dir, &key).await {
@@ -145,7 +222,9 @@ pub async fn respond(state: &AppState, dir: &Path, ask: Ask<'_>) -> Option<Respo
             Some(response)
         }
         None => missing(state, dir, &ask, &decoded, &files).await,
-    }
+    }?;
+    restrict(&mut response, policy);
+    Some(response)
 }
 
 async fn missing(

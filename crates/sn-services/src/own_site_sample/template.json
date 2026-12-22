@@ -1,0 +1,16 @@
+{
+  "blocks": {
+    "header": "Шапка",
+    "hero": "Первый экран",
+    "faq": "Вопросы",
+    "footer": "Подвал"
+  },
+  "fields": {
+    "page.title": "Заголовок вкладки",
+    "header.name": "Название сервиса",
+    "header.faq": "Пункт меню",
+    "header.login": "Кнопка входа",
+    "hero.button2": "Вторая кнопка",
+    "footer.contact": "Связь с вами"
+  }
+}

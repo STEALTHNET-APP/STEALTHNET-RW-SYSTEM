@@ -64,8 +64,13 @@ import type { ModulesData, ModuleView } from '../modules/model';
 import { Switch } from '../ui';
 import { PreviewFail, usePreviewFrame } from '../previewFrame';
 import { CssEditor } from '../css/CssEditor';
+import { useSize } from '../useSize';
 import { MainPageCard, MainPagePicker, useOwnSite } from '../ownSite/OwnSite';
-import { mainPage, previewSource, sitePreviewUrl, type MainPage, type OwnSiteView, type PreviewSource } from '../ownSite/model';
+import { fieldInputId, SiteBlocks } from '../ownSite/SiteBlocks';
+import { SitePreview, type SiteFocus } from '../ownSite/SitePreview';
+import { allFields, type SiteBlock, type SiteField } from '../ownSite/fields';
+import { useSiteFields } from '../ownSite/useSiteFields';
+import { mainPage, previewSource, type MainPage, type OwnSiteView, type PreviewSource } from '../ownSite/model';
 import { cssOut, joinStyles, linesOf, placeProblems, readTexts, sameCss, type CssTexts } from '../css/cssText';
 import { useCssCheck } from '../css/useCssCheck';
 import { CSS_PLACES, type CssPlace } from './landingCss';
@@ -100,7 +105,6 @@ type Row = BlockKind | 'css';
 
 const CSS_PATH = '/api/admin/settings/landing/css';
 const PREVIEW_PATH = '/admin/landing-preview';
-const SITE_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 const KIND_SET = new Set<string>(DEFAULT_ORDER);
 
 function pinned(kind: BlockKind): boolean {
@@ -350,21 +354,6 @@ function summary(block: ShownBlock, ctx: LandingContext, tr: Tr, places: boolean
   }
 }
 
-function useSize(node: HTMLElement | null): { width: number; height: number } {
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  useEffect(() => {
-    if (!node) {
-      return;
-    }
-    const measure = () => setSize((s) => (s.width === node.clientWidth && s.height === node.clientHeight ? s : { width: node.clientWidth, height: node.clientHeight }));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node]);
-  return size;
-}
-
 function useViewportHeight(): number {
   const [height, setHeight] = useState(() => window.innerHeight);
   useEffect(() => {
@@ -427,35 +416,6 @@ function PreviewFrame({ blocks, css, device, theme, lang, focus, height, onPick 
         </div>
       ) : null}
       <PreviewFail problem={problem} onRetry={retry} />
-    </div>
-  );
-}
-
-type SiteProps = {
-  version: string;
-  device: Device;
-  height: number;
-};
-
-function SitePreview({ version, device, height }: SiteProps) {
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const { width } = useSize(box);
-  const virtual = device === 'desktop' ? 1280 : 390;
-  const scale = width > 0 ? Math.min(1, width / virtual) : 0;
-  return (
-    <div ref={setBox} className={`lde-frame ${device}`} style={{ height }}>
-      {scale > 0 ? (
-        <div className="lde-frame-in" style={{ width: Math.floor(virtual * scale), height }}>
-          <iframe
-            key={version}
-            src={sitePreviewUrl(version)}
-            sandbox={SITE_SANDBOX}
-            referrerPolicy="no-referrer"
-            title="Превью своего сайта"
-            style={{ width: virtual, height: Math.ceil(height / scale), transform: `scale(${scale})` }}
-          />
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1134,6 +1094,39 @@ export function SettingsLanding() {
     }
   }, [ownSite.view, siteVersion]);
   const source = previewSource(page, picked, siteVersion !== null);
+  const template = ownSite.view?.archive?.template === true;
+  const siteFields = useSiteFields(siteVersion, template);
+  const editing = source === 'own' && template;
+  const siteBlocks = siteFields.view?.blocks ?? null;
+  const [siteOpen, setSiteOpen] = useState<string | null>(null);
+  const [siteFocus, setSiteFocus] = useState<SiteFocus | null>(null);
+  const sitePage = siteBlocks?.find((block) => block.key === siteOpen)?.page ?? 'index.html';
+  useEffect(() => {
+    setSiteFocus(null);
+    setSiteOpen(siteBlocks?.find((block) => block.key === 'hero')?.key ?? siteBlocks?.[0]?.key ?? null);
+  }, [siteFields.view?.version]);
+  const focusField = (field: SiteField) => setSiteFocus((now) => (now?.field.id === field.id ? now : { field, n: (now?.n ?? 0) + 1 }));
+  const openBlock = (block: SiteBlock | null) => {
+    setSiteOpen(block?.key ?? null);
+    const first = block?.fields[0];
+    if (first) {
+      focusField(first);
+    }
+  };
+  const pickField = (id: string) => {
+    const field = allFields(siteBlocks ?? []).find((item) => item.id === id);
+    const block = siteBlocks?.find((item) => item.fields.some((one) => one.id === id));
+    if (!field || !block) {
+      return;
+    }
+    setSheet(false);
+    setSiteOpen(block.key);
+    window.setTimeout(() => {
+      const node = document.getElementById(fieldInputId(id));
+      node?.focus({ preventScroll: true });
+      node?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 30);
+  };
   const showOwn = async (view: OwnSiteView) => {
     setWanted(null);
     if (view.enabled || (await ownSite.turn(true))) {
@@ -1209,14 +1202,15 @@ export function SettingsLanding() {
   );
   const previewCss = useMemo(() => joinStyles(CSS_PLACES, css.styles), [css.styles]);
 
+  const unsaved = dirty || siteFields.dirty;
   useEffect(() => {
-    if (!dirty) {
+    if (!unsaved) {
       return;
     }
     const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
-  }, [dirty]);
+  }, [unsaved]);
 
   useEffect(() => {
     if (!sheet && !asking) {
@@ -1382,24 +1376,28 @@ export function SettingsLanding() {
 
   const previewHeight = Math.max(420, Math.min(980, viewport - 260));
 
+  const form = editing
+    ? { dirty: siteFields.dirty, busy: siteFields.busy, error: siteFields.error, note: siteFields.note, problems: siteFields.problems, save: siteFields.save, cancel: siteFields.cancel }
+    : { dirty, busy, error, note, problems, save, cancel };
+
   let status: ReactNode;
-  if (error) {
+  if (form.error) {
     status = (
       <span role="status" className="bad">
-        {error}
+        {form.error}
       </span>
     );
-  } else if (problems.length) {
+  } else if (form.problems.length) {
     status = (
       <span role="status" className="bad">
-        {problems[0]}
-        {problems.length > 1 ? ` и ещё ${count(problems.length - 1, 'ошибка', 'ошибки', 'ошибок')}` : ''}
+        {form.problems[0]}
+        {form.problems.length > 1 ? ` и ещё ${count(form.problems.length - 1, 'ошибка', 'ошибки', 'ошибок')}` : ''}
       </span>
     );
   } else {
-    status = <span role="status">{dirty ? 'Изменения появятся на сайте после сохранения' : note}</span>;
+    status = <span role="status">{form.dirty ? 'Изменения появятся на сайте после сохранения' : form.note}</span>;
   }
-  const quiet = !error && !problems.length && !dirty && !note;
+  const quiet = !form.error && !form.problems.length && !form.dirty && !form.note;
 
   const head = (
     <div className="lde-head">
@@ -1590,7 +1588,7 @@ export function SettingsLanding() {
     <SettingsLayout>
       <div className="lde" ref={setWrap}>
         {head}
-        {module ? <MainPageCard site={ownSite} page={page} wanted={wanted} landingLocked={module.locked} onUploaded={(view) => void showOwn(view)} /> : null}
+        {module ? <MainPageCard site={ownSite} page={page} wanted={wanted} landingLocked={module.locked} blocks={siteBlocks?.length ?? 0} onUploaded={(view) => void showOwn(view)} /> : null}
         {enableError ? (
           <span className="err" role="alert">
             {enableError}
@@ -1615,32 +1613,32 @@ export function SettingsLanding() {
             {indexError}
           </span>
         ) : null}
-        {bilingual && !wide ? (
+        {bilingual && !wide && !editing ? (
           <div className="lde-bar">
             <LangSegs lang={shownLang} onLang={setLang} />
           </div>
         ) : null}
         <div className={wide ? 'lde-grid' : 'lde-grid single'}>
-          {list}
+          {editing ? <SiteBlocks site={siteFields} open={siteOpen} onOpen={openBlock} onFocus={focusField} /> : list}
           {wide ? (
             <div className="card lde-pv">
               <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} source={siteVersion ? source : null} onDevice={setDevice} onTheme={setTheme} onLang={setLang} onSource={setPicked} />
               {source === 'own' && siteVersion ? (
-                <SitePreview version={siteVersion} device={device} height={previewHeight} />
+                <SitePreview version={siteVersion} device={device} height={previewHeight} fields={editing ? siteFields : null} page={sitePage} focus={siteFocus} onPick={pickField} />
               ) : (
                 <PreviewFrame blocks={draft} css={previewCss} device={device} theme={theme} lang={shownLang} focus={focus} height={previewHeight} onPick={onPick} />
               )}
             </div>
           ) : null}
         </div>
-        {phone ? <div className="lde-under">{resetLink}</div> : null}
+        {phone && !editing ? <div className="lde-under">{resetLink}</div> : null}
         <div className="lde-save">
           {phone ? null : (
             <>
-              <button type="button" className="btn-main" onClick={() => void save()} disabled={!dirty || busy || problems.length > 0}>
-                {busy ? 'Сохраняем…' : 'Сохранить'}
+              <button type="button" className="btn-main" onClick={() => void form.save()} disabled={!form.dirty || form.busy || form.problems.length > 0}>
+                {form.busy ? 'Сохраняем…' : 'Сохранить'}
               </button>
-              <button type="button" className="btn-line hov" onClick={cancel} disabled={!dirty || busy}>
+              <button type="button" className="btn-line hov" onClick={form.cancel} disabled={!form.dirty || form.busy}>
                 Отменить
               </button>
               {wide ? null : (
@@ -1650,23 +1648,23 @@ export function SettingsLanding() {
               )}
               {status}
               <span className="lde-grow" />
-              {resetLink}
+              {editing ? null : resetLink}
             </>
           )}
           {phone ? (
             <>
               <span className={quiet ? 'lde-save-status quiet' : 'lde-save-status'}>{status}</span>
               <span className="lde-save-btns">
-                {dirty ? (
-                  <button type="button" className="btn-line hov" onClick={cancel} disabled={busy}>
+                {form.dirty ? (
+                  <button type="button" className="btn-line hov" onClick={form.cancel} disabled={form.busy}>
                     Отменить
                   </button>
                 ) : null}
                 <button type="button" className="btn-line hov" onClick={() => setSheet(true)}>
                   Превью
                 </button>
-                <button type="button" className="btn-main" onClick={() => void save()} disabled={!dirty || busy || problems.length > 0}>
-                  {busy ? 'Сохраняем…' : 'Сохранить'}
+                <button type="button" className="btn-main" onClick={() => void form.save()} disabled={!form.dirty || form.busy || form.problems.length > 0}>
+                  {form.busy ? 'Сохраняем…' : 'Сохранить'}
                 </button>
               </span>
             </>
@@ -1684,7 +1682,7 @@ export function SettingsLanding() {
           </div>
           <div className="lde-sheet-body" ref={setSheetBody}>
             {sheetSize.height > 0 && source === 'own' && siteVersion ? (
-              <SitePreview version={siteVersion} device={device} height={sheetSize.height} />
+              <SitePreview version={siteVersion} device={device} height={sheetSize.height} fields={editing ? siteFields : null} page={sitePage} focus={siteFocus} onPick={pickField} />
             ) : sheetSize.height > 0 ? (
               <PreviewFrame
                 blocks={draft}

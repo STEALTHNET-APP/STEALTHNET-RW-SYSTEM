@@ -96,30 +96,6 @@
   cursor: default;
 }
 
-.th-err {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
-.th-err strong {
-  color: var(--bad);
-}
-
-.th-err ul {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 18px;
-}
-
-.th-err code {
-  overflow-wrap: anywhere;
-}
-
 .th-note {
   color: var(--ink-2);
 }

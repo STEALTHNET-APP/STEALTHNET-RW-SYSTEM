@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, uploadWithProgress } from '../../lib/api';
-import { count, dateLong } from '../../lib/format';
+import { dateLong } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import type { Theme } from '../../lib/theme';
 import { ThemeSegs } from '../miniapp/Preview';
-import { archivePath, rejectionOf, zipProblem, type Rejection, type Scope, type ThemesView } from './model';
+import { Rejected } from '../Rejected';
+import { rejectionOf, type Rejection } from '../rejection';
+import { archivePath, zipProblem, type Scope, type ThemesView } from './model';
 import { hasOwnCss, Screens, useSources } from './Screens';
 import './themes.css';
 
@@ -23,29 +25,6 @@ function standing(view: ThemesView): string {
   }
   const place = current.scope === 'all' ? 'на всех экранах' : 'только в мини-приложении';
   return `Стоит ${place} с\u00a0${dateLong(current.since)}`;
-}
-
-function Rejected({ rejection }: { rejection: Rejection }) {
-  const more = rejection.total - rejection.problems.length;
-  return (
-    <div className="th-err" role="alert">
-      <strong>
-        {rejection.archive} не загружен: {rejection.total === 1 ? 'исправьте одно место' : `исправьте ${count(rejection.total, 'место', 'места', 'мест')}`}
-      </strong>
-      <ul>
-        {rejection.problems.map((problem, index) => (
-          <li key={index}>
-            {problem.file ? <code>{problem.file}</code> : null}
-            {problem.file && problem.place ? ', ' : null}
-            {problem.place?.startsWith('строка') ? problem.place : problem.place ? <code>{problem.place}</code> : null}
-            {problem.file || problem.place ? ': ' : null}
-            {problem.text}
-          </li>
-        ))}
-      </ul>
-      {more > 0 ? <span className="muted">И ещё {count(more, 'место', 'места', 'мест')}</span> : null}
-    </div>
-  );
 }
 
 export function ThemeCard({ clientTheme }: { clientTheme: Theme | null }) {

@@ -811,6 +811,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub own_site: crate::own_site::OwnSite,
     #[serde(default)]
+    pub own_site_fields: crate::own_site::OwnSiteFields,
+    #[serde(default)]
     pub themes: crate::theme::Themes,
     #[serde(skip)]
     pub admin_link: Option<AdminLink>,
@@ -1316,6 +1318,7 @@ impl Default for CoreSettings {
             mail_layout: crate::mail_layout::MailLayout::default(),
             mail_signs: crate::mail_layout::MailSigns::default(),
             own_site: crate::own_site::OwnSite::default(),
+            own_site_fields: crate::own_site::OwnSiteFields::default(),
             themes: crate::theme::Themes::default(),
             admin_link: None,
         }
@@ -1424,6 +1427,7 @@ pub mod keys {
     pub const FAVICON: &str = "core.favicon";
     pub const LANDING: &str = "core.landing";
     pub const OWN_SITE: &str = "core.own_site";
+    pub const OWN_SITE_FIELDS: &str = "core.own_site_fields";
     pub const THEMES: &str = "core.themes";
     pub const MINIAPP: &str = "core.miniapp";
     pub const FAQ: &str = "core.faq";

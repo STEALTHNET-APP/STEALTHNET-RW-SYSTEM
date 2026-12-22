@@ -123,3 +123,49 @@
 .ows-pick-label {
   font-weight: 600;
 }
+
+.lde-row.ows-row {
+  padding-left: 16px;
+}
+
+@media (max-width: 600px) {
+  .lde-row.ows-row {
+    padding-left: 12px;
+  }
+}
+
+.ows-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.ows-back {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ows-back:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ows-lost {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.ows-lost .muted {
+  overflow-wrap: anywhere;
+}

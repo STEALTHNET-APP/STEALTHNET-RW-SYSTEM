@@ -34,6 +34,20 @@ impl OwnSite {
             .as_ref()
             .map(|archive| archive.version.as_str())
     }
+
+    pub fn template(&self) -> bool {
+        self.archive
+            .as_ref()
+            .is_some_and(|archive| archive.template)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnSiteFields {
+    #[serde(default)]
+    pub rev: String,
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +61,8 @@ pub struct OwnSiteArchive {
     pub skipped: Vec<Skipped>,
     #[serde(default)]
     pub skipped_total: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

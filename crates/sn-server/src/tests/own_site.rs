@@ -733,3 +733,273 @@ async fn предпросмотр_архива_изолирован_и_не_ме
     assert_eq!(status, StatusCode::NOT_FOUND);
     h.db.cleanup().await;
 }
+
+const FIELDS: &str = "/api/admin/settings/own-site/fields";
+const IMAGE: &str = "/api/admin/settings/own-site/image";
+const MARKED: &str = "<!doctype html><html><head><title>Свой</title><link rel=\"stylesheet\" href=\"css/site.css\"></head>\
+<body><section data-block=\"hero\"><h1 data-edit=\"hero.title\">Было</h1>\
+<a href=\"/cabinet\" data-edit=\"hero.button\" data-edit-link>Войти</a>\
+<img src=\"media/a.png\" srcset=\"media/a.png 2x\" alt=\"\" data-edit-image=\"hero.image\"></section></body></html>";
+
+fn marked_zip(main: &str) -> Vec<u8> {
+    zip_of(&[
+        ("index.html", main.as_bytes()),
+        ("css/site.css", b"body{color:red}"),
+        ("media/a.png", b"png"),
+    ])
+}
+
+async fn send_bytes(h: &Http, token: &str, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(bytes))
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    (status, body_json(response).await)
+}
+
+fn csp(headers: &HeaderMap) -> String {
+    headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn поля_своего_сайта_меняются_без_нового_архива() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let (status, body) = upload(&h, &owner, marked_zip(MARKED)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["archive"]["template"], true);
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let (_, view) = h.get(FIELDS, &owner).await;
+    let version = view["version"].as_str().unwrap().to_string();
+    assert_eq!(view["blocks"][0]["key"], "hero");
+    assert_eq!(view["blocks"][0]["fields"].as_array().unwrap().len(), 4);
+    let (_, before, page) = text(&state, "/").await;
+    assert!(page.contains(">Было</h1>"), "{page}");
+
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\"><path d=\"M0 0h40v40H0z\"/></svg>";
+    let (status, image) = send_bytes(&h, &owner, IMAGE, svg.as_bytes().to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{image}");
+    let picture = image["value"].as_str().unwrap().to_string();
+    let url = image["url"].as_str().unwrap().to_string();
+    let save = |version: &str, values: Value, forget: bool| json!({ "version": version, "values": values, "forget_lost": forget });
+    let good = json!({
+        "text:hero.title": "Стало <script>alert(1)</script>\nвторая",
+        "link:hero.button": "/cabinet/pay",
+        "text:hero.button": "Войти",
+        "image:hero.image": picture,
+    });
+    let (status, body) = h
+        .write(Method::PUT, FIELDS, &owner, save(&version, good, false))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["values"].as_object().unwrap().len(), 3);
+    let (_, after, page) = text(&state, "/").await;
+    assert_ne!(before[header::ETAG], after[header::ETAG]);
+    assert!(
+        page.contains("Стало &lt;script&gt;alert(1)&lt;/script&gt;<br>вторая"),
+        "{page}"
+    );
+    assert!(page.contains("href=\"/cabinet/pay\""), "{page}");
+    assert!(page.contains(&url) && !page.contains("srcset"), "{page}");
+    let (status, headers, _) = text(&state, &url).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(csp(&headers).contains("default-src 'none'"));
+
+    for (id, value) in [
+        ("link:hero.button", "javascript:alert(1)"),
+        ("link:hero.button", "//evil.example.com"),
+        ("link:hero.button", "http://example.com"),
+        ("image:hero.image", "https://example.com/a.png"),
+        ("text:hero.none", "нет поля"),
+    ] {
+        let mut values = serde_json::Map::new();
+        values.insert(id.to_string(), json!(value));
+        let (status, body) = h
+            .write(
+                Method::PUT,
+                FIELDS,
+                &owner,
+                save(&version, Value::Object(values), false),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{id} {value}");
+        assert_eq!(body["error"]["code"], "own_site.field", "{body}");
+    }
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            save(
+                &version,
+                json!({ "image:hero.image": "0123456789abcdef.png" }),
+                false,
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "own_site.image", "{body}");
+
+    let next = MARKED.replace("hero.title", "hero.head");
+    upload(&h, &owner, marked_zip(&next)).await;
+    let (_, view) = h.get(FIELDS, &owner).await;
+    assert_eq!(view["lost"].as_array().unwrap().len(), 1, "{view}");
+    assert_eq!(view["lost"][0]["id"], "text:hero.title");
+    assert_eq!(view["values"].as_object().unwrap().len(), 2);
+    let (_, _, page) = text(&state, "/").await;
+    assert!(
+        page.contains(">Было</h1>") && page.contains("/cabinet/pay"),
+        "{page}"
+    );
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            save(&version, json!({}), false),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "own_site.changed");
+    let version = view["version"].as_str().unwrap().to_string();
+    let (_, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            save(&version, json!({}), false),
+        )
+        .await;
+    assert_eq!(body["lost"].as_array().unwrap().len(), 1, "{body}");
+    let (_, body) = h
+        .write(Method::PUT, FIELDS, &owner, save(&version, json!({}), true))
+        .await;
+    assert!(body["lost"].as_array().unwrap().is_empty(), "{body}");
+    assert_eq!(
+        journal(&h).await,
+        [
+            "uploaded",
+            "enabled",
+            "image_uploaded",
+            "fields_saved",
+            "uploaded",
+            "fields_saved",
+            "fields_saved"
+        ]
+    );
+    h.send(Method::DELETE, ARCHIVE, Some(&owner), None).await;
+    let (status, _, _) = text(&state, &url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn сайт_с_полями_закрыт_от_скриптов_и_чужих_адресов() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    upload(&h, &owner, marked_zip(MARKED)).await;
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let bad = MARKED.replace(
+        "</body>",
+        "\n<script src=\"https://evil.example.com/a.js\"></script>\n<iframe src=\"https://evil.example.com\"></iframe></body>",
+    );
+    let (status, body) = upload(&h, &owner, marked_zip(&bad)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "own_site.invalid");
+    let problems = body["error"]["problems"].as_array().unwrap();
+    assert!(problems.len() >= 2, "{body}");
+    assert_eq!(problems[0]["file"], "index.html");
+    assert!(
+        problems[0]["place"].as_str().unwrap().starts_with("строка"),
+        "{body}"
+    );
+
+    let (_, headers, page) = text(&state, "/").await;
+    assert!(page.contains(">Было</h1>"), "{page}");
+    let policy = csp(&headers);
+    assert!(policy.contains("default-src 'none'"), "{policy}");
+    assert!(policy.contains("sandbox allow-scripts"), "{policy}");
+    assert!(!policy.contains("'unsafe-inline' 'sha256"), "{policy}");
+    assert!(!page.contains("sn-site-ready"), "{page}");
+    let (_, headers, _) = open(
+        &state,
+        Method::GET,
+        "/",
+        &[("host", "example.com; script-src *")],
+    )
+    .await;
+    assert!(!csp(&headers).contains("script-src *"));
+
+    let (_, view) = h.get(VIEW, &owner).await;
+    let version = view["archive"]["version"].as_str().unwrap();
+    let (_, _, page) = text(&state, &format!("/api/public/own-site/{version}/?edit=1")).await;
+    assert!(page.contains("sn-site-ready"), "{page}");
+    let (_, _, page) = text(&state, &format!("/api/public/own-site/{version}/")).await;
+    assert!(!page.contains("sn-site-ready"), "{page}");
+
+    upload(&h, &owner, site_zip(&bad.replace("data-edit", "data-x"))).await;
+    let (_, view) = h.get(VIEW, &owner).await;
+    assert!(view["archive"]["template"] != true, "{view}");
+    let (_, headers, page) = text(&state, "/").await;
+    assert!(page.contains("evil.example.com/a.js"), "{page}");
+    assert!(!csp(&headers).contains("default-src"));
+    let version = view["archive"]["version"].as_str().unwrap();
+    let (_, _, page) = text(&state, &format!("/api/public/own-site/{version}/?edit=1")).await;
+    assert!(!page.contains("sn-site-ready"), "{page}");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn поля_и_образец_только_с_правом_настроек() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let sample = "/api/admin/settings/own-site/sample";
+    for path in [FIELDS, sample] {
+        assert_eq!(h.get(path, &support).await.0, StatusCode::FORBIDDEN);
+    }
+    let body = json!({ "version": "x", "values": {} });
+    assert_eq!(
+        h.write(Method::PUT, FIELDS, &support, body).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send_bytes(&h, &support, IMAGE, vec![1]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let bearer = format!("Bearer {owner}");
+    let (status, headers, bytes) = open(
+        &h.state,
+        Method::GET,
+        sample,
+        &[("authorization", bearer.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+    let (status, view) = upload(&h, &owner, bytes).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["archive"]["template"], true);
+    let (_, view) = h.get(FIELDS, &owner).await;
+    let names: Vec<&str> = view["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"Первый экран"), "{names:?}");
+    h.db.cleanup().await;
+}

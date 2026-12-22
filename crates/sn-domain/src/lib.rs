@@ -46,6 +46,7 @@ pub mod promotion;
 pub mod recipient;
 pub mod renewal;
 pub mod settings;
+pub mod site_template;
 pub mod sub_key;
 pub mod subscription;
 pub mod support;

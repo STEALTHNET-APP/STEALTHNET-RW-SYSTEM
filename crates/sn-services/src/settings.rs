@@ -226,6 +226,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.own_site = v;
                 }
             }
+            keys::OWN_SITE_FIELDS => {
+                if let Some(v) = parse::<sn_domain::own_site::OwnSiteFields>(&key, value) {
+                    settings.own_site_fields = v;
+                }
+            }
             keys::THEMES => {
                 if let Some(v) = parse::<sn_domain::theme::Themes>(&key, value) {
                     settings.themes = v;

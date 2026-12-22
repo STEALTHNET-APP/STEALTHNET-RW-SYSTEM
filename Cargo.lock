@@ -2561,6 +2561,7 @@ dependencies = [
  "jsonwebtoken",
  "serde",
  "serde_json",
+ "sha2",
  "sn-domain",
  "sn-egress",
  "sn-modules",

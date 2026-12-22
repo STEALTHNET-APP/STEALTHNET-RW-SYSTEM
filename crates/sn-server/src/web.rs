@@ -39,7 +39,7 @@ pub fn preview_bot(user_agent: &str) -> Option<&'static str> {
         .find(|bot| lower.contains(&bot.to_ascii_lowercase()))
 }
 
-const CRAWLED_API: [&str; 8] = [
+const CRAWLED_API: [&str; 9] = [
     "/api/public/site",
     "/api/public/catalog",
     "/api/public/landing",
@@ -47,6 +47,7 @@ const CRAWLED_API: [&str; 8] = [
     "/api/public/logo/",
     "/api/public/favicon/",
     "/api/public/theme/",
+    "/api/public/own-site-image/",
     "/api/public/icon.svg",
 ];
 
@@ -834,6 +835,7 @@ mod tests {
                  Allow: /api/public/logo/\n\
                  Allow: /api/public/favicon/\n\
                  Allow: /api/public/theme/\n\
+                 Allow: /api/public/own-site-image/\n\
                  Allow: /api/public/icon.svg\n\
                  Disallow: /api/\n"
             ),

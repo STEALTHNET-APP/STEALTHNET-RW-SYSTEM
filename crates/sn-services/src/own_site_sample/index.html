@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-edit="page.title">Интернет без помех</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top" data-block="header">
+      <strong data-edit="header.name">Мой сервис</strong>
+      <nav>
+        <a href="#faq" data-edit="header.faq">Вопросы</a>
+        <a href="/cabinet" data-edit="header.login" data-edit-link>Войти</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" data-block="hero">
+        <div>
+          <h1 data-edit="hero.title">Интернет без помех дома и в дороге</h1>
+          <p data-edit="hero.text">Подключение за пару минут, до 5 устройств на одной подписке.</p>
+          <p class="buttons">
+            <a class="button" href="/cabinet/pay" data-edit="hero.button" data-edit-link>Выбрать тариф</a>
+            <a class="button second" href="/cabinet" data-edit="hero.button2" data-edit-link>Открыть кабинет</a>
+          </p>
+        </div>
+        <img src="images/hero.svg" alt="" width="640" height="440" data-edit-image="hero.image" />
+      </section>
+
+      <section id="faq" data-block="faq">
+        <h2 data-edit="faq.title">Вопросы</h2>
+        <details>
+          <summary data-edit="faq.question1">Как подключить второе устройство?</summary>
+          <p data-edit="faq.answer1">Откройте кабинет и нажмите «Подключить устройство».</p>
+        </details>
+        <details>
+          <summary data-edit="faq.question2">Что делать, если пропала связь?</summary>
+          <p data-edit="faq.answer2">Обновите подписку в приложении. Если не помогло, напишите в поддержку.</p>
+        </details>
+      </section>
+    </main>
+
+    <footer data-block="footer">
+      <p data-edit="footer.text">© 2026 Мой сервис</p>
+      <a href="mailto:help@example.com" data-edit="footer.contact" data-edit-link>Поддержка</a>
+    </footer>
+  </body>
+</html>

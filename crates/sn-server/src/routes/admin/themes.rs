@@ -53,12 +53,12 @@ async fn view(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<J
     Ok(Json(state.services.themes().view()))
 }
 
-fn rejection(rejected: Rejected) -> Response {
+pub(super) fn rejection(code: &'static str, rejected: Rejected) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
         Json(serde_json::json!({
             "error": {
-                "code": INVALID,
+                "code": code,
                 "message": format!("{} не загружен", rejected.archive),
                 "problems": rejected.problems,
                 "total": rejected.total,
@@ -83,7 +83,7 @@ async fn upload(
         .await?;
     Ok(match uploaded {
         Uploaded::Ready(view) => Json(view).into_response(),
-        Uploaded::Rejected(rejected) => rejection(rejected),
+        Uploaded::Rejected(rejected) => rejection(INVALID, rejected),
     })
 }
 
@@ -140,7 +140,7 @@ async fn reset(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<
 
 const NO_SNIFF: HeaderName = header::X_CONTENT_TYPE_OPTIONS;
 
-fn zip_response(archive: ThemeArchive) -> Response {
+pub(super) fn zip_response(archive: ThemeArchive) -> Response {
     (
         [
             (header::CONTENT_TYPE, "application/zip"),

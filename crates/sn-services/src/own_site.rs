@@ -1,7 +1,9 @@
 use crate::Actor;
 use crate::error::{ServiceError, ServiceResult};
 use crate::ext_modules::package::read_all;
+use crate::own_site_fields::forget;
 use crate::services::Services;
+use crate::themes::Rejected;
 use bytes::Bytes;
 use serde::Serialize;
 use serde_json::json;
@@ -9,12 +11,14 @@ use sha2::{Digest, Sha256};
 use sn_domain::ids::AdminId;
 use sn_domain::module::ModuleId;
 use sn_domain::own_site::{
-    self, ARCHIVE_MAX_BYTES, FILES_MAX, INDEX, OwnSite, OwnSiteArchive, PathIssue, SITE_MAX_BYTES,
-    SKIPPED_SHOWN, SkipReason, Skipped,
+    self, ARCHIVE_MAX_BYTES, FILES_MAX, INDEX, OwnSite, OwnSiteArchive, OwnSiteFields, PathIssue,
+    SITE_MAX_BYTES, SKIPPED_SHOWN, SkipReason, Skipped,
 };
 use sn_domain::settings::keys;
+use sn_domain::site_template::{self, Template};
+use sn_domain::theme::{PROBLEMS_SHOWN, Problem};
 use sn_store::{Db, OwnSiteFile};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::{Arc, RwLock};
 use zip::{CompressionMethod, ZipArchive};
@@ -23,6 +27,7 @@ const MEGABYTE: u64 = 1024 * 1024;
 const SHOWN_NAME_MAX: usize = 120;
 const VERSION_LEN: usize = 16;
 const ETAG_LEN: usize = 20;
+pub const INVALID: &str = "own_site.invalid";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Limits {
@@ -53,6 +58,13 @@ pub struct ArchiveView {
     pub uploaded_at: chrono::DateTime<chrono::Utc>,
     pub skipped: Vec<SkippedView>,
     pub skipped_total: u32,
+    pub template: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Uploaded {
+    Ready(Box<OwnSiteView>),
+    Rejected(Rejected),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -82,12 +94,20 @@ pub struct SiteFile {
 #[derive(Debug)]
 pub struct SiteFiles {
     pub version: String,
+    pub template: Option<Template>,
+    rev: String,
     files: HashMap<String, Arc<SiteFile>>,
 }
 
 impl SiteFiles {
-    fn of(files: Vec<OwnSiteFile>) -> SiteFiles {
+    fn of(mut files: Vec<OwnSiteFile>, template: bool, fields: &OwnSiteFields) -> SiteFiles {
         let version = version_of(&files);
+        let template = template
+            .then(|| read_template(&files).map(|read| read.template))
+            .flatten();
+        if template.is_some() {
+            fill(&mut files, &fields.values);
+        }
         let files = files
             .into_iter()
             .map(|file| {
@@ -102,7 +122,12 @@ impl SiteFiles {
                 )
             })
             .collect();
-        SiteFiles { version, files }
+        SiteFiles {
+            version,
+            template,
+            rev: fields.rev.clone(),
+            files,
+        }
     }
 
     pub fn get(&self, path: &str) -> Option<Arc<SiteFile>> {
@@ -121,12 +146,12 @@ pub struct SiteCache {
 }
 
 impl SiteCache {
-    fn matching(&self, version: &str) -> Option<Arc<SiteFiles>> {
+    fn matching(&self, version: &str, rev: &str) -> Option<Arc<SiteFiles>> {
         let current = match self.current.read() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        current.filter(|files| files.version == version)
+        current.filter(|files| files.version == version && files.rev == rev)
     }
 
     fn put(&self, files: Option<Arc<SiteFiles>>) {
@@ -134,6 +159,41 @@ impl SiteCache {
             Ok(mut guard) => *guard = files,
             Err(poisoned) => *poisoned.into_inner() = files,
         }
+    }
+}
+
+fn read_template(files: &[OwnSiteFile]) -> Option<site_template::Read> {
+    site_template::read(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.bytes.as_slice())),
+    )
+}
+
+fn fill(files: &mut [OwnSiteFile], values: &BTreeMap<String, String>) {
+    for file in files {
+        let next = std::str::from_utf8(&file.bytes)
+            .ok()
+            .and_then(|source| site_template::render(&file.path, source, values));
+        if let Some(next) = next {
+            file.bytes = next.into_bytes();
+            file.sha256 = hex::encode(Sha256::digest(&file.bytes));
+        }
+    }
+}
+
+fn template_of(files: &[OwnSiteFile]) -> Result<bool, Vec<Problem>> {
+    let Some(read) = read_template(files) else {
+        return Ok(false);
+    };
+    let mut problems = read.problems;
+    for file in files {
+        problems.extend(site_template::unsafe_places(&file.path, &file.bytes));
+    }
+    if problems.is_empty() {
+        Ok(true)
+    } else {
+        Err(problems)
     }
 }
 
@@ -415,6 +475,7 @@ fn archive_view(archive: &OwnSiteArchive) -> ArchiveView {
             })
             .collect(),
         skipped_total: archive.skipped_total,
+        template: archive.template,
     }
 }
 
@@ -427,7 +488,11 @@ impl<'a> OwnSiteOps<'a> {
         OwnSiteOps { services }
     }
 
-    async fn saved(&self) -> ServiceResult<()> {
+    pub(crate) fn services(&self) -> &'a Services {
+        self.services
+    }
+
+    pub(crate) async fn saved(&self) -> ServiceResult<()> {
         self.services.reload().await?;
         self.services.notify_settings_changed().await
     }
@@ -457,10 +522,27 @@ impl<'a> OwnSiteOps<'a> {
         name: &str,
         archive: Bytes,
         admin: AdminId,
-    ) -> ServiceResult<OwnSiteView> {
-        let unpacked = tokio::task::spawn_blocking(move || unpack(&archive))
-            .await
-            .map_err(|err| ServiceError::Internal(format!("архив не распакован: {err}")))??;
+    ) -> ServiceResult<Uploaded> {
+        let (unpacked, template) = tokio::task::spawn_blocking(move || {
+            unpack(&archive).map(|unpacked| {
+                let template = template_of(&unpacked.files);
+                (unpacked, template)
+            })
+        })
+        .await
+        .map_err(|err| ServiceError::Internal(format!("архив не распакован: {err}")))??;
+        let template = match template {
+            Ok(template) => template,
+            Err(mut problems) => {
+                let total = problems.len();
+                problems.truncate(PROBLEMS_SHOWN);
+                return Ok(Uploaded::Rejected(Rejected {
+                    archive: own_site::archive_name(name),
+                    problems,
+                    total,
+                }));
+            }
+        };
         let version = version_of(&unpacked.files);
         let archive = OwnSiteArchive {
             version: version.clone(),
@@ -470,6 +552,7 @@ impl<'a> OwnSiteOps<'a> {
             uploaded_at: self.services.now(),
             skipped: unpacked.skipped,
             skipped_total: unpacked.skipped_total,
+            template,
         };
         let next = OwnSite {
             enabled: self.services.settings().own_site.enabled,
@@ -498,7 +581,7 @@ impl<'a> OwnSiteOps<'a> {
         tx.commit().await?;
         self.services.own_site_cache().put(None);
         self.saved().await?;
-        Ok(self.view())
+        Ok(Uploaded::Ready(Box::new(self.view())))
     }
 
     pub async fn set_enabled(&self, enabled: bool, admin: AdminId) -> ServiceResult<OwnSiteView> {
@@ -546,6 +629,7 @@ impl<'a> OwnSiteOps<'a> {
         tx.settings()
             .set_as(keys::OWN_SITE, &OwnSite::default(), Some(admin))
             .await?;
+        forget(&mut tx).await?;
         tx.audit()
             .record(&Actor::Admin(admin).audit(
                 "settings.own_site",
@@ -569,19 +653,26 @@ impl<'a> OwnSiteOps<'a> {
         let Some(version) = settings.own_site.version() else {
             return Ok(None);
         };
+        let template = settings.own_site.template();
+        let empty = OwnSiteFields::default();
+        let fields = if template {
+            &settings.own_site_fields
+        } else {
+            &empty
+        };
         let cache = self.services.own_site_cache();
-        if let Some(files) = cache.matching(version) {
+        if let Some(files) = cache.matching(version, &fields.rev) {
             return Ok(Some(files));
         }
         let _loading = cache.loading.lock().await;
-        if let Some(files) = cache.matching(version) {
+        if let Some(files) = cache.matching(version, &fields.rev) {
             return Ok(Some(files));
         }
         let rows = self.services.store().conn().await?.own_site().all().await?;
         if rows.is_empty() {
             return Ok(None);
         }
-        let files = Arc::new(SiteFiles::of(rows));
+        let files = Arc::new(SiteFiles::of(rows, template, fields));
         if files.version != version {
             tracing::info!(
                 expected = version,

@@ -10,6 +10,7 @@ export type OwnSiteArchive = {
   uploaded_at: string;
   skipped: SkippedFile[];
   skipped_total: number;
+  template?: boolean;
 };
 
 export type OwnSiteLimits = { archive_bytes: number; site_bytes: number; files: number };
@@ -68,6 +69,8 @@ export function archiveProblem(file: { name: string; size: number }, limits: Own
 export function archiveUrl(name: string): string {
   return `/api/admin/settings/own-site/archive?name=${encodeURIComponent(name)}`;
 }
+
+export const SAMPLE = '/api/admin/settings/own-site/sample';
 
 export function sitePreviewUrl(version: string): string {
   return `/api/public/own-site/${encodeURIComponent(version)}/`;
