@@ -13,6 +13,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api-keys", get(list).post(create))
         .route("/api-keys/{id}/revoke", post(revoke))
+        .route("/api-keys/{id}/hide", post(hide))
 }
 
 async fn list(
@@ -53,4 +54,14 @@ async fn revoke(
 ) -> ApiResult<Json<ApiKeyView>> {
     admin.require(Permission::Settings)?;
     Ok(Json(state.services.api_keys().revoke(&admin.0, id).await?))
+}
+
+async fn hide(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    admin.require(Permission::Settings)?;
+    state.services.api_keys().hide(&admin.0, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

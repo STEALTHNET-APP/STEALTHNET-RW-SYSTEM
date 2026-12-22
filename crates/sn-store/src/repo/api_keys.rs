@@ -136,7 +136,7 @@ impl<'c> ApiKeysRepo<'c> {
     pub async fn list(&mut self) -> StoreResult<Vec<ApiKeyRecord>> {
         let rows: Vec<ApiKeyRow> = sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM api_keys k JOIN admins a ON a.id = k.created_by \
-             ORDER BY k.revoked_at IS NOT NULL, k.id DESC"
+             WHERE k.hidden_at IS NULL ORDER BY k.revoked_at IS NOT NULL, k.id DESC"
         ))
         .fetch_all(&mut *self.conn)
         .await?;
@@ -210,6 +210,18 @@ impl<'c> ApiKeysRepo<'c> {
         .execute(&mut *self.conn)
         .await?;
         Ok(done.rows_affected())
+    }
+
+    pub async fn hide(&mut self, id: i64, now: DateTime<Utc>) -> StoreResult<bool> {
+        let done = sqlx::query(
+            "UPDATE api_keys SET hidden_at = now(), revoked_at = COALESCE(revoked_at, now()) \
+             WHERE id = $1 AND hidden_at IS NULL AND (revoked_at IS NOT NULL OR expires_at <= $2)",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     pub async fn revoke(&mut self, id: i64) -> StoreResult<bool> {

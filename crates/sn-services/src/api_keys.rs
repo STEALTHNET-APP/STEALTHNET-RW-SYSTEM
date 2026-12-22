@@ -255,6 +255,33 @@ impl<'a> ApiKeysOps<'a> {
         Ok(view(key, self.services.now()))
     }
 
+    pub async fn hide(&self, actor: &AdminPrincipal, id: i64) -> ServiceResult<()> {
+        only_sessions(actor)?;
+        let now = self.services.now();
+        let mut tx = self.services.store().begin().await?;
+        if tx.api_keys().hide(id, now).await? {
+            let key = tx.api_keys().get(id).await?;
+            tx.audit()
+                .record(&Actor::Admin(actor.admin_id).audit(
+                    "api_key.hidden",
+                    "api_key",
+                    Some(id),
+                    serde_json::json!({ "name": key.name }),
+                ))
+                .await?;
+        } else {
+            let key = view(tx.api_keys().get(id).await?, now);
+            if !key.revoked && !key.expired {
+                return Err(rejected(
+                    "api_keys.active",
+                    "Ключ ещё действует. Сначала отзовите его, потом уберите из списка",
+                ));
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn principal(&self, token: &str) -> ServiceResult<AdminPrincipal> {
         let now = self.services.now();
         let mut conn = self.services.store().conn().await?;

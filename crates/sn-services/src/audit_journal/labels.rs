@@ -1379,6 +1379,11 @@ pub const ACTIONS: &[ActionLabel] = &[
     a("api_key.created", "Создан ключ API", Area::Keys),
     a("api_key.revoked", "Ключ API отозван", Area::Keys),
     a(
+        "api_key.hidden",
+        "Отозванный ключ API убран из списка",
+        Area::Keys,
+    ),
+    a(
         "ext_module.installed",
         "Установлен внешний модуль",
         Area::Keys,

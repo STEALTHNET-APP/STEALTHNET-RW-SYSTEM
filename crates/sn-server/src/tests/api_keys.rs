@@ -182,3 +182,84 @@ async fn ключ_api_не_получает_секрет_вебхука_remnawav
     assert_eq!(status, StatusCode::OK, "{body}");
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn отозванный_ключ_убирают_из_списка_а_записи_о_нём_остаются() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let settings = key_with(&h, &owner, json!(["settings"])).await;
+    let token = key_with(&h, &owner, json!(["clients_read"])).await;
+    let ids = async || -> Vec<i64> {
+        let (status, list) = h.get("/api/admin/api-keys", &owner).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["id"].as_i64().unwrap())
+            .collect()
+    };
+    let before = ids().await;
+    let id = before[0];
+    let hide = format!("/api/admin/api-keys/{id}/hide");
+    let send = async |path: &str, token: &str| {
+        let (status, _, body) = h
+            .send(Method::POST, path, Some(token), Some(json!({})))
+            .await;
+        (status, body)
+    };
+    sqlx::query(
+        "INSERT INTO ext_modules (id, manifest, api_key_id, installed_by) \
+         SELECT 'polls', '{}'::jsonb, id, created_by FROM api_keys WHERE id = $1",
+    )
+    .bind(id)
+    .execute(h.services().store().conn().await.unwrap().conn())
+    .await
+    .unwrap();
+
+    let (status, body) = send(&hide, &owner).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "api_keys.active");
+    assert_eq!(ids().await, before);
+
+    let (status, body) = send(&format!("/api/admin/api-keys/{id}/revoke"), &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for stranger in [&support, &settings] {
+        assert_eq!(send(&hide, stranger).await.0, StatusCode::FORBIDDEN);
+    }
+    assert!(ids().await.contains(&id));
+    for _ in 0..2 {
+        let (status, body) = send(&hide, &owner).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert!(!ids().await.contains(&id));
+    assert_eq!(ids().await.len(), before.len() - 1);
+    let (status, _) = h.get("/api/admin/clients?limit=5", &token).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send("/api/admin/api-keys/999999/hide", &owner).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let mut conn = h.services().store().conn().await.unwrap();
+    let (kept, module): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM api_keys WHERE id = $1), \
+                (SELECT api_key_id FROM ext_modules WHERE id = 'polls')",
+    )
+    .bind(id)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!((kept, module), (1, Some(id)));
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE entity_kind = 'api_key' AND entity_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        ["api_key.created", "api_key.revoked", "api_key.hidden"]
+    );
+    drop(conn);
+    h.db.cleanup().await;
+}

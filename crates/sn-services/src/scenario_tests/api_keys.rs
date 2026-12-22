@@ -253,3 +253,28 @@ async fn ключ_api_выпускается_только_с_паролем_и_�
     assert!(keys.principal(&own.token).await.is_ok());
     env.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn истёкший_ключ_убирают_из_списка_без_отзыва() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let owner = session(owner(services).await, AdminRole::Owner);
+    let keys = services.api_keys();
+    let issued = keys
+        .create(
+            &owner,
+            &request("Выгрузка", &[Permission::ClientsRead], Some(30)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        code(keys.hide(&owner, issued.key.id).await),
+        "api_keys.active"
+    );
+    env.clock.set(start() + Duration::days(31));
+    keys.hide(&owner, issued.key.id).await.unwrap();
+    assert_eq!(keys.list().await.unwrap(), []);
+    env.clock.set(start());
+    assert!(keys.principal(&issued.token).await.is_err());
+    env.db.cleanup().await;
+}

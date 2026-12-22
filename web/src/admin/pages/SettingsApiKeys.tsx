@@ -182,6 +182,23 @@ export function SettingsApiKeys() {
     }
   };
 
+  const hide = async (id: number) => {
+    setBusy(id);
+    setRowError(null);
+    try {
+      await api(`/api/admin/api-keys/${id}/hide`, { method: 'POST', body: {} });
+      setItems((list) => (list ? list.filter((k) => k.id !== id) : list));
+      setAsking(null);
+      if (issued?.key.id === id) {
+        setIssued(null);
+      }
+    } catch (err) {
+      setRowError({ id, text: failText(err, 'Ключ не убрался из списка') });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const available = OFFERED.filter(([permission]) => can(permission));
 
   return (
@@ -214,8 +231,8 @@ export function SettingsApiKeys() {
           const dead = key.revoked || key.expired;
           return (
             <div key={key.id} className="adm-item">
-              <div className={dead ? 'row adm-row off-row' : 'row adm-row'}>
-                <span className="adm-who">
+              <div className="row adm-row">
+                <span className={dead ? 'adm-who off-row' : 'adm-who'}>
                   <span className="adm-email">
                     {key.name} <span className="mono muted">{key.prefix}…</span>
                   </span>
@@ -224,27 +241,35 @@ export function SettingsApiKeys() {
                     {line.text} · автор {key.created_by}
                   </span>
                 </span>
-                {dead ? null : (
-                  <span className="adm-acts">
-                    <button
-                      type="button"
-                      className="b34 bad hov"
-                      aria-expanded={asking === key.id}
-                      disabled={busy !== null}
-                      onClick={() => setAsking(asking === key.id ? null : key.id)}
-                    >
-                      Отозвать
-                    </button>
-                  </span>
-                )}
+                <span className="adm-acts">
+                  <button
+                    type="button"
+                    className={dead ? 'b34 hov' : 'b34 bad hov'}
+                    aria-expanded={asking === key.id}
+                    disabled={busy !== null}
+                    onClick={() => setAsking(asking === key.id ? null : key.id)}
+                  >
+                    {dead ? 'Убрать' : 'Отозвать'}
+                  </button>
+                </span>
               </div>
               {asking === key.id ? (
                 <div className="row adm-ask">
-                  <span className="cap">Запросы с этим ключом сразу перестанут проходить. Вернуть ключ нельзя, только выпустить новый.</span>
+                  <span className="cap">
+                    {dead
+                      ? 'Ключ пропадёт из этого списка, вернуть его сюда нельзя. Записи о нём в журнале действий останутся.'
+                      : 'Запросы с этим ключом сразу перестанут проходить. Вернуть ключ нельзя, только выпустить новый.'}
+                  </span>
                   <span className="adm-acts">
-                    <button type="button" className="btn-bad" disabled={busy !== null} onClick={() => void revoke(key.id)}>
-                      {busy === key.id ? 'Отзываем…' : 'Отозвать ключ'}
-                    </button>
+                    {dead ? (
+                      <button type="button" className="btn-bad" disabled={busy !== null} onClick={() => void hide(key.id)}>
+                        {busy === key.id ? 'Убираем…' : 'Убрать из списка'}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn-bad" disabled={busy !== null} onClick={() => void revoke(key.id)}>
+                        {busy === key.id ? 'Отзываем…' : 'Отозвать ключ'}
+                      </button>
+                    )}
                     <button type="button" className="btn-line hov" disabled={busy !== null} onClick={() => setAsking(null)}>
                       Отменить
                     </button>
