@@ -25,6 +25,7 @@ pub const IMAGES: SiteImages = SiteImages {
         empty: "cabinet_image.empty",
         too_heavy: "cabinet_image.too_heavy",
         format: "cabinet_image.format",
+        svg: "cabinet_image.svg",
         damaged: "cabinet_image.damaged",
         too_small: "cabinet_image.too_small",
         too_large: "cabinet_image.too_large",

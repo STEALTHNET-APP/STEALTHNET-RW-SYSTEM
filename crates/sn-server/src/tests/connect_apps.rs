@@ -177,7 +177,7 @@ async fn значки_приложений_загружаются_и_отдаю�
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         body["error"]["message"],
-        "В SVG есть скрипты или внешние ссылки"
+        "В SVG есть скрипты, внешние ссылки или служебные данные редактора. Сохраните картинку как обычный или оптимизированный SVG"
     );
     let (status, body) = upload(&h, &owner, "text/plain", b"hello".to_vec()).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");

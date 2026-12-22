@@ -70,7 +70,7 @@ async fn лендинг_правится_в_настройках_и_сразу_�
     assert_eq!(view["image"]["max_bytes"], 1024 * 1024);
     assert_eq!(
         view["image"]["types"],
-        json!(["image/png", "image/jpeg", "image/webp"])
+        json!(["image/png", "image/jpeg", "image/webp", "image/svg+xml"])
     );
 
     let (status, headers, body) = public(&h, None).await;
@@ -225,7 +225,7 @@ async fn картинки_лендинга_загружаются_и_отдаю�
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
     assert_eq!(body["error"]["code"], "landing_image.format");
     let (status, body) = upload(&h, &owner, "image/svg+xml", b"<svg/>".to_vec()).await;
-    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let mut heavy = logo_png(800, 600, 1);
     heavy.resize(2 * 1024 * 1024, 0);
     let (status, body) = upload(&h, &owner, "image/png", heavy).await;

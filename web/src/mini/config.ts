@@ -27,7 +27,7 @@ export type SectionKey =
 
 export type Glyph = 'send' | 'globe' | 'chat' | 'mail' | 'book' | 'file' | 'gift' | 'percent' | 'trophy' | 'zap' | 'flag' | 'phone';
 
-export type ImageKind = 'png' | 'jpeg' | 'webp';
+export type ImageKind = 'png' | 'jpeg' | 'webp' | 'svg';
 
 export type MiniImage = { tag: string; kind?: ImageKind; width?: number; height?: number; url?: string };
 

@@ -124,11 +124,11 @@ fn problem(image: SiteImage, problem: ImageProblem) -> ServiceError {
                 SiteImage::Favicon => "Файл больше 512 КБ: уменьшите значок".to_string(),
             },
         ),
-        ImageProblem::Format => (
+        ImageProblem::Format | ImageProblem::Svg(_) => (
             "logo.format",
             "favicon.format",
             match image {
-                SiteImage::Logo => "Подходят только PNG, JPEG и WebP".to_string(),
+                SiteImage::Logo => "Подходят только PNG, JPEG и WebP. SVG не подойдёт: логотип идёт и в письма, и на значок вкладки".to_string(),
                 SiteImage::Favicon => "Подходят только PNG и ICO".to_string(),
             },
         ),

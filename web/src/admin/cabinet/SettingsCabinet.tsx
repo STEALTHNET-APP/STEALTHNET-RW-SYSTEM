@@ -31,7 +31,7 @@ const LIMITS = { page_css: 50_000, block_css: 10_000 };
 
 async function sendImage(file: File, rules: ImageRules): Promise<{ url: string }> {
   if (!rules.types.includes(file.type)) {
-    throw new ApiError(0, 'cabinet_image.format', 'Подходят только PNG, JPEG и WebP');
+    throw new ApiError(0, 'cabinet_image.format', 'Подходят только PNG, JPEG, WebP и SVG');
   }
   if (file.size > rules.max_bytes) {
     throw new ApiError(0, 'cabinet_image.too_heavy', `Файл больше ${weight(rules.max_bytes)}: уменьшите картинку`);

@@ -6,12 +6,13 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sn_domain::connect::{
     self, APPS_MAX, AppIcon, BUTTONS_MAX, ConnectApp, ConnectApps, ICON_RULES, ICON_SVG_MAX,
-    ICON_TAG_LEN, IconKind, LABEL_MAX, LINK_MAX, NAME_MAX, NOTES_MAX, Platform, Step, SvgProblem,
-    TEXT_MAX, TITLE_MAX,
+    ICON_TAG_LEN, IconKind, LABEL_MAX, LINK_MAX, NAME_MAX, NOTES_MAX, Platform, Step, TEXT_MAX,
+    TITLE_MAX,
 };
 use sn_domain::ids::AdminId;
 use sn_domain::image::{self, ImageProblem};
 use sn_domain::settings::keys;
+use sn_domain::svg::SvgProblem;
 use sn_remnawave::RemnaError;
 use sn_store::{Db, SiteAsset};
 use std::collections::BTreeMap;
@@ -126,6 +127,7 @@ fn icon_problem(problem: ImageProblem) -> ServiceError {
             ICON_RULES.max_bytes / 1024
         ),
         ImageProblem::Format => "Подходят PNG, JPEG, WebP и SVG".to_string(),
+        ImageProblem::Svg(problem) => problem.sentence(),
         ImageProblem::Damaged => "Картинка повреждена: сохраните её заново".to_string(),
         ImageProblem::NotSquare => "Значок должен быть квадратным".to_string(),
         ImageProblem::TooSmall => format!("Значок меньше {} точек по стороне", ICON_RULES.min_side),
@@ -135,13 +137,7 @@ fn icon_problem(problem: ImageProblem) -> ServiceError {
 }
 
 fn svg_problem(problem: SvgProblem) -> ServiceError {
-    let text = problem.text();
-    let mut chars = text.chars();
-    let message = chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect::<String>())
-        .unwrap_or_default();
-    ServiceError::rejected("connect_apps.icon", message)
+    ServiceError::rejected("connect_apps.icon", problem.sentence())
 }
 
 fn summary(apps: &ConnectApps) -> serde_json::Value {
@@ -327,11 +323,8 @@ impl<'a> ConnectAppsOps<'a> {
         admin: AdminId,
     ) -> ServiceResult<UploadedIcon> {
         let (bytes, kind) = if svg {
-            connect::check_svg(bytes).map_err(svg_problem)?;
-            let text = std::str::from_utf8(bytes).map_err(|_| svg_problem(SvgProblem::Format))?;
-            let fixed = connect::with_svg_namespace(text).into_bytes();
-            connect::check_svg(&fixed).map_err(svg_problem)?;
-            (fixed, IconKind::Svg)
+            let safe = connect::safe_icon_svg(bytes).map_err(svg_problem)?;
+            (safe, IconKind::Svg)
         } else {
             let info = image::check(bytes, &ICON_RULES).map_err(icon_problem)?;
             let kind = IconKind::from_image(info.kind)

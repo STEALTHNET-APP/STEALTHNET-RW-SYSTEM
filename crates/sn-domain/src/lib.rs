@@ -49,6 +49,7 @@ pub mod settings;
 pub mod sub_key;
 pub mod subscription;
 pub mod support;
+pub mod svg;
 pub mod tariff;
 pub mod tariff_texts;
 pub mod traffic;

@@ -32,7 +32,7 @@ export type BlockKind = 'hero' | 'features' | 'steps' | 'plans' | 'servers' | 'f
 export type SectionKind = Exclude<BlockKind, 'hero' | 'footer'>;
 export type MenuKind = 'features' | 'steps' | 'plans' | 'servers' | 'faq';
 export type ItemKind = 'features' | 'steps' | 'faq';
-export type ImageKind = 'png' | 'jpeg' | 'webp';
+export type ImageKind = 'png' | 'jpeg' | 'webp' | 'svg';
 export type Art = 'default' | 'image' | 'none';
 
 export type Text = string | null | undefined;

@@ -213,6 +213,7 @@ export function CssEditor({ label, value, max, problem, imageRule, rows, hint, p
           {busy ? 'Загружаем…' : 'Загрузить картинку'}
         </button>
         <input ref={file} type="file" accept={types.join(',')} hidden onChange={(e) => void send(e.target.files?.[0])} />
+        <span className="cap">PNG, JPEG, WebP до 1 МБ или SVG до 256 КБ</span>
       </div>
       {imageError ? (
         <span className="err" role="alert">

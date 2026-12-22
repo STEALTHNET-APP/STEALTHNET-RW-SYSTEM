@@ -79,7 +79,7 @@ export const IMAGE_RULES: ImageRules = {
   max_bytes: 1024 * 1024,
   min_side: 100,
   max_side: 4096,
-  types: ['image/png', 'image/jpeg', 'image/webp'],
+  types: ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'],
 };
 
 export type SectionInfo = { key: SectionKey; title: string; off: string | null };

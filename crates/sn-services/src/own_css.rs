@@ -178,6 +178,7 @@ pub struct ImageCodes {
     pub empty: &'static str,
     pub too_heavy: &'static str,
     pub format: &'static str,
+    pub svg: &'static str,
     pub damaged: &'static str,
     pub too_small: &'static str,
     pub too_large: &'static str,
@@ -207,9 +208,11 @@ impl SiteImages {
                 codes.too_heavy,
                 "Файл больше 1 МБ: уменьшите картинку".to_string(),
             ),
-            ImageProblem::Format | ImageProblem::NotSquare => {
-                (codes.format, "Подходят только PNG, JPEG и WebP".to_string())
-            }
+            ImageProblem::Format | ImageProblem::NotSquare => (
+                codes.format,
+                "Подходят только PNG, JPEG, WebP и SVG".to_string(),
+            ),
+            ImageProblem::Svg(problem) => (codes.svg, problem.sentence()),
             ImageProblem::Damaged => (
                 codes.damaged,
                 "Картинка повреждена или сохранена не до конца".to_string(),
@@ -246,8 +249,9 @@ impl SiteImages {
         admin: AdminId,
         keep: &[String],
     ) -> ServiceResult<(UploadedImage, Value)> {
-        let info = image::check(bytes, &LANDING_RULES).map_err(|problem| self.refusal(problem))?;
-        let digest = hex::encode(Sha256::digest(bytes));
+        let (info, bytes) =
+            image::accept(bytes, &LANDING_RULES).map_err(|problem| self.refusal(problem))?;
+        let digest = hex::encode(Sha256::digest(&bytes));
         let tag = digest[..IMAGE_TAG_LEN].to_string();
         let name = self.asset_name(&tag);
         let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
@@ -265,7 +269,7 @@ impl SiteImages {
                 &name,
                 &SiteAsset {
                     content_type: info.kind.content_type().to_string(),
-                    bytes: bytes.to_vec(),
+                    bytes: bytes.into_owned(),
                     sha256: digest.clone(),
                 },
                 Some(admin),

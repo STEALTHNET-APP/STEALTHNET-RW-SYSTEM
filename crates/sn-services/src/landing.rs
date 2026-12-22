@@ -100,8 +100,9 @@ fn image_problem(problem: ImageProblem) -> ServiceError {
         ),
         ImageProblem::Format | ImageProblem::NotSquare => (
             "landing_image.format",
-            "Подходят только PNG, JPEG и WebP".to_string(),
+            "Подходят только PNG, JPEG, WebP и SVG".to_string(),
         ),
+        ImageProblem::Svg(problem) => ("landing_image.svg", problem.sentence()),
         ImageProblem::Damaged => (
             "landing_image.damaged",
             "Картинка повреждена или сохранена не до конца".to_string(),
@@ -283,8 +284,8 @@ impl<'a> LandingOps<'a> {
     }
 
     pub async fn upload_image(&self, bytes: &[u8], admin: AdminId) -> ServiceResult<UploadedImage> {
-        let info = image::check(bytes, &LANDING_RULES).map_err(image_problem)?;
-        let digest = hex::encode(Sha256::digest(bytes));
+        let (info, bytes) = image::accept(bytes, &LANDING_RULES).map_err(image_problem)?;
+        let digest = hex::encode(Sha256::digest(&bytes));
         let tag = digest[..IMAGE_TAG_LEN].to_string();
         let name = asset_name(&tag);
         let size = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
@@ -312,7 +313,7 @@ impl<'a> LandingOps<'a> {
                 &name,
                 &SiteAsset {
                     content_type: info.kind.content_type().to_string(),
-                    bytes: bytes.to_vec(),
+                    bytes: bytes.into_owned(),
                     sha256: digest.clone(),
                 },
                 Some(admin),

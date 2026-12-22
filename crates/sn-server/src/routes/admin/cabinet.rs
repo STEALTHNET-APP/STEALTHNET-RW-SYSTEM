@@ -63,12 +63,12 @@ async fn upload(
     admin.require(Permission::Settings)?;
     if !matches!(
         declared_type(&headers).as_str(),
-        "image/png" | "image/jpeg" | "image/webp"
+        "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml"
     ) {
         return Err(ApiError::new(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "cabinet_image.format",
-            "Подходят только PNG, JPEG и WebP",
+            "Подходят только PNG, JPEG, WebP и SVG",
         ));
     }
     Ok(Json(

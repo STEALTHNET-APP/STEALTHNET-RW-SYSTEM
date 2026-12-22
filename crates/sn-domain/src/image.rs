@@ -1,4 +1,6 @@
+use crate::svg::{self, SvgProblem};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 pub const LOGO_MAX_BYTES: usize = 1024 * 1024;
 pub const LOGO_MIN_SIDE: u32 = 32;
@@ -9,6 +11,7 @@ pub const FAVICON_MAX_SIDE: u32 = 1024;
 pub const LANDING_MAX_BYTES: usize = 1024 * 1024;
 pub const LANDING_MIN_SIDE: u32 = 100;
 pub const LANDING_MAX_SIDE: u32 = 4096;
+pub const SVG_MAX_BYTES: usize = 256 * 1024;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const ICO_SIGNATURE: [u8; 4] = [0, 0, 1, 0];
@@ -21,6 +24,7 @@ pub enum ImageKind {
     Png,
     Jpeg,
     Webp,
+    Svg,
     Ico,
 }
 
@@ -30,6 +34,7 @@ impl ImageKind {
             ImageKind::Png => "image/png",
             ImageKind::Jpeg => "image/jpeg",
             ImageKind::Webp => "image/webp",
+            ImageKind::Svg => "image/svg+xml",
             ImageKind::Ico => "image/x-icon",
         }
     }
@@ -39,6 +44,7 @@ impl ImageKind {
             ImageKind::Png => "png",
             ImageKind::Jpeg => "jpg",
             ImageKind::Webp => "webp",
+            ImageKind::Svg => "svg",
             ImageKind::Ico => "ico",
         }
     }
@@ -52,6 +58,8 @@ impl ImageKind {
             Some(ImageKind::Webp)
         } else if bytes.len() >= 6 && bytes.starts_with(&ICO_SIGNATURE) {
             Some(ImageKind::Ico)
+        } else if svg::looks_like_svg(bytes) {
+            Some(ImageKind::Svg)
         } else {
             None
         }
@@ -74,6 +82,7 @@ pub enum ImageProblem {
     TooSmall,
     TooLarge,
     NotSquare,
+    Svg(SvgProblem),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +111,12 @@ pub const FAVICON_RULES: ImageRules = ImageRules {
 };
 
 pub const LANDING_RULES: ImageRules = ImageRules {
-    kinds: &[ImageKind::Png, ImageKind::Jpeg, ImageKind::Webp],
+    kinds: &[
+        ImageKind::Png,
+        ImageKind::Jpeg,
+        ImageKind::Webp,
+        ImageKind::Svg,
+    ],
     max_bytes: LANDING_MAX_BYTES,
     min_side: LANDING_MIN_SIDE,
     max_side: LANDING_MAX_SIDE,
@@ -115,6 +129,7 @@ pub fn inspect(bytes: &[u8]) -> Option<ImageInfo> {
         ImageKind::Png => png_size(bytes),
         ImageKind::Jpeg => jpeg_size(bytes),
         ImageKind::Webp => webp_size(bytes),
+        ImageKind::Svg => svg::svg_size(bytes),
         ImageKind::Ico => ico_size(bytes),
     }?;
     (width > 0 && height > 0).then_some(ImageInfo {
@@ -131,8 +146,12 @@ pub fn check(bytes: &[u8], rules: &ImageRules) -> Result<ImageInfo, ImageProblem
     if bytes.len() > rules.max_bytes {
         return Err(ImageProblem::TooHeavy);
     }
-    if !ImageKind::sniff(bytes).is_some_and(|kind| rules.kinds.contains(&kind)) {
-        return Err(ImageProblem::Format);
+    let kind = ImageKind::sniff(bytes)
+        .filter(|kind| rules.kinds.contains(kind))
+        .ok_or(ImageProblem::Format)?;
+    if kind == ImageKind::Svg {
+        svg::check_svg(bytes, SVG_MAX_BYTES).map_err(ImageProblem::Svg)?;
+        return inspect(bytes).ok_or(ImageProblem::Svg(SvgProblem::Unsized));
     }
     let info = inspect(bytes).ok_or(ImageProblem::Damaged)?;
     if rules.square && info.width != info.height {
@@ -145,6 +164,18 @@ pub fn check(bytes: &[u8], rules: &ImageRules) -> Result<ImageInfo, ImageProblem
         return Err(ImageProblem::TooLarge);
     }
     Ok(info)
+}
+
+pub fn accept<'a>(
+    bytes: &'a [u8],
+    rules: &ImageRules,
+) -> Result<(ImageInfo, Cow<'a, [u8]>), ImageProblem> {
+    let info = check(bytes, rules)?;
+    if info.kind != ImageKind::Svg {
+        return Ok((info, Cow::Borrowed(bytes)));
+    }
+    let safe = svg::safe_svg(bytes, SVG_MAX_BYTES).map_err(ImageProblem::Svg)?;
+    Ok((info, Cow::Owned(safe)))
 }
 
 pub fn check_logo(bytes: &[u8]) -> Result<ImageInfo, ImageProblem> {
@@ -460,5 +491,37 @@ mod tests {
         assert_eq!(ImageKind::Png.content_type(), "image/png");
         assert_eq!(ImageKind::Jpeg.extension(), "jpg");
         assert_eq!(ImageKind::Webp.content_type(), "image/webp");
+    }
+
+    #[test]
+    fn svg_только_там_где_он_разрешён_и_только_безопасный() {
+        let svg = br#"<svg viewBox="0 0 24 12"><path d="M0 0"/></svg>"#;
+        let (info, stored) = accept(svg, &LANDING_RULES).unwrap();
+        assert_eq!(
+            (info.kind, info.width, info.height),
+            (ImageKind::Svg, 24, 12)
+        );
+        assert!(stored.starts_with(b"<svg xmlns="));
+        assert_eq!(inspect(&stored), Some(info));
+        assert_eq!(check_logo(svg), Err(ImageProblem::Format));
+        assert_eq!(check_favicon(svg), Err(ImageProblem::Format));
+        assert_eq!(
+            check_landing(b"<svg viewBox='0 0 9 9' onload='x()'></svg>"),
+            Err(ImageProblem::Svg(SvgProblem::Unsafe))
+        );
+        assert_eq!(
+            check_landing(b"<svg></svg>"),
+            Err(ImageProblem::Svg(SvgProblem::Unsized))
+        );
+        let heavy = format!("<svg>{}</svg>", " ".repeat(SVG_MAX_BYTES));
+        assert_eq!(
+            check_landing(heavy.as_bytes()),
+            Err(ImageProblem::Svg(SvgProblem::TooHeavy(SVG_MAX_BYTES)))
+        );
+        let png = png(800, 600);
+        assert!(matches!(
+            accept(&png, &LANDING_RULES),
+            Ok((_, Cow::Borrowed(_)))
+        ));
     }
 }

@@ -20,6 +20,7 @@ const ICON_CACHE: &str = "public, max-age=300";
 const TAB_ICON_CACHE: &str = "public, max-age=3600";
 const IMAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
 const ICON_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+const SVG_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 const LANDING_CACHE: &str = "no-cache";
 const STYLE_POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
 
@@ -338,13 +339,20 @@ fn style_file(style: Option<Arc<StyleFile>>, version: &str, headers: &HeaderMap)
         .into_response()
 }
 
+fn image_policy(kind: ImageKind) -> &'static str {
+    match kind {
+        ImageKind::Svg => SVG_POLICY,
+        _ => IMAGE_POLICY,
+    }
+}
+
 fn image_response(found: ServiceResult<Option<(ImageKind, Vec<u8>)>>, extension: &str) -> Response {
     match found {
         Ok(Some((kind, bytes))) if kind.extension() == extension => (
             [
                 (header::CONTENT_TYPE, kind.content_type()),
                 (header::CACHE_CONTROL, IMAGE_CACHE),
-                (header::CONTENT_SECURITY_POLICY, IMAGE_POLICY),
+                (header::CONTENT_SECURITY_POLICY, image_policy(kind)),
             ],
             bytes,
         )

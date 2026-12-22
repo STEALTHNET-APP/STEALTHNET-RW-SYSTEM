@@ -72,7 +72,7 @@ export const IMAGE_RULES: ImageRules = {
   max_bytes: 1024 * 1024,
   min_side: 100,
   max_side: 4096,
-  types: ['image/png', 'image/jpeg', 'image/webp'],
+  types: ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'],
 };
 
 type Uploaded = { tag: string; kind: ImageKind; width: number; height: number; size: number; url: string };
@@ -454,7 +454,7 @@ export function LinksEditor({ links, onChange, max, addLabel, what, ctx, section
 
 export async function sendImage(file: File, rules: ImageRules): Promise<LandingImage & { url: string }> {
   if (!rules.types.includes(file.type)) {
-    throw new ApiError(0, 'landing_image.format', 'Подходят только PNG, JPEG и WebP');
+    throw new ApiError(0, 'landing_image.format', 'Подходят только PNG, JPEG, WebP и SVG');
   }
   if (file.size > rules.max_bytes) {
     throw new ApiError(0, 'landing_image.too_heavy', `Файл больше ${weight(rules.max_bytes)}: уменьшите картинку`);

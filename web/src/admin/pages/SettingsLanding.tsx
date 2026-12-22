@@ -672,7 +672,7 @@ function HeroFields({ block, change, ctx, sections, limits, rules, kit }: BodyPr
             image={block.image}
             rules={rules}
             what="первый экран"
-            hint={`PNG, JPEG или WebP до ${weight(rules.max_bytes)}. На телефоне картинка встаёт под кнопки`}
+            hint={`PNG, JPEG, WebP до ${weight(rules.max_bytes)} или SVG до 256 КБ. На телефоне картинка встаёт под кнопки`}
             onChange={(image) => change({ ...block, image })}
           />
         ) : (

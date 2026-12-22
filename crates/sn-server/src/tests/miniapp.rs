@@ -281,9 +281,9 @@ async fn картинки_баннеров_загружаются_и_отдаю�
         ),
         (
             "image/svg+xml",
-            b"<svg onload=\"alert(1)\"/>".to_vec(),
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "miniapp_image.format",
+            b"<svg onload=\"alert(1)\"></svg>".to_vec(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "miniapp_image.svg",
         ),
         (
             "image/png",

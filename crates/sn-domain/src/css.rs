@@ -338,7 +338,7 @@ fn script_error(line: u32) -> CssError {
 fn own_image(path: &str, site: &CssSite) -> Option<String> {
     let file = path.strip_prefix(site.files)?;
     let (tag, extension) = file.split_once('.')?;
-    (valid_tag(tag) && matches!(extension, "png" | "jpg" | "webp")).then(|| tag.to_string())
+    (valid_tag(tag) && matches!(extension, "png" | "jpg" | "webp" | "svg")).then(|| tag.to_string())
 }
 
 fn has_scheme(url: &str) -> bool {
@@ -1621,6 +1621,11 @@ mod tests {
             checked.images.into_iter().collect::<Vec<_>>(),
             [(TAG.to_string(), 1), ("fedcba9876543210".into(), 1)]
         );
+        let drawn = page(&format!(
+            ".a {{ background: url(/api/public/landing/{TAG}.svg) }}"
+        ))
+        .unwrap();
+        assert!(drawn.images.contains_key(TAG));
         for css in [
             ".a { mask: url(#shape) }",
             ".a { background: url(/static/bg.png) }",
@@ -1677,7 +1682,7 @@ mod tests {
             "/api/client/me.png",
             "/api/public/landing/../../x.png",
             "/api/public/landing/0123456789ABCDEF.png",
-            "/api/public/landing/0123456789abcdef.svg",
+            "/api/public/landing/0123456789abcdef.gif",
             "/api/public/m/broadcast/unsubscribe/token",
             "/m/nodes/token/a.png",
             "/logout",

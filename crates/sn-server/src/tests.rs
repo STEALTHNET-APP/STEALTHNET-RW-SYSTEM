@@ -140,6 +140,7 @@ mod support_mode;
 mod support_queue;
 mod support_replies;
 mod support_role;
+mod svg_images;
 mod telegram_link;
 mod telegram_webhook;
 mod torrents;

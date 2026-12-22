@@ -235,7 +235,7 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
                     image={banner.image_en}
                     rules={kit.rules}
                     what={name}
-                    hint={banner.image ? 'Необязательно: без неё покажем картинку на русском' : `PNG, JPEG или WebP до ${weight(kit.rules.max_bytes)}`}
+                    hint={banner.image ? 'Необязательно: без неё покажем картинку на русском' : `PNG, JPEG, WebP до ${weight(kit.rules.max_bytes)} или SVG до 256 КБ`}
                     onChange={(image_en) => set({ ...banner, image_en: image_en ?? undefined })}
                   />
                 ) : (
@@ -244,7 +244,7 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
                     image={banner.image}
                     rules={kit.rules}
                     what={name}
-                    hint={`PNG, JPEG или WebP до ${weight(kit.rules.max_bytes)}. Лучше горизонтальная, от 1000 точек в ширину`}
+                    hint={`PNG, JPEG, WebP до ${weight(kit.rules.max_bytes)} или SVG до 256 КБ. Лучше горизонтальная, от 1000 точек в ширину`}
                     onChange={(image) => set({ ...banner, image: image ?? undefined })}
                   />
                 )}

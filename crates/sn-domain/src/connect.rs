@@ -1,6 +1,7 @@
 use crate::client::Locale;
 use crate::image::{ImageKind, ImageRules};
 use crate::landing::{clean_line, clean_paragraph};
+use crate::svg::{self, SvgProblem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -18,7 +19,6 @@ pub const ICON_SVG_MAX: usize = 32 * 1024;
 pub const URL_SLOT: &str = "{url}";
 pub const NAME_SLOT: &str = "{name}";
 pub const HAPP_ADD_LINK: &str = "happ://add/{url}";
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 pub const ICON_RULES: ImageRules = ImageRules {
     kinds: &[ImageKind::Png, ImageKind::Jpeg, ImageKind::Webp],
@@ -217,16 +217,14 @@ impl IconKind {
             ImageKind::Png => Some(IconKind::Png),
             ImageKind::Jpeg => Some(IconKind::Jpeg),
             ImageKind::Webp => Some(IconKind::Webp),
+            ImageKind::Svg => Some(IconKind::Svg),
             ImageKind::Ico => None,
         }
     }
 
     pub fn sniff(bytes: &[u8]) -> Option<IconKind> {
-        if check_svg(bytes).is_ok() {
-            return Some(IconKind::Svg);
-        }
         ImageKind::sniff(bytes)
-            .filter(|kind| ICON_RULES.kinds.contains(kind))
+            .filter(|kind| *kind == ImageKind::Svg || ICON_RULES.kinds.contains(kind))
             .and_then(IconKind::from_image)
     }
 }
@@ -784,137 +782,8 @@ pub fn fill_link(link: &str, url: &str, name: &str) -> String {
     link.replace(URL_SLOT, url).replace(NAME_SLOT, &name)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SvgProblem {
-    TooHeavy,
-    Format,
-    Unsafe,
-}
-
-impl SvgProblem {
-    pub fn text(self) -> &'static str {
-        match self {
-            SvgProblem::TooHeavy => "файл SVG тяжелее 32 КБ",
-            SvgProblem::Format => "это не картинка SVG",
-            SvgProblem::Unsafe => "в SVG есть скрипты или внешние ссылки",
-        }
-    }
-}
-
-fn svg_body(lower: &str) -> Option<&str> {
-    let mut rest = lower.trim_start_matches('\u{feff}').trim_start();
-    loop {
-        if let Some(after) = rest.strip_prefix("<?xml") {
-            rest = after.split_once("?>")?.1.trim_start();
-        } else if let Some(after) = rest.strip_prefix("<!--") {
-            rest = after.split_once("-->")?.1.trim_start();
-        } else {
-            break;
-        }
-    }
-    let after = rest.strip_prefix("<svg")?;
-    after
-        .starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
-        .then_some(rest)
-}
-
-fn event_attribute(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    (1..bytes.len().saturating_sub(2)).any(|i| {
-        if bytes[i] != b'o' || bytes[i + 1] != b'n' {
-            return false;
-        }
-        if !(bytes[i - 1].is_ascii_whitespace() || matches!(bytes[i - 1], b'"' | b'\'' | b'/')) {
-            return false;
-        }
-        let mut at = i + 2;
-        while at < bytes.len() && bytes[at].is_ascii_alphabetic() {
-            at += 1;
-        }
-        if at == i + 2 {
-            return false;
-        }
-        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        bytes.get(at) == Some(&b'=')
-    })
-}
-
-fn outside_reference(lower: &str) -> bool {
-    let local = |value: &str| {
-        let value = value
-            .trim_start()
-            .trim_start_matches(['"', '\''])
-            .trim_start();
-        value.starts_with('#') || value.starts_with("data:image/")
-    };
-    let href = lower.match_indices("href").any(|(at, _)| {
-        lower[at + 4..]
-            .trim_start()
-            .strip_prefix('=')
-            .is_some_and(|value| !local(value))
-    });
-    href || lower
-        .match_indices("url(")
-        .any(|(at, _)| !local(&lower[at + 4..]))
-}
-
-fn prefixed_element(lower: &str) -> bool {
-    lower.match_indices('<').any(|(at, _)| {
-        lower[at + 1..]
-            .trim_start_matches('/')
-            .split(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))
-            .next()
-            .is_some_and(|name| name.contains(':'))
-    })
-}
-
-pub fn check_svg(bytes: &[u8]) -> Result<(), SvgProblem> {
-    if bytes.len() > ICON_SVG_MAX {
-        return Err(SvgProblem::TooHeavy);
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| SvgProblem::Format)?;
-    let lower = text.to_ascii_lowercase();
-    if svg_body(&lower).is_none() || !lower.contains("</svg>") {
-        return Err(SvgProblem::Format);
-    }
-    let unsafe_parts = [
-        "<script",
-        "<foreignobject",
-        "<iframe",
-        "<embed",
-        "<object",
-        "<!doctype",
-        "<!entity",
-        "<handler",
-        "<listener",
-        "javascript:",
-        "vbscript:",
-        "@import",
-    ];
-    if unsafe_parts.iter().any(|part| lower.contains(part))
-        || prefixed_element(&lower)
-        || event_attribute(&lower)
-        || outside_reference(&lower)
-    {
-        return Err(SvgProblem::Unsafe);
-    }
-    Ok(())
-}
-
-pub fn with_svg_namespace(svg: &str) -> String {
-    let lower = svg.to_ascii_lowercase();
-    let Some(body) = svg_body(&lower) else {
-        return svg.to_string();
-    };
-    let start = lower.len() - body.len();
-    let head_end = body.find('>').map_or(body.len(), |end| end);
-    if body[..head_end].contains("xmlns=") && body[..head_end].contains(SVG_NS) {
-        return svg.to_string();
-    }
-    let insert = start + "<svg".len();
-    format!("{} xmlns=\"{SVG_NS}\"{}", &svg[..insert], &svg[insert..])
+pub fn safe_icon_svg(bytes: &[u8]) -> Result<Vec<u8>, SvgProblem> {
+    svg::safe_svg(bytes, ICON_SVG_MAX)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1304,14 +1173,15 @@ pub fn from_remnawave(config: &Value) -> Result<RemnaImport, String> {
                 .and_then(Value::as_str)
                 .and_then(|key| library.and_then(|lib| lib.get(key)))
                 .and_then(Value::as_str);
-            let svg = match svg {
-                Some(svg) if check_svg(svg.as_bytes()).is_ok() => Some(with_svg_namespace(svg)),
-                Some(_) => {
+            let svg = svg.and_then(|svg| {
+                let safe = safe_icon_svg(svg.as_bytes())
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                if safe.is_none() {
                     log.bad_icons += 1;
-                    None
                 }
-                None => None,
-            };
+                safe
+            });
             let blocks: Vec<&Value> = raw
                 .get("blocks")
                 .and_then(Value::as_array)
@@ -1796,38 +1666,19 @@ mod tests {
     }
 
     #[test]
-    fn svg_проверяется_на_скрипты_и_внешние_ссылки() {
-        let good = r##"<?xml version="1.0"?><!-- logo --><svg width="50" height="50" viewBox="0 0 50 50"><defs><linearGradient id="g"/></defs><path fill="url(#g)" d="M0 0h50v50z"/><use href="#g"/></svg>"##;
-        assert_eq!(check_svg(good.as_bytes()), Ok(()));
-        assert_eq!(IconKind::sniff(good.as_bytes()), Some(IconKind::Svg));
-        for bad in [
-            r#"<svg><script>alert(1)</script></svg>"#,
-            r#"<svg onload="alert(1)"><path/></svg>"#,
-            r#"<svg><a href="javascript:alert(1)"><path/></a></svg>"#,
-            r#"<svg><image href="https://evil.example/x.png"/></svg>"#,
-            r#"<svg><path style="fill:url(https://evil.example/a)"/></svg>"#,
-            r#"<svg><foreignObject><div/></foreignObject></svg>"#,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg"><x:script>alert(1)</x:script></svg>"#,
-            r#"<svg xmlns:h="http://www.w3.org/1999/xhtml"><h:iframe src="https://evil.example"/></svg>"#,
-        ] {
-            assert_eq!(check_svg(bad.as_bytes()), Err(SvgProblem::Unsafe), "{bad}");
-        }
-        let linked = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><path id="p" d="M0 0h1v1z"/></defs><use xlink:href="#p"/></svg>"##;
-        assert_eq!(check_svg(linked.as_bytes()), Ok(()));
+    fn значок_svg_проверяется_при_загрузке_и_узнаётся_при_отдаче() {
+        let icon = r#"<svg viewBox="0 0 50 50"><path d="M0 0h50v50z"/></svg>"#;
+        let stored = safe_icon_svg(icon.as_bytes()).unwrap();
+        assert_eq!(IconKind::sniff(&stored), Some(IconKind::Svg));
         assert_eq!(
-            check_svg(b"<html><svg></svg></html>"),
-            Err(SvgProblem::Format)
+            safe_icon_svg(b"<svg><script/></svg>"),
+            Err(SvgProblem::Unsafe)
         );
-        assert_eq!(check_svg(b"<svgfoo></svgfoo>"), Err(SvgProblem::Format));
-        assert_eq!(check_svg(&[0xff, 0xfe]), Err(SvgProblem::Format));
         let heavy = format!("<svg>{}</svg>", " ".repeat(ICON_SVG_MAX));
-        assert_eq!(check_svg(heavy.as_bytes()), Err(SvgProblem::TooHeavy));
         assert_eq!(
-            with_svg_namespace(r#"<svg width="5"><path/></svg>"#),
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="5"><path/></svg>"#
+            safe_icon_svg(heavy.as_bytes()),
+            Err(SvgProblem::TooHeavy(ICON_SVG_MAX))
         );
-        let with_ns = r#"<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>"#;
-        assert_eq!(with_svg_namespace(with_ns), with_ns);
     }
 
     fn localized(ru: &str, en: &str) -> Value {
