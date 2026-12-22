@@ -23,10 +23,10 @@ const SNAPSHOT: &str = "WITH active AS ( \
        UNION ALL SELECT 'never', count(*) FROM active WHERE first_connected_at IS NULL \
        UNION ALL SELECT 'autorenew.on', count(*) FROM active WHERE kind = 'paid' AND autorenew_enabled \
        UNION ALL SELECT 'paying', count(DISTINCT client_id) FROM active WHERE kind = 'paid' \
-       UNION ALL SELECT 'balance.main', COALESCE(sum(amount_minor), 0)::bigint FROM client_balances \
-         WHERE wallet = 'main' AND currency = $2 \
-       UNION ALL SELECT 'balance.referral', COALESCE(sum(amount_minor), 0)::bigint FROM client_balances \
-         WHERE wallet = 'referral' AND currency = $2 \
+       UNION ALL SELECT 'balance.main', COALESCE(sum(amount_minor), 0)::bigint FROM client_balances b \
+         JOIN clients c ON c.id = b.client_id AND c.deleted_at IS NULL WHERE b.wallet = 'main' AND b.currency = $2 \
+       UNION ALL SELECT 'balance.referral', COALESCE(sum(amount_minor), 0)::bigint FROM client_balances b \
+         JOIN clients c ON c.id = b.client_id AND c.deleted_at IS NULL WHERE b.wallet = 'referral' AND b.currency = $2 \
        UNION ALL SELECT 'blocked', count(*) FROM clients WHERE status = 'blocked' AND deleted_at IS NULL \
        UNION ALL SELECT 'bot_blocked', count(*) FROM clients WHERE bot_unreachable AND deleted_at IS NULL \
      ) x ON CONFLICT (day, key) DO NOTHING";

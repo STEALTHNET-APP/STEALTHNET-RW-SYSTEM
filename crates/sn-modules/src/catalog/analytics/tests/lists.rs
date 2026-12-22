@@ -401,3 +401,129 @@ async fn клиент_сервиса_входа_назван_началом_по
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn деньги_на_балансах_сходятся_со_списком_после_списания_и_удаления() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let s = scene(db.store.clone()).await;
+    s.seed
+        .exec(&format!(
+            "INSERT INTO client_balances (client_id, wallet, currency, amount_minor) VALUES \
+               ({a}, 'main', 'RUB', 6700), ({b}, 'main', 'RUB', 500000000), ({c}, 'main', 'RUB', 0), \
+               ({e}, 'main', 'RUB', 1200), ({d}, 'main', 'USD', 900), \
+               ({a}, 'referral', 'RUB', 3800), ({b}, 'referral', 'RUB', 4400), ({d}, 'referral', 'USD', 700)",
+            a = s.a,
+            b = s.b,
+            c = s.c,
+            d = s.d,
+            e = s.e
+        ))
+        .await;
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Rub);
+    let check = async |main: &[(i64, i64)], referral: &[(i64, i64)], source: Option<&str>| {
+        let query = filtered(month(3, Compare::None), |q| {
+            q.source = source.map(str::to_string)
+        });
+        let r = ctx_report(&db.store, "clients", query).await;
+        let Detail::Table { rows, .. } = &metric(&r, "balances").detail else {
+            panic!("у балансов нет таблицы");
+        };
+        for (row, expected) in rows.iter().zip([main, referral]) {
+            let link = row.list.as_ref().expect("у баланса нет списка");
+            let q = ListQuery {
+                set: link.set.clone(),
+                source: source.map(str::to_string),
+                ..march("", None)
+            };
+            let found = page(&ctx, &owner(), &q, now()).await.unwrap();
+            let mut seen: Vec<(i64, i64)> = found
+                .items
+                .iter()
+                .map(|i| (i.client_id, i.amount.unwrap()))
+                .collect();
+            seen.sort_unstable();
+            let sum: i64 = seen.iter().map(|i| i.1).sum();
+            assert_eq!(found.kind, "clients", "{}", row.label);
+            assert_eq!(seen, expected, "{}", row.label);
+            assert_eq!(
+                row.cells,
+                vec![Some(sum as f64), Some(found.total as f64)],
+                "{}",
+                row.label
+            );
+        }
+        assert_eq!(metric(&r, "balances").value, rows[0].cells[0]);
+    };
+    check(
+        &[(s.a, 6_700), (s.b, 500_000_000), (s.e, 1_200)],
+        &[(s.a, 3_800), (s.b, 4_400)],
+        None,
+    )
+    .await;
+    check(&[(s.e, 1_200)], &[], Some("utm:vk")).await;
+    s.seed
+        .exec(&format!(
+            "UPDATE client_balances SET amount_minor = 499999000 WHERE client_id = {b} AND wallet = 'main'",
+            b = s.b
+        ))
+        .await;
+    check(
+        &[(s.a, 6_700), (s.b, 499_999_000), (s.e, 1_200)],
+        &[(s.a, 3_800), (s.b, 4_400)],
+        None,
+    )
+    .await;
+
+    let before = ctx_report(&db.store, "money", month(3, Compare::None)).await;
+    s.seed
+        .exec(&format!(
+            "UPDATE clients SET deleted_at = now() WHERE id = {b}",
+            b = s.b
+        ))
+        .await;
+    check(&[(s.a, 6_700), (s.e, 1_200)], &[(s.a, 3_800)], None).await;
+    spans::refresh(&db.store, Currency::Rub, None)
+        .await
+        .unwrap();
+    let after = ctx_report(&db.store, "money", month(3, Compare::None)).await;
+    for group in &after.groups {
+        for m in &group.metrics {
+            assert_eq!(m.value, metric(&before, m.key).value, "{}", m.key);
+        }
+    }
+    let revenue = page(&ctx, &owner(), &march("revenue", None), now())
+        .await
+        .unwrap();
+    assert!(revenue.items.iter().any(|i| i.client_id == s.b));
+    let spent = page(&ctx, &owner(), &march("balance", None), now())
+        .await
+        .unwrap();
+    assert_eq!((spent.kind, spent.total), ("payments", 1));
+
+    let mut conn = db.store.conn().await.unwrap();
+    crate::catalog::analytics::snapshots::daily(&mut conn, day(2026, 4, 15), Currency::Rub)
+        .await
+        .unwrap();
+    let kept: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT key, value FROM analytics_snapshots WHERE key LIKE 'balance.%' ORDER BY key",
+    )
+    .fetch_all(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        vec![
+            ("balance.main".to_string(), 7_900),
+            ("balance.referral".to_string(), 3_800)
+        ]
+    );
+    let main = conn
+        .ledger()
+        .holders(sn_domain::ledger::Wallet::Main, Currency::Rub)
+        .await
+        .unwrap();
+    assert_eq!((main.0, main.1.minor), (2, 7_900));
+}

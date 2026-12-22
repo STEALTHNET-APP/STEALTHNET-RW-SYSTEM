@@ -1,4 +1,7 @@
-use super::clients::{DEVICE_SLOTS, DEVICES_FULL, DEVICES_FULL_COND, DEVICES_SET};
+use super::clients::{
+    DEVICE_SLOTS, DEVICES_FULL, DEVICES_FULL_COND, DEVICES_SET, MAIN_BALANCE_SET,
+    REFERRAL_BALANCE_SET,
+};
 use super::facts::crypto_cond;
 use super::labels;
 use super::path::{PATH_SET, recorded_since, scope};
@@ -573,16 +576,18 @@ fn client_set(
                  FROM subscriptions sb WHERE {cond}"
             )
         }
-        "balance" | "referral_balance" => {
+        MAIN_BALANCE_SET | REFERRAL_BALANCE_SET => {
             let f = fc(sql, "b.client_id");
-            let wallet = if q.set == "balance" {
+            let wallet = if q.set == MAIN_BALANCE_SET {
                 "main"
             } else {
                 "referral"
             };
             format!(
                 "SELECT b.client_id, b.updated_at AS at, 'Баланс' AS what, b.amount_minor AS amount \
-                 FROM client_balances b WHERE b.wallet = '{wallet}' AND b.amount_minor > 0 AND {f}"
+                 FROM client_balances b JOIN clients bc ON bc.id = b.client_id AND bc.deleted_at IS NULL \
+                 WHERE b.wallet = '{wallet}' AND b.amount_minor > 0 \
+                   AND b.currency = (SELECT a.currency FROM analytics_state a WHERE a.id) AND {f}"
             )
         }
         "blocked" => {
@@ -724,8 +729,10 @@ async fn clients(
             .is_some_and(|s| s.starts_with(PathStop::Invoice.as_str()));
     let money = invoice
         || q.set.starts_with("mrr_")
-        || q.set.ends_with("balance")
-        || matches!(q.set.as_str(), referrals::INVITED_SET | BUYERS_SET);
+        || matches!(
+            q.set.as_str(),
+            MAIN_BALANCE_SET | REFERRAL_BALANCE_SET | referrals::INVITED_SET | BUYERS_SET
+        );
     let titles = ctx.core.payment_titles();
     let bills = if invoice {
         let seen: Vec<(i64, DateTime<Utc>)> =

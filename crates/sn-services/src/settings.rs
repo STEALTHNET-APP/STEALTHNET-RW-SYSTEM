@@ -2033,7 +2033,9 @@ impl<'a> SettingsOps<'a> {
             ));
         }
         let holders: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT client_id) FROM client_balances WHERE currency = $1 AND amount_minor > 0",
+            "SELECT count(DISTINCT b.client_id) FROM client_balances b \
+             JOIN clients c ON c.id = b.client_id AND c.deleted_at IS NULL \
+             WHERE b.currency = $1 AND b.amount_minor > 0",
         )
         .bind(from.code())
         .fetch_one(db.conn())

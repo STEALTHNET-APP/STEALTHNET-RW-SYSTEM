@@ -134,8 +134,9 @@ impl<'c> LedgerRepo<'c> {
         currency: Currency,
     ) -> StoreResult<(i64, Money)> {
         let (clients, total): (i64, i64) = sqlx::query_as(
-            "SELECT count(*), COALESCE(sum(amount_minor), 0)::bigint FROM client_balances \
-             WHERE wallet = $1 AND currency = $2 AND amount_minor > 0",
+            "SELECT count(*), COALESCE(sum(b.amount_minor), 0)::bigint FROM client_balances b \
+             JOIN clients c ON c.id = b.client_id AND c.deleted_at IS NULL \
+             WHERE b.wallet = $1 AND b.currency = $2 AND b.amount_minor > 0",
         )
         .bind(wallet.as_str())
         .bind(currency.code())

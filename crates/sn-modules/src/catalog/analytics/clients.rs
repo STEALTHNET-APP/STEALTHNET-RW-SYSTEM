@@ -237,6 +237,9 @@ async fn active_subs(c: &Ctx<'_>) -> StoreResult<Vec<SubRow>> {
     rows(&mut conn, &sql, &text).await
 }
 
+pub const MAIN_BALANCE_SET: &str = "main_balance";
+pub const REFERRAL_BALANCE_SET: &str = "referral_balance";
+
 struct Wallets {
     main: (f64, f64),
     referral: (f64, f64),
@@ -265,7 +268,8 @@ async fn wallets(c: &Ctx<'_>) -> StoreResult<Wallets> {
               count(*) FILTER (WHERE b.wallet = 'main' AND b.amount_minor > 0)::float8, \
               COALESCE(sum(b.amount_minor) FILTER (WHERE b.wallet = 'referral'), 0)::float8, \
               count(*) FILTER (WHERE b.wallet = 'referral' AND b.amount_minor > 0)::float8 \
-            FROM client_balances b WHERE b.currency = {cur} AND {fb}) w, \
+            FROM client_balances b JOIN clients bc ON bc.id = b.client_id AND bc.deleted_at IS NULL \
+            WHERE b.currency = {cur} AND {fb}) w, \
            (SELECT COALESCE(sum(be.delta_minor), 0)::float8, count(DISTINCT be.client_id)::float8 \
             FROM balance_entries be WHERE be.kind IN ('topup_bonus', 'topup_bonus_reversal') \
               AND be.currency = {cur} AND be.created_at >= {s} AND be.created_at < {e} AND {fe}) tb, \
@@ -672,14 +676,14 @@ pub async fn build(c: &Ctx<'_>) -> StoreResult<Vec<Group>> {
             label: "Основной баланс".into(),
             sub: None,
             cells: vec![Some(wal.main.0), Some(wal.main.1)],
-            list: Some(ListRef::clients("balance")),
+            list: Some(ListRef::clients(MAIN_BALANCE_SET)),
             children: Vec::new(),
         },
         Row {
             label: "Реферальный баланс".into(),
             sub: None,
             cells: vec![Some(wal.referral.0), Some(wal.referral.1)],
-            list: Some(ListRef::clients("referral_balance")),
+            list: Some(ListRef::clients(REFERRAL_BALANCE_SET)),
             children: Vec::new(),
         },
     ];
