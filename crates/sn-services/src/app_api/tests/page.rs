@@ -2,6 +2,7 @@ use super::*;
 use sn_domain::ClientId;
 use sn_domain::settings::{MultiSubscriptions, RenewalScope};
 use sn_domain::subscription::{Subscription, SubscriptionStatus};
+use sn_remnawave::RemnawaveApi;
 use sn_remnawave::fake::panel_time;
 
 const IP: &str = "203.0.113.5";
@@ -555,5 +556,85 @@ async fn после_оплаты_клиент_возвращается_на_ук
         back.link.as_deref(),
         Some("https://sub.example.com/paid.html?status=pending")
     );
+    kit.db.cleanup().await;
+}
+
+async fn vanish(kit: &Kit, subscription: &Subscription) {
+    let sync = kit.services.remna_sync();
+    assert!(sync.refresh_subscription(subscription.id).await.unwrap());
+    let user = subscription.remna.as_ref().unwrap().user_id;
+    kit.remna.delete_user(user).await.unwrap();
+    assert!(!sync.refresh_subscription(subscription.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn страница_удалённого_пользователя_оживает_после_оплаты() {
+    let Some(kit) = page_kit().await else { return };
+    let single = plan_for(&kit, "Одно устройство", 1).await;
+    let owner = client(&kit.services, 8_201).await;
+    let held = provision(&kit, owner, &single, 30).await;
+    let key = link(&held);
+    vanish(&kit, &held).await;
+
+    let paying = pay(&kit, &key, &buy(&single, 30)).await.unwrap();
+    let id = paying.payment_id.unwrap();
+    mark_paid(&kit, id).await;
+    deliver(&kit, paying.order_id).await;
+
+    let paid = payment(&kit, &key, id).await.unwrap();
+    assert_eq!(
+        (paid.payment.status, paid.payment.delivered),
+        ("paid", true)
+    );
+    assert_eq!(paid.subscription.status, "active");
+    assert!(plans(&kit, &key).await.unwrap().plans[0].current);
+    let after = fresh(&kit, &held).await;
+    assert_ne!(
+        after.remna.as_ref().unwrap().user_id,
+        held.remna.as_ref().unwrap().user_id
+    );
+    assert_eq!(link(&after), key);
+    assert_eq!(kit.remna.users().len(), 1);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn вход_по_ключу_удалённого_пользователя_работает_после_оплаты() {
+    let Some(kit) = app_kit().await else { return };
+    let config = serde_json::json!({
+        "key_login": true,
+        "free": true,
+        "free_squad": squad(2).0.to_string(),
+    });
+    configure(&kit, config).await;
+    let single = plan_for(&kit, "Одно устройство", 1).await;
+    let owner = client(&kit.services, 8_202).await;
+    let held = provision(&kit, owner, &single, 30).await;
+    let key = link(&held);
+    let request = KeyRequest {
+        key: key.clone(),
+        device_id: Some(DEVICE.into()),
+        info: info(),
+    };
+    let app = kit.services.app_api();
+    let entered = app.key_login(&request, &meta(IP)).await.unwrap();
+    let token = entered.login.token;
+    vanish(&kit, &held).await;
+    let me = session(&kit, &token).await.viewer();
+    let waiting = app.status(me, None).await.unwrap();
+    assert_eq!(waiting.subscription.status, "free");
+
+    let paying = app.pay(me, &buy(&single, 30), None).await.unwrap();
+    mark_paid(&kit, paying.payment_id.unwrap()).await;
+    deliver(&kit, paying.order_id).await;
+
+    let me = session(&kit, &token).await.viewer();
+    assert_eq!(me.key.unwrap().subscription_id, held.id);
+    let state = app.status(me, None).await.unwrap();
+    assert_eq!(state.subscription.status, "active");
+    assert_eq!(state.vpn_profile.subscription_url, Some(key));
+    let again = app.key_login(&request, &meta(IP)).await.unwrap();
+    assert_eq!(again.status.subscription.status, "active");
+    assert_eq!(again.status.device_bound, Some(true));
     kit.db.cleanup().await;
 }

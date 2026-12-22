@@ -3,6 +3,7 @@ use crate::autorenew::{AUTORENEW_METHOD, CHARGED_AFTER_OFF_TEMPLATE};
 use crate::checkout::{category_full, single_subscription};
 use crate::error::{ServiceError, ServiceResult};
 use crate::inbox::{BLOCKED_REFUND_REASON, BlockedRefund};
+use crate::remna_transfer::snapshot;
 use crate::services::Services;
 use crate::subscriptions::{
     actions, disable_remna_user, drop_everywhere, enable_remna_user, with_subscription_lock,
@@ -50,6 +51,8 @@ mod addon_tests;
 mod device_tests;
 #[cfg(test)]
 pub(crate) mod naming_tests;
+#[cfg(test)]
+mod recreate_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
@@ -546,6 +549,15 @@ enum Found {
     User(Box<RemnaUser>),
     Missing,
     Foreign,
+}
+
+fn drop_access(request: &mut CreateUserRequest) -> bool {
+    let keys = [
+        request.vless_uuid.take(),
+        request.trojan_password.take(),
+        request.ss_password.take(),
+    ];
+    keys.iter().any(Option::is_some) || request.short_uuid.take().is_some()
 }
 
 fn foreign_name(username: &str) -> Halt {
@@ -2426,7 +2438,7 @@ impl<'a> Fulfillment<'a> {
                 email,
                 description,
             } => {
-                let request = CreateUserRequest {
+                let mut request = CreateUserRequest {
                     username: username.clone(),
                     status: None,
                     expire_at: target.expire_at,
@@ -2441,23 +2453,62 @@ impl<'a> Fulfillment<'a> {
                     external_squad_uuid: target.external_squad.map(|s| s.0),
                     ..Default::default()
                 };
-                match remna.create_user(&request).await {
-                    Ok(user) => Ok(user),
-                    Err(err) if err.code() == Some(USERNAME_TAKEN) => {
-                        let existing = remna
-                            .get_user_by_username(username)
-                            .await
-                            .map_err(|e| remna_halt("поиск занятого имени", e))?;
-                        if existing.description.as_deref() != Some(description.as_str()) {
-                            return Err(self.taken_meanwhile(remna, context, username).await);
+                self.keep_access(remna, &context.subscription, &mut request)
+                    .await?;
+                loop {
+                    match remna.create_user(&request).await {
+                        Ok(user) => return Ok(user),
+                        Err(err) if err.code() == Some(USERNAME_TAKEN) => {
+                            let existing = remna
+                                .get_user_by_username(username)
+                                .await
+                                .map_err(|e| remna_halt("поиск занятого имени", e))?;
+                            if existing.description.as_deref() != Some(description.as_str()) {
+                                return Err(self.taken_meanwhile(remna, context, username).await);
+                            }
+                            return self.patch(remna, existing.id, context, plan).await;
                         }
-                        self.patch(remna, existing.id, context, plan).await
+                        Err(err) => {
+                            let refused = matches!(err, RemnaError::BadRequest { .. });
+                            if !(refused && drop_access(&mut request)) {
+                                return Err(remna_halt("создание пользователя", err));
+                            }
+                            tracing::warn!(subscription = %context.subscription.id, error = %err, "Remnawave не приняла прежние ссылку или ключи, создаём пользователя без них");
+                        }
                     }
-                    Err(err) => Err(remna_halt("создание пользователя", err)),
                 }
             }
             PlanAction::Update { user_id } => self.patch(remna, *user_id, context, plan).await,
         }
+    }
+
+    async fn keep_access(
+        &self,
+        remna: &dyn RemnawaveApi,
+        subscription: &Subscription,
+        request: &mut CreateUserRequest,
+    ) -> Result<(), Halt> {
+        let link = subscription.remna.as_ref();
+        let Some(short) = link
+            .and_then(|link| link.short_uuid.as_deref())
+            .filter(|short| !short.is_empty())
+        else {
+            return Ok(());
+        };
+        if let Ok(holder) = remna.get_user_by_short_uuid(short).await {
+            if holder.username != request.username {
+                tracing::warn!(subscription = %subscription.id, holder = %holder.id, "код прежней ссылки занят другим пользователем Remnawave, ссылка будет новой");
+            }
+            return Ok(());
+        }
+        let mut conn = self.services.store().conn().await?;
+        let keys =
+            snapshot::keys_for(&mut conn, self.services.secrets(), subscription.id, short).await?;
+        request.short_uuid = Some(short.to_string());
+        request.vless_uuid = keys.vless_uuid;
+        request.trojan_password = keys.trojan_password;
+        request.ss_password = keys.ss_password;
+        Ok(())
     }
 
     async fn taken_meanwhile(
@@ -2599,6 +2650,9 @@ impl<'a> Fulfillment<'a> {
             }
             Err(err) => return Err(err.into()),
         }
+        tx.subscriptions()
+            .mark_missing(subscription.id, false)
+            .await?;
         let mirror = user.mirror(subscription.mirror.devices_count, self.services.now());
         tx.subscriptions()
             .apply_mirror(subscription.id, &mirror)

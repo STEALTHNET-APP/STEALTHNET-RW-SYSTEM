@@ -114,6 +114,26 @@ pub(crate) fn open_keys(
         .unwrap_or_default()
 }
 
+pub(crate) async fn keys_for(
+    db: &mut impl Db,
+    secrets: Option<&SecretBox>,
+    id: SubscriptionId,
+    short_uuid: &str,
+) -> ServiceResult<UserKeys> {
+    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT keys_nonce, keys_sealed FROM remna_snapshots \
+         WHERE subscription_id = $1 AND short_uuid = $2 \
+         AND keys_nonce IS NOT NULL AND keys_sealed IS NOT NULL",
+    )
+    .bind(id.0)
+    .bind(short_uuid)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(row
+        .map(|(nonce, sealed)| open_keys(secrets, id, Some(&nonce), Some(&sealed)))
+        .unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub squads: Vec<Uuid>,
