@@ -699,7 +699,7 @@ pub async fn signups_from(
              AND s.created_at <= c.created_at + $4 AND s.ip IS NOT NULL \
              ORDER BY s.created_at, s.id LIMIT 1) first \
          WHERE c.registration_source = 'web' AND c.id <> $1 \
-           AND c.created_at >= $2 AND c.created_at < $3 AND c.deleted_at IS NULL \
+           AND c.created_at >= $2 AND c.created_at < $3 AND c.deleted_at IS NULL AND NOT c.awaiting_payment \
            AND CASE WHEN first.ip ~ '^[0-9A-Fa-f.:]+$' THEN first.ip::inet <<= $5::inet \
                     ELSE false END",
     )

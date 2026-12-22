@@ -794,6 +794,52 @@ async fn пропущенная_оплата_начисляется_задаче
 }
 
 #[tokio::test]
+async fn покупка_без_регистрации_начисляется_после_входа_и_один_раз() {
+    let Some(db) = test_store().await else {
+        return;
+    };
+    let core = TestCore::new(&db.store);
+    let ctx = context(&db.store, &core, Currency::Usd);
+    let referrer = client(&db.store).await;
+    let guest = client(&db.store).await;
+    let (code, purchase) = {
+        let mut conn = db.store.conn().await.unwrap();
+        let code = ensure_code(&mut conn, referrer).await.unwrap();
+        let purchase = conn
+            .guest_purchases()
+            .create(guest, &[7; 32], chrono::Utc::now())
+            .await
+            .unwrap();
+        (code, purchase)
+    };
+    let (_, event) = pay(
+        &db.store,
+        guest,
+        "platega",
+        Amount::new(1000, PayCurrency::Usd),
+    )
+    .await;
+    ReferralModule.on_event(&ctx, &event).await.unwrap();
+    assert_eq!(settle(&ctx, 50).await.unwrap().payments, 0);
+    assert_eq!(referral_balance(&db.store, referrer).await, usd(0));
+    db.store
+        .conn()
+        .await
+        .unwrap()
+        .guest_purchases()
+        .entered(purchase.id, chrono::Utc::now())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        guest_entered(&ctx, guest, &code).await.unwrap();
+        ReferralModule.on_event(&ctx, &event).await.unwrap();
+    }
+    assert_eq!(settle(&ctx, 50).await.unwrap().payments, 0);
+    assert_eq!(referral_balance(&db.store, referrer).await, usd(300));
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn оплата_перенесённая_из_другого_бота_не_начисляется_задачей() {
     let Some(db) = test_store().await else {
         return;

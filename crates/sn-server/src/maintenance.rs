@@ -12,6 +12,7 @@ use sn_domain::lang;
 const CLIENT: &str = "/api/client/";
 const LOGOUT: &str = "/api/client/auth/logout";
 const MINIAPP_LOGIN: &str = "/api/client/auth/miniapp";
+const GUEST_BUY: [&str; 2] = ["/api/public/buy", "/api/public/buy/quote"];
 const VERIFY: &str = "/api/public/verify";
 pub const RETRY_SECONDS: &str = "300";
 
@@ -23,6 +24,7 @@ pub fn closed(method: &Method, path: &str) -> bool {
         return false;
     }
     path.starts_with(CLIENT)
+        || GUEST_BUY.contains(&path)
         || path
             .strip_prefix(VERIFY)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -82,6 +84,8 @@ mod tests {
             (Method::POST, "/api/client/m/promo/apply"),
             (Method::POST, "/api/client/m/gifts/buy"),
             (Method::POST, "/api/public/verify"),
+            (Method::POST, "/api/public/buy"),
+            (Method::POST, "/api/public/buy/quote"),
             (Method::POST, "/api/public/verify/pass"),
         ] {
             assert!(closed(&method, path), "{method} {path}");
@@ -96,6 +100,8 @@ mod tests {
             (Method::POST, "/api/webhooks/pay/cryptopay"),
             (Method::POST, "/api/public/pay/5/check"),
             (Method::POST, "/api/public/app-link"),
+            (Method::POST, "/api/public/buy/enter"),
+            (Method::POST, "/api/public/buy/resend"),
             (Method::POST, "/api/public/connect-link"),
             (Method::POST, "/api/public/device-link"),
             (Method::POST, "/api/public/verifyx"),

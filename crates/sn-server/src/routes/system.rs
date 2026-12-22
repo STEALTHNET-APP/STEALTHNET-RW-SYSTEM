@@ -222,6 +222,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
                 "reissue": access.self_reissue,
                 "locations": access.locations,
                 "site_link": access.site_link && state.services.site_open(),
+                "guest_buy": state.services.guest_buy().open(),
             },
             "languages": {
                 "list": settings.languages.enabled(),

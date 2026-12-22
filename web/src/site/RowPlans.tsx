@@ -5,6 +5,7 @@ import { SHORT_PERIOD_DAYS, type OfferPick } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { TariffNote, TgSpan, TgText } from '../lib/TgText';
 import { Places } from './Places';
+import type { BuyLink } from './useBuy';
 import { afterNote, everywhereOf, plansNote, rowCards, rowSpec, termName, termNote, text, type Offer, type ShownBlock } from './landingModel';
 
 type Plans = Extract<ShownBlock, { kind: 'plans' }>;
@@ -17,17 +18,14 @@ type Props = {
   title: string;
   chosen: { offer: Offer; period: Period } | null;
   onPick: (next: OfferPick) => void;
+  link: BuyLink;
 };
 
 function perMonth(p: Period): string {
   return p.days >= SHORT_PERIOD_DAYS ? t('{price} в месяц', { price: money(p.per_month) }) : '';
 }
 
-function payLink(offer: Offer, period: Period): string {
-  return `/cabinet/pay?tariff=${offer.tariff.id}&period=${period.period_id}`;
-}
-
-export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
+export function RowPlans({ block, row, phone, title, chosen, onPick, link }: Props) {
   const { cards: shown, marked } = rowCards(row, block.featured);
   const tag = text(block.featured_label, '').trim();
   const spec = rowSpec(row);
@@ -110,7 +108,7 @@ export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
             })}
           </div>
           {chosen ? (
-            <Link to={payLink(chosen.offer, chosen.period)} className="ld-btn big full">
+            <Link {...link(chosen.offer.tariff.id, chosen.period.period_id)} className="ld-btn big full">
               {t('Купить за {price}', { price: money(chosen.period.price) })}
             </Link>
           ) : null}
@@ -147,7 +145,7 @@ export function RowPlans({ block, row, phone, title, chosen, onPick }: Props) {
                 ) : null}
                 {note ? <TariffNote html={note} className="ld-card-note" toggleClass="ld-more" /> : null}
                 <Link
-                  to={payLink(o, p)}
+                  {...link(o.tariff.id, p.period_id)}
                   className={i === marked ? 'ld-btn mid' : 'ld-btn2 mid'}
                   aria-label={t('Выбрать: {plan}, {period}', { plan: o.tariff.name, period: termName(p.months, p.days) })}
                 >

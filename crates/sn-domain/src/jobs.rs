@@ -1,6 +1,7 @@
 use crate::DomainError;
 use crate::ids::{ClientId, OrderId, PaymentId, SubscriptionId};
 use crate::module::ModuleId;
+use crate::money::Amount;
 use chrono::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,10 +19,19 @@ pub enum JobKind {
     BalanceOperation,
     #[serde(rename = "autorenew_top_up")]
     AutoRenewTopUp,
+    GuestLetter,
+    GuestResend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "about", rename_all = "snake_case")]
+pub enum GuestNote {
+    Key,
+    Refund { amount: Amount },
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 9] = [
+    pub const ALL: [JobKind; 11] = [
         JobKind::FulfillOrder,
         JobKind::ProcessRemnaEvent,
         JobKind::SyncSubscription,
@@ -31,6 +41,8 @@ impl JobKind {
         JobKind::RemnaContacts,
         JobKind::BalanceOperation,
         JobKind::AutoRenewTopUp,
+        JobKind::GuestLetter,
+        JobKind::GuestResend,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -44,6 +56,8 @@ impl JobKind {
             JobKind::RemnaContacts => "remna_contacts",
             JobKind::BalanceOperation => "balance_operation",
             JobKind::AutoRenewTopUp => "autorenew_top_up",
+            JobKind::GuestLetter => "guest_letter",
+            JobKind::GuestResend => "guest_resend",
         }
     }
 
@@ -61,10 +75,11 @@ impl JobKind {
             | JobKind::SyncSubscription
             | JobKind::RemnaContacts
             | JobKind::BalanceOperation
-            | JobKind::AutoRenewTopUp => 8,
+            | JobKind::AutoRenewTopUp
+            | JobKind::GuestLetter => 8,
             JobKind::PollPayment => 20,
             JobKind::Notify => 6,
-            JobKind::ModuleTask => 5,
+            JobKind::ModuleTask | JobKind::GuestResend => 5,
         }
     }
 }
@@ -104,6 +119,13 @@ pub enum JobPayload {
     AutoRenewTopUp {
         client_id: ClientId,
     },
+    GuestLetter {
+        purchase_id: i64,
+        note: GuestNote,
+    },
+    GuestResend {
+        email: String,
+    },
 }
 
 impl JobPayload {
@@ -118,6 +140,8 @@ impl JobPayload {
             JobPayload::RemnaContacts { .. } => JobKind::RemnaContacts,
             JobPayload::BalanceOperation { .. } => JobKind::BalanceOperation,
             JobPayload::AutoRenewTopUp { .. } => JobKind::AutoRenewTopUp,
+            JobPayload::GuestLetter { .. } => JobKind::GuestLetter,
+            JobPayload::GuestResend { .. } => JobKind::GuestResend,
         }
     }
 
@@ -131,7 +155,9 @@ impl JobPayload {
             | JobPayload::ModuleTask { .. }
             | JobPayload::RemnaContacts { .. }
             | JobPayload::BalanceOperation { .. }
-            | JobPayload::AutoRenewTopUp { .. } => None,
+            | JobPayload::AutoRenewTopUp { .. }
+            | JobPayload::GuestLetter { .. }
+            | JobPayload::GuestResend { .. } => None,
         }
     }
 }

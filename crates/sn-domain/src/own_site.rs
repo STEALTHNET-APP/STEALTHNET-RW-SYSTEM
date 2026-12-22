@@ -14,6 +14,7 @@ pub const NAME_MAX: usize = 120;
 
 const WELL_KNOWN: &str = ".well-known";
 const SHARED_PREFIX: &str = "assets";
+const KEPT_IF_UPLOADED: &str = "buy";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnSite {
@@ -154,13 +155,16 @@ pub fn skip_reason(path: &str) -> Option<SkipReason> {
     panel_owned(path).then_some(SkipReason::Panel)
 }
 
-pub fn panel_owned(path: &str) -> bool {
-    let first = path
-        .trim_start_matches('/')
+fn first_of(path: &str) -> String {
+    path.trim_start_matches('/')
         .split('/')
         .next()
         .unwrap_or_default()
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+
+pub fn panel_owned(path: &str) -> bool {
+    let first = first_of(path);
     first != SHARED_PREFIX && first != INDEX && crate::documents::reserved_owner(&first).is_some()
 }
 
@@ -196,7 +200,7 @@ pub fn lookup(path: &str, has: impl Fn(&str) -> bool) -> Option<Found> {
     if trimmed.is_empty() {
         return has(INDEX).then(|| Found::File(INDEX.to_string()));
     }
-    if panel_owned(trimmed) {
+    if panel_owned(trimmed) && first_of(trimmed) != KEPT_IF_UPLOADED {
         return None;
     }
     let parts = segments(trimmed).ok()?;
@@ -332,6 +336,19 @@ mod tests {
     }
 
     #[test]
+    fn загруженная_раньше_страница_покупки_остаётся_своей() {
+        let old = |key: &str| key == "buy/index.html";
+        assert_eq!(
+            lookup("/buy/", old),
+            Some(Found::File("buy/index.html".into()))
+        );
+        assert_eq!(lookup("/buy/order/1", old), None);
+        assert_eq!(lookup("/buy", |_| false), None);
+        assert_eq!(lookup("/cabinet/", |_| true), None);
+        assert!(panel_owned("/buy/order/1"));
+    }
+
+    #[test]
     fn служебные_и_занятые_панелью_файлы_пропускаются() {
         assert_eq!(
             skip_reason("__MACOSX/._index.html"),
@@ -344,6 +361,7 @@ mod tests {
         assert_eq!(skip_reason("a/.well-known/x"), Some(SkipReason::Hidden));
         assert_eq!(skip_reason(".well-known/security.txt"), None);
         for panel in [
+            "buy/index.html",
             "cabinet/index.html",
             "Cabinet/index.html",
             "admin/x.js",

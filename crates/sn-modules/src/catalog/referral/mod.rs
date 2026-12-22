@@ -21,6 +21,7 @@ use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Amount, Currency, Money, PayCurrency, parse_units};
+use sn_domain::paging::PageRequest;
 use sn_domain::payment::{PaymentStatus, ProviderId, providers};
 use sn_domain::settings::{SettingField, keys};
 use sn_domain::{format, lang};
@@ -1678,6 +1679,43 @@ async fn reward_payment(
     }
 }
 
+pub async fn guest_entered(
+    ctx: &ModuleContext,
+    client_id: ClientId,
+    code: &str,
+) -> Result<(), ModuleError> {
+    let Some(param) = start_param::with_referral(None, Some(code)) else {
+        return Ok(());
+    };
+    if !link_by_start_param(ctx, client_id, &param).await? {
+        return Ok(());
+    }
+    if let Err(err) = tell_joined(ctx, client_id).await {
+        tracing::warn!(error = %err, "уведомление о новом реферале не поставлено");
+    }
+    let payments = {
+        let mut conn = ctx.store.conn().await?;
+        conn.payments()
+            .for_client(client_id, PageRequest::new(None, None))
+            .await?
+            .items
+    };
+    for payment in payments
+        .iter()
+        .filter(|payment| payment.status == PaymentStatus::Paid)
+    {
+        reward_payment(
+            ctx,
+            payment.id,
+            client_id,
+            payment.amount,
+            &payment.provider,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 pub struct ReferralModule;
 
 #[async_trait]
@@ -1783,7 +1821,15 @@ impl Module for ReferralModule {
                 amount,
                 provider,
                 ..
-            } => reward_payment(ctx, *payment_id, *client_id, *amount, provider).await,
+            } => {
+                let mut conn = ctx.store.conn().await?;
+                let waits = conn.guest_purchases().is_open(*client_id).await?;
+                drop(conn);
+                if waits {
+                    return Ok(());
+                }
+                reward_payment(ctx, *payment_id, *client_id, *amount, provider).await
+            }
             DomainEvent::PaymentRefunded { payment_id, .. } => {
                 rewards::cancel_refunded(ctx, *payment_id).await?;
                 schedule_reversal(ctx, *payment_id).await.map(|_| ())

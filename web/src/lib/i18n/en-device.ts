@@ -32,5 +32,4 @@ export const DEVICE: Record<string, string> = {
   'Попросите новую у того, кто её прислал.': 'Ask the person who sent it for a new one.',
   'Ссылка из письма устарела. Получите ключ ещё раз.': 'The link from the email has expired. Get your key again.',
   'Страница не открылась': 'The page didn\'t open',
-  'Получить ключ ещё раз': 'Get the key again',
 };

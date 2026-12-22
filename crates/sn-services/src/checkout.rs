@@ -2362,7 +2362,8 @@ impl<'a> Checkout<'a> {
                 created.kind,
                 OrderKind::New | OrderKind::Renewal | OrderKind::Change
             )
-            && !tx.app_devices().is_guest(client.id).await?;
+            && !tx.app_devices().is_guest(client.id).await?
+            && !tx.guest_purchases().is_open(client.id).await?;
         tx.commit().await?;
         let plan = match (&order.intent, method.as_deref()) {
             (

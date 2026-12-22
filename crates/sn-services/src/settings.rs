@@ -2367,6 +2367,12 @@ impl<'a> SettingsOps<'a> {
         if *value == current {
             return Ok(current);
         }
+        if value.guest_buy
+            && !current.guest_buy
+            && let Some(reason) = self.services.guest_buy().missing()
+        {
+            return Err(ServiceError::rejected("settings.guest_buy", reason));
+        }
         let mut tx = self.services.store().begin().await?;
         tx.settings()
             .set_as(keys::CLIENT_ACCESS, value, Some(admin))

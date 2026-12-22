@@ -1944,6 +1944,7 @@ impl<'a> PaymentInbox<'a> {
         let order =
             if matches!(order.status, OrderStatus::Pending | OrderStatus::Canceled) || resumes {
                 let (order, _) = tx.orders().transition(order.id, OrderStatus::Paid).await?;
+                crate::guest_buy::paid(tx, &order, self.services.now()).await?;
                 if let Some(reason) = self.modules_reject(tx, &order, &paid).await? {
                     self.hold_for_review(tx, &order, &paid, &reason).await?;
                     order
@@ -2751,6 +2752,7 @@ impl<'a> PaymentInbox<'a> {
                 amount: spec.amount,
             })
             .await?;
+        crate::guest_buy::refunded(tx, payment.client_id, spec.amount).await?;
         Ok(RecordedRefund {
             refund_id,
             status,
@@ -3212,6 +3214,12 @@ impl<'a> PaymentInbox<'a> {
                         "Пополнение возвращается только через платёжную систему",
                     ));
                 }
+                if tx.guest_purchases().is_open(payment.client_id).await? {
+                    return Err(ServiceError::rejected(
+                        "refund.guest_balance",
+                        "Клиент купил без регистрации и ещё не входил в кабинет: балансом не воспользоваться",
+                    ));
+                }
                 if amount.as_money().is_none_or(|m| m.currency != currency) {
                     return Err(ServiceError::rejected(
                         "refund.balance_currency",
@@ -3410,6 +3418,10 @@ impl<'a> PaymentInbox<'a> {
             .is_none_or(|m| m.currency != currency)
         {
             RefundWay::closed("На баланс возвращаются только суммы в валюте магазина")
+        } else if conn.guest_purchases().is_open(payment.client_id).await? {
+            RefundWay::closed(
+                "Клиент купил без регистрации и ещё не входил в кабинет: балансом не воспользоваться",
+            )
         } else {
             RefundWay::open()
         };

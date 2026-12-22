@@ -1,4 +1,5 @@
 import { ACCOUNT } from './en-account';
+import { BUY } from './en-buy';
 import { CABINET } from './en-cabinet';
 import { CABINET2 } from './en-cabinet2';
 import { COMMON } from './en-common';
@@ -13,7 +14,7 @@ import { SITE } from './en-site';
 import { SUPPORT } from './en-support';
 import { VERIFY } from './en-verify';
 
-export const EN: Record<string, string> = { ...COMMON, ...CABINET, ...CABINET2, ...MINI, ...SITE, ...ACCOUNT, ...CONNECT, ...PROMO, ...VERIFY, ...SUPPORT, ...OPEN, ...SALE, ...NEWS, ...DEVICE };
+export const EN: Record<string, string> = { ...COMMON, ...CABINET, ...CABINET2, ...MINI, ...SITE, ...ACCOUNT, ...CONNECT, ...PROMO, ...VERIFY, ...SUPPORT, ...OPEN, ...SALE, ...NEWS, ...DEVICE, ...BUY };
 
 export const PLURALS: Record<string, [string, string]> = {
   день: ['day', 'days'],

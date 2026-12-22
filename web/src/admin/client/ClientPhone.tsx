@@ -31,6 +31,7 @@ import { RemnaAddDialog, RemnaLinkNote } from './RemnaLink';
 import { RemovedPhone } from './RemovedDevices';
 import { QuotaFacts } from './QuotaFacts';
 import { FreeAccess } from './FreeAccess';
+import { GuestCard } from './GuestCard';
 import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
@@ -951,6 +952,7 @@ export function ClientPhone() {
       />
       <ClientProfile phone card={card} utm={utm} onTelegram={() => setDialog('telegram')} onEmail={() => setDialog('email')} />
       <ClientReferrals phone clientId={clientId} botNote={blockedReason} onChanged={() => void loadHistory()} onBalance={() => void loadCard()} />
+      <GuestCard phone clientId={clientId} />
       <ModuleCards phone clientId={clientId} onChanged={() => void loadHistory()} />
       {can('clients_finance') ? <ClientGifts phone key={clientId} clientId={clientId} /> : null}
 

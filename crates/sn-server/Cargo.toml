@@ -27,6 +27,7 @@ tracing.workspace = true
 futures-util.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 sn-egress.workspace = true
 base64.workspace = true
 jsonwebtoken.workspace = true

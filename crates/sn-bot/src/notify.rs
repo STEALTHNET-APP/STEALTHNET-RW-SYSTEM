@@ -12,16 +12,16 @@ use sn_domain::client::{IdentityKind, Locale};
 use sn_domain::ids::ClientId;
 use sn_domain::jobs::{JobPayload, retry_delay};
 use sn_domain::lang;
-use sn_domain::mail_letters::{LetterId, RENEWED, Values};
+use sn_domain::mail_letters::{LetterId, MAIN_LINK, RENEWED, Values};
 use sn_domain::money::{Money, Stars};
 use sn_domain::recipient::{self, Recipient};
 use sn_domain::settings::CoreSettings;
 use sn_modules::catalog::antishare::measures as sharing;
 use sn_modules::catalog::limits::quotas;
 use sn_modules::catalog::{carryover, contests, gifts, limits, oauth, referral, torrents};
-use sn_services::Services;
 use sn_services::bot_layout::Install;
 use sn_services::mail::Undelivered;
+use sn_services::{ServiceError, Services};
 use sn_store::{Db, StoreError};
 use sn_worker::{CoreHandlers, JobHandler, JobResult};
 use std::collections::HashMap;
@@ -1307,6 +1307,9 @@ impl NotifyHandler {
         let Some(chat_id) = chat else {
             return match identities.iter().find(|i| i.takes_letters()) {
                 Some(email) => mail_notice(services, &email.value, template, params, attempt).await,
+                None if identities.is_empty() => {
+                    guest_notice(services, client_id, template, params, attempt).await
+                }
                 None => {
                     tracing::debug!(client = %client_id, template, "клиенту не написать ни в Telegram, ни на почту");
                     JobResult::Done
@@ -1743,12 +1746,57 @@ fn renewed(settings: &CoreSettings, params: &serde_json::Value) -> Option<String
         .map(|id| id.to_string())
 }
 
+async fn guest_notice(
+    services: &Services,
+    client_id: ClientId,
+    template: &str,
+    params: &serde_json::Value,
+    attempt: u32,
+) -> JobResult {
+    if template == templates::REFUNDED_BLOCKED {
+        return JobResult::Done;
+    }
+    let found = async {
+        let email = {
+            let mut conn = services.store().conn().await?;
+            conn.guest_purchases().delivery_email(client_id).await?
+        };
+        let Some(email) = email else {
+            return Ok(None);
+        };
+        let link = services.guest_buy().reminder_link(client_id).await?;
+        Ok::<_, ServiceError>(Some((email, link)))
+    }
+    .await;
+    match found {
+        Ok(Some((email, link))) => {
+            mail_notice_to(services, &email, template, params, attempt, link).await
+        }
+        Ok(None) => JobResult::Done,
+        Err(err) => JobResult::Retry {
+            after: retry_delay(attempt),
+            error: err.to_string(),
+        },
+    }
+}
+
 async fn mail_notice(
     services: &Services,
     email: &str,
     template: &str,
     params: &serde_json::Value,
     attempt: u32,
+) -> JobResult {
+    mail_notice_to(services, email, template, params, attempt, None).await
+}
+
+async fn mail_notice_to(
+    services: &Services,
+    email: &str,
+    template: &str,
+    params: &serde_json::Value,
+    attempt: u32,
+    link: Option<String>,
 ) -> JobResult {
     let mail = services.mail();
     let Some(letters) = mail.letters() else {
@@ -1761,7 +1809,9 @@ async fn mail_notice(
     if !letters.allows(id.spec().group) {
         return JobResult::Done;
     }
-    let values = values.maybe(RENEWED, renewed(&settings, params));
+    let values = values
+        .maybe(RENEWED, renewed(&settings, params))
+        .maybe(MAIN_LINK, link);
     let own = match template {
         limits::TEMPLATE_WARNING
         | limits::TEMPLATE_RESTRICTED

@@ -15,6 +15,7 @@ use sn_domain::subscription::{admin_status, online_now};
 use sn_services::client_export::{ExportFormat, ExportRequest, ExportSees};
 use sn_services::clients::HistoryPage;
 use sn_services::email_admin::{EMAIL_TAKEN, EmailRemoved, EmailSet};
+use sn_services::guest_buy::GuestCard;
 use sn_services::login_admin::{LoginOwner, TELEGRAM_TAKEN, TelegramRemoved, TelegramSet};
 use sn_services::subscriptions::AutoRenewChange;
 use sn_store::{ClientConditions, ClientFilter, ClientListItem, ClientSort, ClientSortKey};
@@ -37,6 +38,8 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/{id}/gifts", get(gift_history))
         .route("/clients/{id}/module-cards", get(module_cards))
         .route("/clients/{id}/note", put(note))
+        .route("/clients/{id}/guest", get(guest).put(guest_email))
+        .route("/clients/{id}/guest/letter", post(guest_letter))
         .route("/clients/{id}/balance", post(balance))
         .route("/clients/{id}/message", post(message))
         .route("/clients/{id}/grant", post(grant))
@@ -527,6 +530,50 @@ async fn bulk_delete(
 #[derive(Deserialize)]
 struct MessageRequest {
     text: String,
+}
+
+async fn guest(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Option<GuestCard>>> {
+    admin.require(Permission::ClientsRead)?;
+    Ok(Json(state.services.guest_buy().card(ClientId(id)).await?))
+}
+
+async fn guest_letter(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::ClientsWrite)?;
+    state
+        .services
+        .guest_buy()
+        .admin_resend(ClientId(id), admin.actor())
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct GuestEmailRequest {
+    email: String,
+}
+
+async fn guest_email(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<GuestEmailRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    admin.require(Permission::ClientsLogin)?;
+    admin.require_session()?;
+    state
+        .services
+        .guest_buy()
+        .admin_change_email(ClientId(id), &body.email, admin.actor())
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn message(

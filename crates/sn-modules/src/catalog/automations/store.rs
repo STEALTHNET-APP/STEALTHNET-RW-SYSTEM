@@ -1106,7 +1106,7 @@ pub async fn recent_events(
         Trigger::ClientRegistered => "SELECT c.id AS client_id, NULL::bigint AS subscription_id, \
                  NULL::text AS case_key, NULL::bigint AS amount, NULL::text AS provider \
              FROM clients c WHERE c.created_at > $1 AND c.created_at <= $2 AND c.deleted_at IS NULL \
-                 AND c.status = 'active' AND length($3) > 0 \
+                 AND NOT c.awaiting_payment AND c.status = 'active' AND length($3) > 0 \
              ORDER BY c.created_at DESC LIMIT $4"
             .to_string(),
         Trigger::TicketOpened => format!(

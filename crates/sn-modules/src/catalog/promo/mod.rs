@@ -323,6 +323,18 @@ fn code_char(c: char) -> bool {
         || c == 'Ё'
 }
 
+pub async fn first_purchase_only(
+    db: &mut impl sn_store::Db,
+    raw: &str,
+) -> sn_store::StoreResult<bool> {
+    let Some(code) = normalize_code(raw) else {
+        return Ok(false);
+    };
+    Ok(store::by_code(db, &code, false)
+        .await?
+        .is_some_and(|found| found.first_purchase_only))
+}
+
 pub fn normalize_code(raw: &str) -> Option<String> {
     let code: String = raw.trim().chars().map(code_upper).collect();
     let valid = (CODE_MIN_CHARS..=CODE_MAX_CHARS).contains(&code.chars().count())

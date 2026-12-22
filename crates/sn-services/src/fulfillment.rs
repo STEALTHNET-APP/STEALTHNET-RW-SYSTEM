@@ -454,7 +454,11 @@ async fn notify_fulfilled(
     subscription_id: SubscriptionId,
     tariff: Option<&str>,
     expire_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> ServiceResult<()> {
+    if crate::guest_buy::delivered(tx, order, now).await? {
+        return Ok(());
+    }
     let mut params = serde_json::json!({
         "order_id": order.public_id,
         "order_kind": order.kind,
@@ -1373,6 +1377,7 @@ impl<'a> Fulfillment<'a> {
                     subscription.id,
                     order.snapshot.as_ref().map(|s| s.name.as_str()),
                     user.expire_at,
+                    self.services.now(),
                 )
                 .await?;
                 notified = true;
@@ -2844,6 +2849,7 @@ impl<'a> Fulfillment<'a> {
                     subscription.id,
                     Some(&snapshot.name),
                     user.expire_at,
+                    self.services.now(),
                 )
                 .await?;
                 if matches!(plan.kind, PlanKind::Renewal | PlanKind::Change) {

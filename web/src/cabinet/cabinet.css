@@ -3006,6 +3006,11 @@ a.cb-card[id] {
   text-align: center;
 }
 
+.cb-access-ask a {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .cb-access-ask button {
   margin: 0;
   padding: 0;

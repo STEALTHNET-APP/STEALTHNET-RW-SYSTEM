@@ -1248,6 +1248,8 @@ pub struct ClientAccess {
     pub site_link: bool,
     #[serde(default)]
     pub buy_ask: bool,
+    #[serde(default)]
+    pub guest_buy: bool,
 }
 
 const fn enabled() -> bool {
@@ -1267,6 +1269,7 @@ impl Default for ClientAccess {
             access_codes: false,
             site_link: false,
             buy_ask: false,
+            guest_buy: false,
         }
     }
 }
@@ -1762,6 +1765,7 @@ mod tests {
                 access_codes: false,
                 site_link: false,
                 buy_ask: false,
+                guest_buy: false,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();

@@ -938,7 +938,7 @@ impl<'c> SubscriptionsRepo<'c> {
              count(*), count(p.paid) FROM clients c \
              LEFT JOIN LATERAL (SELECT true AS paid FROM payments p WHERE p.client_id = c.id \
              AND p.status IN {PAID_LIKE} AND p.provider <> 'balance' LIMIT 1) p ON true \
-             WHERE c.deleted_at IS NULL AND c.created_at >= $1 GROUP BY 1"
+             WHERE c.deleted_at IS NULL AND NOT c.awaiting_payment AND c.created_at >= $1 GROUP BY 1"
         ))
         .bind(series_start)
         .bind(shift)

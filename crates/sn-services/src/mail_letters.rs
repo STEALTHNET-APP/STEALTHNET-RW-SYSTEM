@@ -106,13 +106,26 @@ pub fn compose(
         )
         .map(|l| catalog::one_line(&l));
         let href = look.site.as_ref().and_then(|base| {
-            catalog::first_plain(spec.path.iter().copied(), values).map(|p| format!("{base}{p}"))
+            values
+                .get(catalog::MAIN_LINK)
+                .map(str::to_string)
+                .or_else(|| catalog::first_plain(spec.path.iter().copied(), values))
+                .map(|p| format!("{base}{p}"))
         });
         label.zip(href)
     } else {
         None
     };
-    let buttons: Vec<(String, String)> = button.into_iter().collect();
+    let login = values
+        .get(catalog::LOGIN_LINK)
+        .zip(look.site.as_ref())
+        .map(|(path, base)| {
+            (
+                catalog::login_label(locale).to_string(),
+                format!("{base}{path}"),
+            )
+        });
+    let buttons: Vec<(String, String)> = button.into_iter().chain(login).collect();
     let page = Page {
         subject: &subject,
         body: &body,

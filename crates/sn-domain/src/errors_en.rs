@@ -1,6 +1,33 @@
 pub fn by_code(code: &str) -> Option<&'static str> {
     Some(match code {
         "not_found" | "remnawave.not_found" => "Not found.",
+        "guest_buy.not_found" => {
+            "This page only opens in the browser used for the purchase. You can get the key by email again."
+        }
+        "guest_buy.off" => {
+            "Buying without signing up is unavailable right now. Sign in to your account to buy a subscription."
+        }
+        "guest_buy.login_first" => "Sign in or sign up to use this promo code.",
+        "guest_buy.email" => "Check the email address: it should look like name@example.com.",
+        "guest_buy.tariff" => {
+            "This plan is no longer sold. Refresh the page and choose another one."
+        }
+        "guest_buy.entered" => {
+            "Someone has already signed in from the email, so the address can't be changed here. Change it in the account."
+        }
+        "guest_buy.not_ready" => {
+            "The subscription is still being set up. The email will arrive as soon as it's ready."
+        }
+        "guest_buy.changes" => {
+            "The email has already been changed several times. Contact support and we'll help you get the key."
+        }
+        "guest_buy.link" => {
+            "This sign-in link has already been used or has expired. Request the email again."
+        }
+        "guest_buy.join" => "This purchase can't be added anymore. Refresh the page.",
+        "guest_buy.join_support" => {
+            "A different plan was bought, so the days can't be combined. The subscription works separately with its own key, and support can help move it."
+        }
         "auth.required" => "Please sign in again.",
         "system.restoring" => {
             "The service is being restored from a backup. Please try again in a few minutes."

@@ -3,6 +3,7 @@ use chrono::Duration;
 use sn_domain::jobs::{JobKind, JobPayload, retry_delay};
 use sn_services::autorenew::ChargeCheck;
 use sn_services::fulfillment::FulfillmentOutcome;
+use sn_services::guest_buy::LetterOutcome;
 use sn_services::inbox::PollResult;
 use sn_services::{ServiceError, Services};
 
@@ -157,6 +158,26 @@ impl JobHandler for CoreHandlers {
                     .run_balance_operation(*operation_id)
                     .await
                 {
+                    Ok(()) => JobResult::Done,
+                    Err(err) => JobResult::from_error(err, attempt),
+                }
+            }
+            JobPayload::GuestLetter { purchase_id, note } => {
+                match services.guest_buy().send_letter(*purchase_id, *note).await {
+                    Ok(LetterOutcome::Done | LetterOutcome::Refused) => JobResult::Done,
+                    Ok(LetterOutcome::Wait(error)) => JobResult::Retry {
+                        after: retry_delay(attempt),
+                        error,
+                    },
+                    Err(err @ ServiceError::Rejected { .. }) => JobResult::Retry {
+                        after: retry_delay(attempt),
+                        error: err.to_string(),
+                    },
+                    Err(err) => JobResult::from_error(err, attempt),
+                }
+            }
+            JobPayload::GuestResend { email } => {
+                match services.guest_buy().run_resend(email).await {
                     Ok(()) => JobResult::Done,
                     Err(err) => JobResult::from_error(err, attempt),
                 }

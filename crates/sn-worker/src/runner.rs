@@ -605,6 +605,14 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
+        let forgotten_guests = step(
+            "forget_unpaid_guests",
+            self.services
+                .guest_buy()
+                .forget_unpaid()
+                .await
+                .map(serde_json::Value::from),
+        );
         let clients = self.services.clients();
         let deleted_clients = step(
             "purge_deleted_clients",
@@ -665,6 +673,7 @@ impl Worker {
             "released_devices": devices,
             "settled_traffic": traffic,
             "purged_clients": deleted_clients,
+            "forgotten_guests": forgotten_guests,
             "deleted_remna_users": deleted_remna,
             "app_free": app_free,
         }))

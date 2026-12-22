@@ -121,7 +121,7 @@ pub async fn rebuild_all(db: &mut impl Db, currency: Currency) -> StoreResult<()
         .execute(db.conn())
         .await?;
     sqlx::query(&format!(
-        "{CLIENT_UPSERT}{CLIENT_SELECT} WHERE true{CLIENT_CONFLICT}"
+        "{CLIENT_UPSERT}{CLIENT_SELECT} WHERE NOT c.awaiting_payment{CLIENT_CONFLICT}"
     ))
     .execute(db.conn())
     .await?;
@@ -166,7 +166,8 @@ pub async fn refresh_since(
     islands: &[i64],
 ) -> StoreResult<usize> {
     sqlx::query(&format!(
-        "{CLIENT_UPSERT}{CLIENT_SELECT} WHERE c.created_at > $1 - interval '25 hours' OR c.updated_at > $1{CLIENT_CONFLICT}"
+        "{CLIENT_UPSERT}{CLIENT_SELECT} WHERE NOT c.awaiting_payment \
+         AND (c.created_at > $1 - interval '25 hours' OR c.updated_at > $1){CLIENT_CONFLICT}"
     ))
     .bind(since)
     .execute(db.conn())

@@ -285,8 +285,8 @@ async fn wallets(c: &Ctx<'_>) -> StoreResult<Wallets> {
            (SELECT count(*) FILTER (WHERE cl.status = 'blocked' AND cl.deleted_at IS NULL)::float8, \
               count(*) FILTER (WHERE cl.blocked_at >= {s} AND cl.blocked_at < {e})::float8, \
               count(*) FILTER (WHERE cl.bot_unreachable AND cl.deleted_at IS NULL)::float8, \
-              count(*) FILTER (WHERE cl.locale = 'en' AND cl.deleted_at IS NULL)::float8, \
-              count(*) FILTER (WHERE cl.locale = 'ru' AND cl.deleted_at IS NULL)::float8 \
+              count(*) FILTER (WHERE cl.locale = 'en' AND cl.deleted_at IS NULL AND NOT cl.awaiting_payment)::float8, \
+              count(*) FILTER (WHERE cl.locale = 'ru' AND cl.deleted_at IS NULL AND NOT cl.awaiting_payment)::float8 \
             FROM clients cl WHERE {fc}) k"
     );
     let mut conn = c.store.conn().await?;

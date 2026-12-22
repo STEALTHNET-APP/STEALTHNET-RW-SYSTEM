@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { Captcha, type CaptchaWidget } from '../lib/captcha';
@@ -901,6 +901,11 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             </button>
           </p>
         )}
+        {siteOpen && !challenge && !finishing && !byCode && site.client_access?.guest_buy ? (
+          <p className="cb-access-ask">
+            {t('Купили без регистрации?')} <Link to="/buy/resend">{t('Получить ключ ещё раз')}</Link>
+          </p>
+        ) : null}
         {error && !challenge ? (
           <p className="cb-error" role="alert">
             {error}

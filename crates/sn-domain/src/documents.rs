@@ -63,6 +63,7 @@ const RESERVED: &[(&str, &str)] = &[
     ("api", "API панели"),
     ("app", "мини-приложение"),
     ("assets", "файлы сайта"),
+    ("buy", "покупка без регистрации"),
     ("cabinet", "личный кабинет"),
     ("favicon.ico", "значок сайта"),
     ("index.html", "главная страница"),
@@ -460,6 +461,8 @@ mod tests {
         for raw in [
             "admin",
             "/admin/settings",
+            "buy",
+            "/buy/order",
             "cabinet",
             "app",
             "/app/plans",

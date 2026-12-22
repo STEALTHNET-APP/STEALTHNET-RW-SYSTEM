@@ -11,6 +11,16 @@ pub const SIGN_MAX: usize = 300;
 const NAME_MAX: usize = 32;
 
 pub const RENEWED: &str = "subscription";
+pub const MAIN_LINK: &str = "main_link";
+pub const LOGIN_LINK: &str = "login_link";
+
+pub fn login_label(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ru => "Войти в кабинет",
+        Locale::En => "Sign in",
+    }
+}
+
 const RENEWAL: &[&str] = &["/cabinet/pay?ask=renew&sub={subscription}", "/cabinet/pay"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -60,6 +70,9 @@ pub enum LetterId {
     EmailCode,
     SignupCode,
     SignupTaken,
+    GuestKey,
+    GuestKeyKnown,
+    GuestRefund,
     SubscriptionReady,
     SubscriptionRenewed,
     TopupDone,
@@ -226,6 +239,7 @@ const DATE: Var = var(
     "до какого числа",
     Sample::Text("14 февраля 2027", "14 February 2027"),
 );
+const ORDER: Var = var("order", "номер заказа", Sample::Text("1042", "1042"));
 const AMOUNT: Var = var("amount", "сумма", Sample::Money(699));
 const AMOUNT_MAYBE: Var = maybe("amount", "сумма", Sample::Money(699));
 const TOPUP: Var = var("amount", "сумма пополнения", Sample::Money(1000));
@@ -393,7 +407,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 47] = [
+pub const CATALOG: [Spec; 50] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -507,6 +521,75 @@ pub const CATALOG: [Spec; 47] = [
                 "Someone is trying to sign up for {brand} with {email}. There is already an account with this email, so a second one can't be created.\n\nIf it's you, sign in with your password. If you don't have one or don't remember it, tap “Forgot password?” on the sign-in page: we'll email you a code to set a new password.\n\nIf it wasn't you, there's nothing to do: access to your account hasn't changed.",
             ],
             button: "Sign in",
+        },
+    },
+    Spec {
+        id: LetterId::GuestKey,
+        group: Group::Login,
+        title: "Ключ после покупки без регистрации",
+        when: "Покупка без регистрации оплачена, а аккаунта с этой почтой ещё нет. Под текстом две кнопки: подключение и вход в кабинет",
+        vars: &[TARIFF, DATE, SUB_URL, ORDER, AMOUNT],
+        required: &["url"],
+        path: &["/buy/resend"],
+        ru: Texts {
+            subject: &["Ключ подписки {brand}"],
+            text: &[
+                "{tariff}. Действует до {date}.\n\nКлюч подписки:\n<code>{url}</code>\n\nКак подключить:\n1. Откройте это письмо на нужном устройстве и нажмите «Подключить устройство».\n2. Установите приложение, которое предложит страница.\n3. Вернитесь на страницу и нажмите «Добавить».\n\nЛичный кабинет: в нём видны срок, устройства и продление. Пароль придумаете после входа. Кнопка «Войти в кабинет» сработает один раз в течение 7 дней.\n\nЗаказ №{order}, {amount}. Не пересылайте письмо: в нём ключ. Если вы ничего не покупали, кто-то ошибся адресом: просто удалите письмо, ваши данные не затронуты.",
+            ],
+            button: "Подключить устройство",
+        },
+        en: Texts {
+            subject: &["Your {brand} subscription key"],
+            text: &[
+                "{tariff}. Active until {date}.\n\nYour subscription key:\n<code>{url}</code>\n\nHow to connect:\n1. Open this email on the device you want to use and tap “Connect a device”.\n2. Install the app the page suggests.\n3. Go back to the page and tap “Add”.\n\nYour account shows the term, devices and renewal. You will set a password after signing in. The “Sign in” button works once within 7 days.\n\nOrder #{order}, {amount}. Don't forward this email: it contains your key. If you didn't buy anything, someone mistyped their address: just delete this email, your data is safe.",
+            ],
+            button: "Connect a device",
+        },
+    },
+    Spec {
+        id: LetterId::GuestKeyKnown,
+        group: Group::Login,
+        title: "Ключ после покупки, если аккаунт уже есть",
+        when: "Покупка без регистрации оплачена, а с этой почтой уже есть аккаунт. Под текстом две кнопки: подключение и обычный вход",
+        vars: &[TARIFF, DATE, SUB_URL, ORDER, AMOUNT],
+        required: &["url"],
+        path: &["/buy/resend"],
+        ru: Texts {
+            subject: &["Ключ подписки {brand}"],
+            text: &[
+                "{tariff}. Действует до {date}.\n\nКлюч подписки:\n<code>{url}</code>\n\nКак подключить:\n1. Откройте это письмо на нужном устройстве и нажмите «Подключить устройство».\n2. Установите приложение, которое предложит страница.\n3. Вернитесь на страницу и нажмите «Добавить».\n\nНа эту почту уже есть аккаунт. Покупка хранится отдельно и ничего в нём не изменила. Войдите как обычно, и кабинет предложит её добавить.\n\nЗаказ №{order}, {amount}. Не пересылайте письмо: в нём ключ. Если вы ничего не покупали, кто-то ошибся адресом: просто удалите письмо, ваши данные не затронуты.",
+            ],
+            button: "Подключить устройство",
+        },
+        en: Texts {
+            subject: &["Your {brand} subscription key"],
+            text: &[
+                "{tariff}. Active until {date}.\n\nYour subscription key:\n<code>{url}</code>\n\nHow to connect:\n1. Open this email on the device you want to use and tap “Connect a device”.\n2. Install the app the page suggests.\n3. Go back to the page and tap “Add”.\n\nYou already have an account with this email. The purchase is kept separately and changed nothing in it. Sign in as usual and your account will offer to add it.\n\nOrder #{order}, {amount}. Don't forward this email: it contains your key. If you didn't buy anything, someone mistyped their address: just delete this email, your data is safe.",
+            ],
+            button: "Connect a device",
+        },
+    },
+    Spec {
+        id: LetterId::GuestRefund,
+        group: Group::Login,
+        title: "Возврат за покупку без регистрации",
+        when: "Вы вернули деньги за покупку без регистрации, а клиент ещё не входил в кабинет",
+        vars: &[ORDER, AMOUNT],
+        required: &[],
+        path: &[],
+        ru: Texts {
+            subject: &["Возврат по заказу №{order}"],
+            text: &[
+                "Мы вернули {amount} по заказу №{order}. Срок зачисления зависит от банка и платёжной системы. Есть вопросы — напишите в поддержку.",
+            ],
+            button: "",
+        },
+        en: Texts {
+            subject: &["Refund for order #{order}"],
+            text: &[
+                "We refunded {amount} for order #{order}. How soon it arrives depends on your bank and the payment provider. If you have questions, contact support.",
+            ],
+            button: "",
         },
     },
     Spec {
@@ -1463,6 +1546,9 @@ impl LetterId {
             LetterId::EmailCode => "email_code",
             LetterId::SignupCode => "signup_code",
             LetterId::SignupTaken => "signup_taken",
+            LetterId::GuestKey => "guest_key",
+            LetterId::GuestKeyKnown => "guest_key_known",
+            LetterId::GuestRefund => "guest_refund",
             LetterId::SubscriptionReady => "subscription_ready",
             LetterId::SubscriptionRenewed => "subscription_renewed",
             LetterId::TopupDone => "topup_done",

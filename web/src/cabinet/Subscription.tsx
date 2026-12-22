@@ -19,6 +19,7 @@ import { DevicesCard } from './DevicesCard';
 import { OtherDeviceCard } from './OtherDevice';
 import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
+import { GuestPurchasesBlock } from './GuestPurchases';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
@@ -647,6 +648,7 @@ export function SubscriptionPage() {
         {errorLine}
         {subCard}
         {trialCard}
+        <GuestPurchasesBlock />
         <EmailReminderBlock />
         <TelegramReminderBlock />
         <ChannelBonusBlock />
@@ -679,6 +681,7 @@ export function SubscriptionPage() {
         {devicesCard}
       </div>
       <div className="cb-col right">
+        <GuestPurchasesBlock />
         <EmailReminderBlock />
         <TelegramReminderBlock />
         <ChannelBonusBlock />

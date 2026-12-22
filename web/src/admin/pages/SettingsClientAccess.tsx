@@ -11,7 +11,7 @@ import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 import { loadTelegramBonus, saveTelegramBonus, telegramBonusChanged, telegramBonusMinor, telegramBonusRaw, type TelegramBonusView } from './telegramBonus';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean; buy_ask?: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean; buy_ask?: boolean; guest_buy?: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -355,9 +355,20 @@ export function SettingsClientAccess() {
             busy={busy}
             onToggle={() => void flip('buy_ask')}
           />
+          <Toggle
+            title="Покупка без регистрации"
+            text={
+              access.guest_buy
+                ? 'На сайте тариф оплачивают без входа: клиент указывает почту и получает на неё ключ и вход в кабинет.'
+                : 'Выключено: перед оплатой на сайте нужно войти или зарегистрироваться. Для включения нужны отправка писем, адрес сайта с https и способ оплаты для сайта.'
+            }
+            on={access.guest_buy === true}
+            busy={busy}
+            onToggle={() => void flip('guest_buy')}
+          />
           <div className="row">
             <span className="cap">
-              У бота своя такая настройка:{' '}
+              Вопрос «продлить или новая» для бота настраивается отдельно:{' '}
               <Link className="link" to="/admin/settings/bot/layout">
                 «Бот», вкладка «Порядок кнопок»
               </Link>

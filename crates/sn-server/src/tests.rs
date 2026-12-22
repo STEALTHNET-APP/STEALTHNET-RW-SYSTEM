@@ -86,6 +86,7 @@ mod featured_term;
 mod freekassa;
 mod gift_cancel;
 mod gram;
+mod guest_buy;
 mod heleket;
 mod hosts;
 mod hotpay;

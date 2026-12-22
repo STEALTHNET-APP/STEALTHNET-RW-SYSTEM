@@ -172,7 +172,8 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
                 "c.id IN (SELECT q.client_id FROM client_identities q WHERE q.kind = 'email' \
                  AND q.value LIKE {v} \
                  UNION ALL SELECT q.client_id FROM client_identities q WHERE q.kind IN {LOGIN_KINDS} \
-                 AND lower({email}) LIKE {v})",
+                 AND lower({email}) LIKE {v} \
+                 UNION ALL SELECT q.client_id FROM guest_purchases q WHERE q.email LIKE {v})",
                 email = crate::open_login_email!("q"),
             )
         }
@@ -200,7 +201,7 @@ fn filter_conditions(
     now: DateTime<Utc>,
     currency: Currency,
 ) -> StoreResult<Vec<String>> {
-    let mut conditions = vec!["c.deleted_at IS NULL".to_string()];
+    let mut conditions = vec!["c.deleted_at IS NULL AND NOT c.awaiting_payment".to_string()];
     conditions.extend(filter.conditions.conditions(args, now, currency)?);
     if let Some(needle) = filter.query.as_deref().and_then(needle) {
         conditions.push(match &needle {

@@ -34,6 +34,7 @@ import { useClientUtm } from '../utm/ClientSource';
 import { Avatar } from '../Avatar';
 import { ExtendDialog } from './ExtendDialog';
 import { FreeAccess } from './FreeAccess';
+import { GuestCard } from './GuestCard';
 
 const FIRST_PAGE = 5;
 const MORE_PAGE = 20;
@@ -450,6 +451,7 @@ function ClientDesktop() {
             </p>
           ) : null}
           {writable && !blocked && sub && card.multi_subscriptions ? <RemnaAddButton more clientId={clientId} onAdded={onRemnaAdded} /> : null}
+          <GuestCard clientId={clientId} />
           {card.free ? <FreeAccess free={card.free} /> : null}
 
           <ClientReferrals clientId={clientId} botNote={messageBlock} onChanged={refreshHistory} onBalance={() => void loadCard()} />

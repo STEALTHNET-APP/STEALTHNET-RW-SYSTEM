@@ -767,6 +767,10 @@ impl Services {
         ClientOps::new(self)
     }
 
+    pub fn guest_buy(&self) -> crate::guest_buy::GuestBuy<'_> {
+        crate::guest_buy::GuestBuy::new(self)
+    }
+
     pub fn checkout(&self) -> Checkout<'_> {
         Checkout::new(self)
     }

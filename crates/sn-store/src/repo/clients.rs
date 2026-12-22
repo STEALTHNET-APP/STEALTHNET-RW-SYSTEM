@@ -461,7 +461,7 @@ impl<'c> ClientsRepo<'c> {
 
     pub async fn list(&mut self, page: PageRequest) -> StoreResult<Page<Client>> {
         let rows: Vec<ClientRow> = sqlx::query_as(&format!(
-            "SELECT {COLUMNS} FROM clients c WHERE c.deleted_at IS NULL AND ($1::bigint IS NULL OR c.id < $1) \
+            "SELECT {COLUMNS} FROM clients c WHERE c.deleted_at IS NULL AND NOT c.awaiting_payment AND ($1::bigint IS NULL OR c.id < $1) \
              ORDER BY c.id DESC LIMIT $2"
         ))
         .bind(page.after)

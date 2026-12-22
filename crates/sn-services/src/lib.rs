@@ -51,6 +51,7 @@ pub mod faq;
 pub mod fulfillment;
 pub mod grace;
 pub mod grants;
+pub mod guest_buy;
 pub mod happ;
 pub mod inbox;
 pub mod infra;

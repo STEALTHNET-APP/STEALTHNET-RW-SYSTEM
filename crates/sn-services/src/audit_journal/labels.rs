@@ -201,6 +201,21 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a("client.grant", "Выдана подписка", Area::Clients),
     a(
+        "guest_buy.email",
+        "Изменена почта покупки без регистрации",
+        Area::Clients,
+    ),
+    a(
+        "guest_buy.join",
+        "Покупка без регистрации добавлена в кабинет",
+        Area::Clients,
+    ),
+    a(
+        "guest_buy.resend",
+        "Письмо с ключом отправлено ещё раз",
+        Area::Clients,
+    ),
+    a(
         "client.email_changed",
         "Изменена почта клиента",
         Area::Clients,
@@ -2128,6 +2143,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("amount", "Сумма"),
     ("currency", "Валюта"),
     ("client_id", "Клиент №"),
+    ("guest_client_id", "Отдельный клиент №"),
     ("referrer", "Пригласивший"),
     ("invitee", "Приглашённый"),
     ("referrer_id", "Пригласивший №"),
@@ -2677,6 +2693,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "settings.client_access",
         "buy_ask",
         "Сначала спрашивать: продлить или оформить новую",
+    ),
+    (
+        "settings.client_access",
+        "guest_buy",
+        "Покупка без регистрации",
     ),
     (
         "settings.multi_subscriptions",

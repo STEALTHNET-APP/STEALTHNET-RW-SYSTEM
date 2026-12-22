@@ -507,7 +507,7 @@ fn cases_sql(trigger: Trigger) -> String {
             "SELECT c.id AS client_id, 'registered:' || c.id AS case_key, \
              c.created_at + {delay} AS due_at, {NO_SUB} \
              FROM clients c \
-             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL \
+             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL AND NOT c.awaiting_payment \
              AND c.registration_source NOT IN ('import', 'migration') AND NOT {bought}",
             bought = bought("c.id")
         ),
@@ -527,7 +527,7 @@ fn cases_sql(trigger: Trigger) -> String {
              SELECT c.id AS client_id, 'lapsed:' || c.id || ':' || {joined} AS case_key, \
              c.created_at + {delay} AS due_at, {NO_SUB} \
              FROM clients c \
-             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL \
+             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL AND NOT c.awaiting_payment \
              AND c.registration_source NOT IN ('import', 'migration') \
              AND NOT EXISTS (SELECT 1 FROM subscriptions p WHERE p.client_id = c.id) AND NOT {paid}",
             ended = hour_key("e.at"),
@@ -539,7 +539,7 @@ fn cases_sql(trigger: Trigger) -> String {
             "SELECT c.id AS client_id, 'nosub:' || c.id AS case_key, \
              c.created_at + {delay} AS due_at, {NO_SUB} \
              FROM clients c \
-             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL \
+             WHERE c.created_at > $2 AND c.created_at <= $3 AND c.deleted_at IS NULL AND NOT c.awaiting_payment \
              AND c.registration_source NOT IN ('import', 'migration') \
              AND NOT EXISTS (SELECT 1 FROM subscriptions p WHERE p.client_id = c.id) AND NOT {bought}",
             bought = bought("c.id")

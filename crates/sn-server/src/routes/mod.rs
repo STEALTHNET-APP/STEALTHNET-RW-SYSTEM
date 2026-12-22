@@ -11,6 +11,7 @@ mod client_photo;
 mod module_inbound;
 pub(crate) mod module_pages;
 pub mod public_app;
+mod public_buy;
 mod public_pay;
 mod public_verify;
 pub mod support_files;
@@ -162,6 +163,7 @@ pub fn router(state: AppState) -> Router {
     let main = Router::new()
         .merge(system::routes())
         .merge(public_app::routes())
+        .merge(public_buy::routes())
         .merge(public_pay::routes())
         .merge(public_verify::routes())
         .merge(webhooks::routes())
@@ -180,6 +182,7 @@ pub fn router(state: AppState) -> Router {
             "/api/client",
             client::routes()
                 .merge(client_code::routes())
+                .merge(public_buy::client_routes())
                 .merge(client_consent::routes())
                 .merge(client_photo::routes())
                 .merge(client_oauth::routes())

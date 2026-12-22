@@ -239,6 +239,41 @@ pub mod rules {
         limit: 60,
         window_seconds: 60,
     };
+    pub const GUEST_BUY_IP: RateRule = RateRule {
+        scope: "guest_buy_ip",
+        limit: 10,
+        window_seconds: 600,
+    };
+    pub const GUEST_BUY_WIDE: RateRule = RateRule {
+        scope: "guest_buy_wide",
+        limit: 30,
+        window_seconds: 600,
+    };
+    pub const GUEST_BUY_ALL: RateRule = RateRule {
+        scope: "guest_buy_all",
+        limit: 600,
+        window_seconds: 600,
+    };
+    pub const GUEST_RESEND_IP: RateRule = RateRule {
+        scope: "guest_resend_ip",
+        limit: 10,
+        window_seconds: 600,
+    };
+    pub const GUEST_LETTER_ADDRESS: RateRule = RateRule {
+        scope: "guest_letter_address",
+        limit: 3,
+        window_seconds: 900,
+    };
+    pub const GUEST_OPEN_ORDER: RateRule = RateRule {
+        scope: "guest_open_order",
+        limit: 30,
+        window_seconds: 600,
+    };
+    pub const GUEST_ENTER_IP: RateRule = RateRule {
+        scope: "guest_enter_ip",
+        limit: 20,
+        window_seconds: 600,
+    };
     pub const PAYMENT_CHECK: RateRule = RateRule {
         scope: "payment_check",
         limit: 10,

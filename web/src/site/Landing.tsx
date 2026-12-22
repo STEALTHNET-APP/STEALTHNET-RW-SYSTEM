@@ -22,6 +22,7 @@ import { FooterLine } from './FooterLine';
 import { SiteHeader } from './SiteHeader';
 import { Places } from './Places';
 import { RowPlans } from './RowPlans';
+import { useBuy } from './useBuy';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
@@ -210,6 +211,7 @@ function LandingPage({ mode }: { mode: Mode }) {
   useSurface('landing', theme, designOf(site.appearance.client));
   const themed = useThemeStyles('landing');
   const styled = useOwnStyles(cssHref) && themed;
+  const buy = useBuy(mode === 'live' ? loadedSite : null);
   const maintenance = mode === 'live' ? maintenanceOf(loadedSite) : null;
   usePreviewStyles(draftCss);
   const [opened, setOpened] = useState(false);
@@ -476,6 +478,7 @@ function LandingPage({ mode }: { mode: Mode }) {
               title={text(block.title, t(DEFAULT_TEXT.plansTitle)) || t(DEFAULT_TEXT.plansTitle)}
               chosen={selected ? { offer, period: selected } : null}
               onPick={showPick}
+              link={buy.link}
             />
           );
         }
@@ -565,7 +568,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                   ))}
                 </div>
                 {chosen ? (
-                  <Link to={`/cabinet/pay?tariff=${chosen.offer.tariff.id}&period=${chosen.period.period_id}`} className="ld-btn big full">
+                  <Link {...buy.link(chosen.offer.tariff.id, chosen.period.period_id)} className="ld-btn big full">
                     {t('Купить за {price}', { price: money(chosen.period.price) })}
                   </Link>
                 ) : null}
@@ -592,7 +595,7 @@ function LandingPage({ mode }: { mode: Mode }) {
                     ) : null}
                     {note ? <TariffNote html={note} className="ld-card-note" toggleClass="ld-more" /> : null}
                     <Link
-                      to={`/cabinet/pay?tariff=${o.tariff.id}&period=${p.period_id}`}
+                      {...buy.link(o.tariff.id, p.period_id)}
                       className={i === marked ? 'ld-btn mid' : 'ld-btn2 mid'}
                       aria-label={t('Выбрать: {plan}, {period}', { plan: o.tariff.name, period: termName(p.months, p.days) })}
                     >
@@ -742,6 +745,7 @@ function LandingPage({ mode }: { mode: Mode }) {
           )}
         </nav>
       </footer>
+      {buy.window}
     </div>
   );
 }

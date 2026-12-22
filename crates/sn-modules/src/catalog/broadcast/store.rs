@@ -811,7 +811,7 @@ pub(super) fn audience_from(
     };
     format!(
         "FROM clients c {} {subscription} \
-         WHERE c.deleted_at IS NULL AND c.status = 'active' \
+         WHERE c.deleted_at IS NULL AND NOT c.awaiting_payment AND c.status = 'active' \
          {reachable}{active}AND {}",
         lane.map(|lane| identity(lane, value)).unwrap_or_default(),
         condition(audience)
@@ -890,7 +890,7 @@ pub(super) fn filter_from(
     };
     Ok(format!(
         "FROM clients c {} {subscription} \
-         WHERE c.deleted_at IS NULL AND c.status = 'active' {reachable}{tail}",
+         WHERE c.deleted_at IS NULL AND NOT c.awaiting_payment AND c.status = 'active' {reachable}{tail}",
         lane.map(|lane| identity(lane, value)).unwrap_or_default(),
     ))
 }

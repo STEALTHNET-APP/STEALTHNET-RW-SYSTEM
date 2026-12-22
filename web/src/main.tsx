@@ -1,7 +1,7 @@
 import '@fontsource-variable/onest';
 import './styles/tokens.css';
 import './styles/base.css';
-import { lazy, StrictMode, Suspense } from 'react';
+import { lazy, StrictMode, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router';
 import { servedAdmin } from './lib/adminPage';
@@ -27,6 +27,10 @@ const LandingPreview = lazy(() => import('./site/Landing').then((m) => ({ defaul
 const PayPage = lazy(() => import('./pay/PayPage').then((m) => ({ default: m.PayPage })));
 const VerifyPage = lazy(() => import('./verify/VerifyPage').then((m) => ({ default: m.VerifyPage })));
 const OpenPage = lazy(() => import('./open/OpenPage').then((m) => ({ default: m.OpenPage })));
+const BuyPage = lazy(() => import('./buy/BuyPage').then((m) => ({ default: m.BuyPage })));
+const OrderPage = lazy(() => import('./buy/BuyPage').then((m) => ({ default: m.OrderPage })));
+const ResendPage = lazy(() => import('./buy/BuyPage').then((m) => ({ default: m.ResendPage })));
+const EnterPage = lazy(() => import('./buy/BuyPage').then((m) => ({ default: m.EnterPage })));
 const DocumentPage = lazy(() => import('./site/DocumentPage').then((m) => ({ default: m.DocumentPage })));
 const DocumentPreview = lazy(() => import('./site/DocumentPage').then((m) => ({ default: m.DocumentPreview })));
 
@@ -34,13 +38,16 @@ function Blank() {
   return <div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />;
 }
 
-function SitePage() {
+function SitePage({ other }: { other?: ReactNode }) {
   const { site, failed, loading, retry } = useSiteData();
   const { pathname } = useLocation();
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const doc = site?.documents?.find((d) => d.page && d.url === path);
   if (site && doc) {
     return <DocumentPage key={doc.url} site={site} path={doc.url} />;
+  }
+  if (other && (site || failed)) {
+    return other;
   }
   return <SiteNote site={site} failed={failed} loading={loading} onRetry={retry} />;
 }
@@ -90,6 +97,10 @@ function App() {
           <Route path="/pay/:id" element={<PayPage />} />
           <Route path="/verify/:token" element={<VerifyPage />} />
           <Route path="/open-app" element={<OpenPage />} />
+          <Route path="/buy" element={<SitePage other={<BuyPage />} />} />
+          <Route path="/buy/order/:id" element={<OrderPage />} />
+          <Route path="/buy/resend" element={<ResendPage />} />
+          <Route path="/buy/enter" element={<EnterPage />} />
           <Route path="/" element={<Landing />} />
           <Route path="*" element={<SitePage />} />
         </Routes>
