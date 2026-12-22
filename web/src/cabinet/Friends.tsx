@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import type { Sheet } from '../lib/qrFiles';
-import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
 import { clientMoney } from './clientMoney';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { ReferralQr } from './ReferralQr';
@@ -270,11 +269,7 @@ export function FriendsPage() {
   const history = refHistory(data);
   const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
   const gift = data.gift ?? null;
-  const sheet: Sheet = {
-    brand: site.brand_name,
-    footer: t('Код приглашения: {code}', { code: data.code }),
-    items: [{ label: t('Сайт'), url: siteLink }, ...(data.bot_link ? [{ label: t('Telegram-бот'), url: data.bot_link }] : [])],
-  };
+  const sheet = inviteSheet(site.brand_name, data.code, siteLink, data.bot_link);
 
   const cancel = async (item: Withdrawal) => {
     setBusy(true);

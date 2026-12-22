@@ -207,7 +207,7 @@ export async function saveQrPng(text: string, name: string) {
   saveBlob(await qrPng(text), name);
 }
 
-export async function saveSheet(sheet: Sheet, name: string) {
+export async function sheetPng(sheet: Sheet): Promise<Blob> {
   const items = sheet.items.slice(0, 2);
   if (!items.length) {
     throw new Error('sheet');
@@ -235,5 +235,9 @@ export async function saveSheet(sheet: Sheet, name: string) {
   });
   ctx.fillStyle = '#444444';
   fitText(ctx, sheet.footer, 600, layout.footer, family);
-  saveBlob(await pngOf(canvas), name);
+  return pngOf(canvas);
+}
+
+export async function saveSheet(sheet: Sheet, name: string) {
+  saveBlob(await sheetPng(sheet), name);
 }

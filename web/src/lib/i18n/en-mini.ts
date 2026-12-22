@@ -164,6 +164,8 @@ export const MINI: Record<string, string> = {
   'Куда ведёт код': 'Where the code leads',
   'Сохранить или отправить картинку': 'Save or send the image',
   'Чтобы сохранить код, сделайте снимок экрана.': 'Take a screenshot to save the code.',
+  'Здесь файл сохранить нельзя. Лист для печати можно скачать в кабинете на сайте.': 'You can\'t save the file here. You can download the print sheet in your account on the website.',
+  'Открыть кабинет на сайте': 'Open your account on the website',
   'Проценты': 'Your share',
   'Быстрые действия': 'Quick actions',
 };

@@ -1,5 +1,6 @@
 import { days } from './format';
 import { t } from './i18n';
+import type { Sheet } from './qrFiles';
 import { cleanReferralCode } from './referralCode';
 import { REF_COOKIE, takeCookie } from './siteCookies';
 
@@ -43,6 +44,14 @@ export function storedReferral(): string | null {
 
 export function siteInviteLink(code: string, origin = window.location.origin): string {
   return `${origin.replace(/\/+$/, '')}/?ref=${encodeURIComponent(code)}`;
+}
+
+export function inviteSheet(brand: string, code: string, siteLink: string, bot: string | null): Sheet {
+  return {
+    brand,
+    footer: t('Код приглашения: {code}', { code }),
+    items: [{ label: t('Сайт'), url: siteLink }, ...(bot ? [{ label: t('Telegram-бот'), url: bot }] : [])],
+  };
 }
 
 export function inviteShareUrl(link: string, brand: string): string {

@@ -103,7 +103,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
             <button type="button" className="mn-textbtn" aria-expanded={qr} onClick={() => setQr(!qr)}>
               {qr ? t('Скрыть QR-код') : t('Показать QR-код')}
             </button>
-            {qr ? <InviteQr siteLink={siteLink} botLink={referral.bot_link} code={referral.code} /> : null}
+            {qr ? <InviteQr siteLink={siteLink} botLink={referral.bot_link} code={referral.code} brand={site.brand_name} cabinet={site.client_access?.site_login !== false} /> : null}
           </>
         ) : null}
         {failed ? (
