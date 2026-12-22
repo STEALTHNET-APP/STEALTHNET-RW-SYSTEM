@@ -76,6 +76,7 @@ mod config_warnings;
 mod connect_apps;
 mod consent;
 mod cryptomus;
+mod device_links;
 mod documents;
 mod email_reminder;
 mod email_signup;

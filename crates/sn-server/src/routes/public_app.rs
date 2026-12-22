@@ -7,15 +7,18 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use sn_services::app_links::OpenedApp;
 use sn_services::bot_connect::ConnectPage;
+use sn_services::device_links::DevicePage;
 use sn_services::limits::rules;
 
 pub const PATH: &str = "/api/public/app-link";
 pub const CONNECT_PATH: &str = "/api/public/connect-link";
+pub const DEVICE_PATH: &str = "/api/public/device-link";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(PATH, post(open))
         .route(CONNECT_PATH, post(connect))
+        .route(DEVICE_PATH, post(device))
 }
 
 #[derive(Deserialize)]
@@ -59,4 +62,22 @@ async fn connect(
         .hit_ip(rules::CONNECT_LINK_IP, meta.ip.as_deref())
         .await?;
     Ok(Json(state.services.bot_connect().open(&body.key).await?))
+}
+
+#[derive(Deserialize)]
+struct Device {
+    token: String,
+}
+
+async fn device(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    ApiJson(body): ApiJson<Device>,
+) -> ApiResult<Json<DevicePage>> {
+    state
+        .services
+        .limits()
+        .hit_ip(rules::DEVICE_LINK_IP, meta.ip.as_deref())
+        .await?;
+    Ok(Json(state.services.device_links().open(&body.token).await?))
 }

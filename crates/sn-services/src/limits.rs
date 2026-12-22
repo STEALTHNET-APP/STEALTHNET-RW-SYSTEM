@@ -184,6 +184,16 @@ pub mod rules {
         limit: 120,
         window_seconds: 60,
     };
+    pub const DEVICE_LINK_CLIENT: RateRule = RateRule {
+        scope: "device_link_client",
+        limit: 30,
+        window_seconds: 600,
+    };
+    pub const DEVICE_LINK_IP: RateRule = RateRule {
+        scope: "device_link_ip",
+        limit: 120,
+        window_seconds: 60,
+    };
     pub const APP_GUEST_IP: RateRule = RateRule {
         scope: "app_guest_ip",
         limit: 30,

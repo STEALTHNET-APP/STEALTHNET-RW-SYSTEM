@@ -48,6 +48,7 @@ mod bot_change;
 mod bot_connect;
 mod client_access;
 mod client_rebind;
+mod device_links;
 mod digest;
 mod email_bonus;
 mod email_change;

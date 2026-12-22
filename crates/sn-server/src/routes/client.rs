@@ -19,6 +19,7 @@ use sn_services::checkout::{
     CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, ItemCheckoutRequest,
     ItemQuoteView, ItemRequest,
 };
+use sn_services::device_links::{ActiveLinks, DeviceLink, LinkSource};
 use sn_services::ext_modules::bot::{ScreenFailure, describe};
 use sn_services::ext_modules::cabinet::Place;
 use sn_services::login::TelegramLoginStatus;
@@ -75,6 +76,12 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/subscriptions/{id}/reissue", post(reissue))
         .route("/subscriptions/{id}/app-link", post(app_link))
+        .route(
+            "/subscriptions/{id}/device-link",
+            get(device_links)
+                .post(device_link)
+                .delete(drop_device_links),
+        )
         .route("/modules", get(module_buttons))
         .route("/modules/{id}/open", post(open_module))
         .route("/faq", get(faq))
@@ -1361,6 +1368,51 @@ async fn app_link(
             .issue(SubscriptionId(id), client.0.client_id, &spot)
             .await?,
     ))
+}
+
+async fn device_links(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<ActiveLinks>> {
+    Ok(Json(
+        state
+            .services
+            .device_links()
+            .active_own(SubscriptionId(id), client.0.client_id)
+            .await?,
+    ))
+}
+
+async fn device_link(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<DeviceLink>> {
+    let source = match client.0.channel {
+        ClientChannel::Miniapp => LinkSource::Miniapp,
+        _ => LinkSource::Cabinet,
+    };
+    Ok(Json(
+        state
+            .services
+            .device_links()
+            .issue_own(SubscriptionId(id), client.0.client_id, source)
+            .await?,
+    ))
+}
+
+async fn drop_device_links(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let removed = state
+        .services
+        .device_links()
+        .revoke_own(SubscriptionId(id), client.0.client_id)
+        .await?;
+    Ok(Json(serde_json::json!({ "removed": removed })))
 }
 
 async fn tickets(

@@ -73,7 +73,7 @@ async fn save(env: &Env, apps: Vec<ConnectApp>) {
     env.services.set_remna(Some(env.remna.clone()));
 }
 
-async fn empty_subscription(env: &Env, client: ClientId) -> SubscriptionId {
+pub(super) async fn empty_subscription(env: &Env, client: ClientId) -> SubscriptionId {
     let mut conn = env.services.store().conn().await.unwrap();
     conn.subscriptions()
         .create(&NewSubscription {
@@ -88,7 +88,7 @@ async fn empty_subscription(env: &Env, client: ClientId) -> SubscriptionId {
         .id
 }
 
-async fn subscription(env: &Env, client: ClientId, remna: i64) -> SubscriptionId {
+pub(super) async fn subscription(env: &Env, client: ClientId, remna: i64) -> SubscriptionId {
     let user = sample_user(remna, &format!("sn_{remna}"));
     env.remna.insert_user(user.clone());
     let id = empty_subscription(env, client).await;

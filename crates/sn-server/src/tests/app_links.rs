@@ -66,7 +66,7 @@ async fn session(
     token
 }
 
-async fn mini(h: &Http, client: ClientId) -> String {
+pub(super) async fn mini(h: &Http, client: ClientId) -> String {
     session(h, client, SessionChannel::Miniapp, SessionScope::Full).await
 }
 

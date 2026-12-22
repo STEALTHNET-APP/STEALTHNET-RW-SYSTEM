@@ -36,6 +36,7 @@ pub mod connect_apps;
 pub mod consent;
 pub mod core_api;
 pub mod decisions;
+pub mod device_links;
 pub mod device_price;
 pub mod documents;
 pub mod domain_sources;

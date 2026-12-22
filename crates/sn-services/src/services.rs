@@ -983,6 +983,10 @@ impl Services {
         crate::app_links::AppLinks::new(self)
     }
 
+    pub fn device_links(&self) -> crate::device_links::DeviceLinks<'_> {
+        crate::device_links::DeviceLinks::new(self)
+    }
+
     pub fn bot_content(&self) -> Arc<crate::bot_content::BotContent> {
         self.read(|r| r.bot_content.clone())
     }

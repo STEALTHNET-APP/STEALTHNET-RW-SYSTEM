@@ -127,6 +127,8 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         }
         "app_link.expired" => "The link has expired. Go back to Telegram and tap the button again.",
         "connect_link.expired" => "The link has expired. Open the bot and get a new one.",
+        "device_link.expired" => "This link no longer works. Ask for a new one.",
+        "device_link.email_expired" => "The link from the email has expired. Get your key again.",
         "app_link.taken" => {
             "This link is already open in another window. Go back to Telegram and tap the button again."
         }
@@ -283,6 +285,8 @@ mod tests {
             "auth.server_clock",
             "app_link.expired",
             "connect_link.expired",
+            "device_link.expired",
+            "device_link.email_expired",
             "app_link.taken",
             "app_link.no_app",
             "app_link.not_ready",
