@@ -39,6 +39,7 @@ import { openExternal } from './telegram';
 import { MiniAutorenew } from './MiniAutorenew';
 import { MiniChannelBonus } from './MiniChannelBonus';
 import { MiniEmailReminder } from './MiniEmailReminder';
+import { MiniWelcomeBonus } from './MiniWelcomeBonus';
 import { useClientPhoto } from './useClientPhoto';
 
 const R = 90;
@@ -491,6 +492,7 @@ export function MiniHome() {
         return (
           <>
             <Subscription block={block} extras={extras} note={note} />
+            <MiniWelcomeBonus bonus={extras.referral?.welcome} />
             <MiniEmailReminder />
             <MiniChannelBonus />
           </>

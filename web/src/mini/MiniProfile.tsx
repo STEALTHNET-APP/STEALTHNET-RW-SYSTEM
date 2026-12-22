@@ -188,7 +188,7 @@ function Friends({ block }: { block: FriendsBlock }) {
     return <FriendsCard referral={referral} part="friends" />;
   }
   const first = referral.levels[0] ?? 0;
-  const percents = first > 0 ? t('Ссылка для друзей и {percent}% с их оплат', { percent: first }) : t('Ссылка для друзей');
+  const percents = referral.first ? t('Ссылка для друзей и {percent}% с их первых оплат', { percent: referral.first.percent }) : first > 0 ? t('Ссылка для друзей и {percent}% с их оплат', { percent: first }) : t('Ссылка для друзей');
   return (
     <Link to={sectionPath('friends')} className="mn-card mn-invite press" data-part="friends">
       <span className="mn-invite-icon">

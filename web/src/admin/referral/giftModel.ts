@@ -1,6 +1,7 @@
 import { count, days as daysText, groupDigits, money, NBSP, plural } from '../../lib/format';
 import type { Person } from '../home/model';
 import { RESETS, type TrafficReset } from '../tariffs/model';
+import type { FirstPayments, FriendBonus } from './bonusModel';
 import type { Summary } from './model';
 
 export type Model = 'percent' | 'gift';
@@ -21,6 +22,10 @@ export type Terms = {
   tariff_missing: boolean;
   several: boolean;
   tariffs: TariffOption[];
+  levels?: number[];
+  antibot?: boolean;
+  first?: FirstPayments | null;
+  friend?: FriendBonus | null;
 };
 
 export type RewardCounts = { issued: number; waiting: number; failed: number; canceled: number };
@@ -38,6 +43,7 @@ export type Reward = {
   error: string | null;
   subscription_id: number | null;
   order_id: number | null;
+  for_friend?: boolean;
   created_at: string;
   issued_at: string | null;
   referrer: Person | null;
@@ -267,6 +273,7 @@ const REASONS: Record<string, string> = {
   promo: 'Друг купил с промокодом или личной скидкой',
   antibot: 'Антибот не засчитал друга',
   referrer_blocked: 'Пригласивший заблокирован или удалён',
+  friend_blocked: 'Приглашённый заблокирован или удалён',
   refund: 'Оплату друга вернули',
   no_subscription: 'У пригласившего нет подписки: дни добавятся, когда она появится',
   subscription_off: 'Подписка пригласившего выключена',
@@ -280,8 +287,16 @@ const REASONS: Record<string, string> = {
   refused: 'Подписку выдать не получилось',
 };
 
+const FRIEND_REASONS: Record<string, string> = {
+  refund: 'Оплату вернули',
+  no_subscription: 'Подписки нет: дни добавятся, когда она появится',
+  subscription_off: 'Подписка выключена',
+  order_review: 'Заказ на проверке',
+  busy: 'Заказ ещё выдаётся',
+};
+
 export function reasonText(r: Reward): string | null {
-  const reason = r.reason ? (REASONS[r.reason] ?? null) : null;
+  const reason = r.reason ? ((r.for_friend ? FRIEND_REASONS[r.reason] : undefined) ?? REASONS[r.reason] ?? null) : null;
   if (r.status === 'failed' && r.error && (r.reason === 'days_failed' || r.reason === 'refused')) {
     return reason ? `${reason}: ${r.error}` : r.error;
   }

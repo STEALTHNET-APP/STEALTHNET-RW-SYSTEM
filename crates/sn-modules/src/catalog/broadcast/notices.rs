@@ -130,6 +130,18 @@ pub const KINDS: &[Kind] = &[
         "Подарок выдадут, когда появится подписка",
     ),
     kind(
+        "referral_welcome",
+        Group::Referral,
+        "Бонус приглашённому на баланс",
+        "Приглашённому начислен процент от его оплаты",
+    ),
+    kind(
+        "referral_welcome_days",
+        Group::Referral,
+        "Бонус приглашённому: дни",
+        "Приглашённому добавлены дни к подписке",
+    ),
+    kind(
         "referral_withdrawal_paid",
         Group::Referral,
         "Вывод выплачен",

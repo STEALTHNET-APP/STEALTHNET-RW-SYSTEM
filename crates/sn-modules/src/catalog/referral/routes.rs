@@ -6,7 +6,7 @@ use super::{
     TransferDone, TransferRequest, WithdrawalRequest,
 };
 use crate::catalog::web::{Admin, Customer, WebError};
-use crate::catalog::{installation_currency, module_config};
+use crate::catalog::{antibot, installation_currency, module_config};
 use crate::context::ModuleContext;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -123,6 +123,8 @@ struct ModelView {
     terms: Terms,
     tariff_missing: bool,
     several: bool,
+    levels: [u8; LEVELS],
+    antibot: bool,
     tariffs: Vec<TariffOption>,
 }
 
@@ -150,10 +152,15 @@ async fn model_view(ctx: &ModuleContext, db: &mut impl Db) -> Result<ModelView, 
             }
         })
         .collect();
+    let currency = installation_currency(db).await?;
+    let levels = super::settings(db, currency).await?.levels;
+    let antibot = antibot::active(db).await?.is_some();
     let found = terms::refresh_name(db, &mut terms.gift).await?;
     Ok(ModelView {
         terms,
         tariff_missing: !found,
+        levels,
+        antibot,
         several: ctx.core.core_settings().multi_subscriptions,
         tariffs,
     })

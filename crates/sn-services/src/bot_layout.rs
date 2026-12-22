@@ -424,6 +424,16 @@ pub struct ReferralView {
     pub minimum: Option<String>,
     pub minimum_en: Option<String>,
     pub site: bool,
+    pub first: Option<FirstView>,
+    pub friend: Option<String>,
+    pub friend_en: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FirstView {
+    pub percent: u8,
+    pub payments: String,
+    pub payments_en: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -452,7 +462,7 @@ pub struct LayoutUpdate {
     pub withdraw_always: Option<bool>,
 }
 
-const PREVIEW_TEXTS: [&str; 34] = [
+const PREVIEW_TEXTS: [&str; 37] = [
     "menu.title",
     "menu.greeting",
     "menu.no_subscription",
@@ -478,6 +488,9 @@ const PREVIEW_TEXTS: [&str; 34] = [
     "ref.screen",
     "ref.title",
     "ref.percent",
+    "ref.first",
+    "ref.next",
+    "ref.friend",
     "ref.level2",
     "ref.level3",
     "ref.link",
@@ -704,6 +717,13 @@ impl<'a> BotLayoutOps<'a> {
                 minimum: terms.minimum.map(|min| format::money_in(min, Locale::Ru)),
                 minimum_en: terms.minimum.map(|min| format::money_in(min, Locale::En)),
                 site: install.site,
+                first: terms.first.map(|first| FirstView {
+                    percent: first.percent,
+                    payments: first.label_in(Locale::Ru),
+                    payments_en: first.label_in(Locale::En),
+                }),
+                friend: terms.friend.map(|friend| friend.label_in(Locale::Ru)),
+                friend_en: terms.friend.map(|friend| friend.label_in(Locale::En)),
             },
         })
     }

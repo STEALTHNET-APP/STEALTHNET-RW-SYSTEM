@@ -94,6 +94,9 @@ export type ReferralView = {
   minimum: string | null;
   minimum_en: string | null;
   site: boolean;
+  first?: { percent: number; payments: string; payments_en: string } | null;
+  friend?: string | null;
+  friend_en?: string | null;
 };
 
 export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
@@ -828,6 +831,9 @@ function referralMessage(view: LayoutView, lang: Lang): string {
   const who = { id: SAMPLES[lang].id ?? '', user: SAMPLES[lang].user ?? '' };
   const s = REFERRAL_SAMPLES[lang];
   const sample = (name: string) => s[name] ?? '';
+  const first = view.referral.first ?? null;
+  const firstVars = first ? { first_percent: String(first.percent), first_payments: lang === 'en' ? first.payments_en : first.payments } : null;
+  const friend = (lang === 'en' ? view.referral.friend_en : view.referral.friend) ?? null;
   if (ownReferral(view, lang)) {
     const payouts = view.screens.find((item) => item.key === 'referral')?.slots.find((slot) => slot.key === WITHDRAW)?.off === null;
     const values: Record<string, string | null> = { ...s, ...who };
@@ -840,6 +846,9 @@ function referralMessage(view: LayoutView, lang: Lang): string {
     });
     return fillLines(texts['ref.screen'] ?? '', {
       ...values,
+      first_percent: firstVars?.first_percent ?? null,
+      first_payments: firstVars?.first_payments ?? null,
+      friend_bonus: friend,
       withdrawn: payouts ? sample('withdrawn') : null,
       min_withdrawal: payouts ? (lang === 'en' ? minimum_en : minimum) : null,
       site_link: site ? sample('site_link') : null,
@@ -848,9 +857,11 @@ function referralMessage(view: LayoutView, lang: Lang): string {
   const t = (key: string, vars: Record<string, string> = {}) => fillTemplate(texts[key] ?? '', { ...who, ...vars });
   const terms = gift
     ? [t('ref.gift', { gift }), skip_promo ? t('ref.gift_promo') : '']
-    : ['ref.percent', 'ref.level2', 'ref.level3'].map((key, index) => (index === 0 || (levels[index] ?? 0) > 0 ? t(key, { percent: String(levels[index] ?? 0) }) : ''));
+    : [firstVars ? 'ref.next' : 'ref.percent', 'ref.level2', 'ref.level3'].map((key, index) => (index === 0 || (levels[index] ?? 0) > 0 ? t(key, { percent: String(levels[index] ?? 0) }) : ''));
   const money = gift ? [t('ref.gifts', { count: sample('buyers') })] : [t('ref.earned', { amount: sample('earned') }), t('ref.balance', { amount: sample('balance') })];
-  return [t('ref.title'), ...terms, t('ref.link', { link: sample('bot_link') }), t('ref.invited', { count: sample('invited1') }), ...money].filter((line) => line !== '').join('\n');
+  const start = firstVars && !gift ? [t('ref.first', firstVars)] : [];
+  const bonus = friend ? [t('ref.friend', { friend_bonus: friend })] : [];
+  return [t('ref.title'), ...start, ...terms, ...bonus, t('ref.link', { link: sample('bot_link') }), t('ref.invited', { count: sample('invited1') }), ...money].filter((line) => line !== '').join('\n');
 }
 
 export type HiddenTwin = { slot: Slot; screen: string };

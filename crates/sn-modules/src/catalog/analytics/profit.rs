@@ -23,10 +23,11 @@ pub enum Cost {
     Email,
     Channel,
     Telegram,
+    Welcome,
 }
 
 impl Cost {
-    const ALL: [Cost; 10] = [
+    const ALL: [Cost; 11] = [
         Cost::Fees,
         Cost::Hosting,
         Cost::Other,
@@ -37,6 +38,7 @@ impl Cost {
         Cost::Email,
         Cost::Channel,
         Cost::Telegram,
+        Cost::Welcome,
     ];
 
     const fn title(self) -> &'static str {
@@ -51,6 +53,7 @@ impl Cost {
             Cost::Email => "Бонусы за привязку почты",
             Cost::Channel => "Бонусы за подписку на канал",
             Cost::Telegram => "Бонусы за привязку Telegram",
+            Cost::Welcome => "Бонусы приглашённым",
         }
     }
 
@@ -65,6 +68,7 @@ impl Cost {
             "email_bonus" => Cost::Email,
             "channel_bonus" => Cost::Channel,
             "telegram_bonus" => Cost::Telegram,
+            "referral_welcome" | "referral_welcome_reversal" => Cost::Welcome,
             _ => return None,
         })
     }
@@ -175,7 +179,8 @@ async fn sheets(
     let entries: Vec<(i32, String, i64)> = sqlx::query_as(
         "SELECT width_bucket(b.created_at, $1), b.kind, sum(b.delta_minor)::bigint FROM balance_entries b \
          WHERE b.created_at >= $2 AND b.created_at < $3 AND b.currency = $4 \
-           AND (b.kind IN ('topup_bonus', 'topup_bonus_reversal', 'email_bonus', 'channel_bonus', 'telegram_bonus') \
+           AND (b.kind IN ('topup_bonus', 'topup_bonus_reversal', 'email_bonus', 'channel_bonus', 'telegram_bonus', \
+               'referral_welcome', 'referral_welcome_reversal') \
              OR (b.kind IN ('contest', 'roulette') AND b.delta_minor > 0)) GROUP BY 1, 2",
     )
     .bind(bounds)

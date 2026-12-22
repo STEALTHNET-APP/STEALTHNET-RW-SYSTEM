@@ -9,7 +9,7 @@ import type { Term } from '../lib/offers';
 import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { LeftoverNote, MovedNote } from '../lib/renewalRules';
-import type { FriendGift } from '../lib/referral';
+import type { FirstPayments, FriendBonus, FriendGift, WelcomeBonus } from '../lib/referral';
 import type { RenewalPlans } from './renewPlans';
 import type { Currency } from '../lib/types';
 
@@ -238,6 +238,9 @@ export type Referral = {
   transferred?: Money;
   transfers?: ReferralTransfer[];
   gift?: FriendGift | null;
+  first?: FirstPayments | null;
+  friend?: FriendBonus | null;
+  welcome?: WelcomeBonus | null;
 };
 
 export const GB = 1024 ** 3;

@@ -1,11 +1,15 @@
 #[cfg(test)]
+mod first_tests;
+#[cfg(test)]
 mod gift_tests;
+mod numbers;
 pub mod rewards;
 mod routes;
 mod store;
 pub mod terms;
 #[cfg(test)]
 mod tests;
+pub mod welcome;
 
 use crate::catalog::{antibot, config_flag, installation_currency, module_config, start_param};
 use crate::context::{BalanceChange, ModuleContext, Notification};
@@ -34,7 +38,8 @@ use uuid::Uuid;
 
 pub use rewards::{TEMPLATE_REWARD, TEMPLATE_REWARD_WAITING};
 pub use store::{Transfer, Withdrawal, WithdrawalFilter, WithdrawalStatus};
-pub use terms::{Gift, Model, Terms, gift_label};
+pub use terms::{FirstPayments, FriendBonus, Gift, Model, Terms, gift_label};
+pub use welcome::{TEMPLATE_WELCOME, TEMPLATE_WELCOME_DAYS, WelcomeOffer};
 
 pub const BOT_ENTRY: &str = "referral";
 pub const LEVELS: usize = 3;
@@ -629,6 +634,9 @@ pub struct ReferralOverview {
     pub transfers: Vec<Transfer>,
     pub model: Model,
     pub gift: Option<GiftOverview>,
+    pub first: Option<FirstPayments>,
+    pub friend: Option<FriendBonus>,
+    pub welcome: Option<WelcomeOffer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -657,6 +665,21 @@ async fn gift_overview(db: &mut impl Db, terms: &Terms) -> Result<GiftOverview, 
         skip_promo: terms.skip_promo,
         received: 0,
         waiting: 0,
+    })
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BonusTerms {
+    pub first: Option<FirstPayments>,
+    pub friend: Option<FriendBonus>,
+}
+
+pub async fn bonus_terms(ctx: &ModuleContext) -> Result<BonusTerms, ModuleError> {
+    let mut conn = ctx.store.conn().await?;
+    let terms = terms::current(&mut conn).await?;
+    Ok(BonusTerms {
+        first: first_for(&terms, None),
+        friend: terms.friend,
     })
 }
 
@@ -691,6 +714,12 @@ pub async fn ensure_code(db: &mut impl Db, client_id: ClientId) -> Result<String
 pub struct PersonalPercent {
     pub personal: Option<u8>,
     pub general: u8,
+}
+
+fn first_for(terms: &Terms, personal: Option<u8>) -> Option<FirstPayments> {
+    terms
+        .first
+        .filter(|_| terms.model == Model::Percent && personal.is_none())
 }
 
 pub async fn percent_of(
@@ -782,6 +811,8 @@ pub async fn overview(
             Some(gift)
         }
     };
+    drop(conn);
+    let welcome = welcome::offer(ctx, client_id).await?;
     Ok(ReferralOverview {
         code,
         bot_link,
@@ -795,6 +826,9 @@ pub async fn overview(
         withdrawals,
         transferred,
         transfers,
+        first: first_for(&terms, personal),
+        friend: terms.friend,
+        welcome,
         model: terms.model,
         gift,
     })
@@ -846,6 +880,8 @@ pub struct ReferralConditions {
     pub withdrawals: bool,
     pub minimum: Option<Money>,
     pub gift: Option<GiftOverview>,
+    pub first: Option<FirstPayments>,
+    pub friend: Option<FriendBonus>,
 }
 
 pub async fn conditions(ctx: &ModuleContext) -> Result<ReferralConditions, ModuleError> {
@@ -859,6 +895,8 @@ pub async fn conditions(ctx: &ModuleContext) -> Result<ReferralConditions, Modul
         levels: settings.levels,
         withdrawals: settings.withdrawals && !methods.is_empty(),
         minimum: smallest(&methods),
+        first: first_for(&terms, None),
+        friend: terms.friend,
         gift: match terms.model {
             Model::Percent => None,
             Model::Gift => Some(gift_overview(&mut conn, &terms).await?),
@@ -926,9 +964,13 @@ async fn tell_joined(ctx: &ModuleContext, invited: ClientId) -> Result<bool, Mod
         let Some(direct) = ancestors.first().filter(|a| !a.blocked) else {
             return Ok(false);
         };
+        let terms = terms::current(&mut conn).await?;
         let percent = percent_of(&mut conn, direct.referrer_id)
             .await?
-            .map(|p| p.personal.unwrap_or(p.general))
+            .map(|p| {
+                first_for(&terms, p.personal)
+                    .map_or(p.personal.unwrap_or(p.general), |first| first.percent)
+            })
             .filter(|percent| *percent > 0);
         (direct.referrer_id, percent)
     };
@@ -971,9 +1013,17 @@ pub async fn accrue(
         settle_payment(ctx, payment_id).await?;
         return Ok(0);
     }
+    let first = terms::at_payment(&mut tx, payment_id).await?.first;
     let mut skipped: Vec<i32> = Vec::new();
     let settings = settings(&mut tx, base.currency).await?;
     let ancestors = store::ancestors(&mut tx, payer, LEVELS as i32).await?;
+    let first = match first {
+        Some(first) if !ancestors.is_empty() => numbers::take(&mut tx, payment_id, payer)
+            .await?
+            .filter(|number| *number <= first.payments)
+            .map(|_| first.percent),
+        _ => None,
+    };
     let mut seen = vec![payer];
     let mut created = 0;
     for ancestor in ancestors {
@@ -987,6 +1037,7 @@ pub async fn accrue(
         }
         let percent = match (index, ancestor.personal_percent) {
             (0, Some(personal)) => personal,
+            (0, None) => first.unwrap_or(settings.levels[0]),
             _ => settings.levels[index],
         };
         if percent == 0 || ancestor.blocked {
@@ -1610,6 +1661,7 @@ pub struct SettleReport {
     pub credits: usize,
     pub holds: usize,
     pub releases: usize,
+    pub welcomes: usize,
 }
 
 pub async fn settle(ctx: &ModuleContext, limit: i64) -> Result<SettleReport, ModuleError> {
@@ -1655,6 +1707,7 @@ pub async fn settle(ctx: &ModuleContext, limit: i64) -> Result<SettleReport, Mod
         release(ctx, &withdrawal).await?;
         report.releases += 1;
     }
+    report.welcomes = welcome::settle(ctx, limit).await?;
     Ok(report)
 }
 
@@ -1670,13 +1723,15 @@ async fn reward_payment(
         terms::at_payment(&mut conn, payment_id).await?
     };
     match terms.model {
-        Model::Percent => accrue(ctx, payment_id, payer, amount, provider)
-            .await
-            .map(|_| ()),
-        Model::Gift => rewards::earn(ctx, payment_id, payer, &terms)
-            .await
-            .map(|_| ()),
+        Model::Percent => {
+            accrue(ctx, payment_id, payer, amount, provider).await?;
+        }
+        Model::Gift => {
+            rewards::earn(ctx, payment_id, payer, &terms).await?;
+        }
     }
+    welcome::earn(ctx, payment_id, payer, amount, provider, &terms).await?;
+    Ok(())
 }
 
 pub async fn guest_entered(
@@ -1832,6 +1887,7 @@ impl Module for ReferralModule {
             }
             DomainEvent::PaymentRefunded { payment_id, .. } => {
                 rewards::cancel_refunded(ctx, *payment_id).await?;
+                welcome::reverse(ctx, *payment_id).await?;
                 schedule_reversal(ctx, *payment_id).await.map(|_| ())
             }
             _ => Ok(()),

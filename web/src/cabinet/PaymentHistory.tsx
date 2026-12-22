@@ -4,7 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { clientMoney } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
-import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from './payments';
+import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusPlace, bonusState, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from './payments';
 import { historyRows } from './paymentRows';
 import { SavedPaymentMethods } from './SavedPaymentMethods';
 
@@ -44,12 +44,12 @@ function BonusRow({ bonus }: { bonus: ClientBonus }) {
       <span className="cb-payrow-main">
         <strong>{bonusTitle(bonus.kind)}</strong>
         <span className="cb-small cb-muted">
-          {bonusWhen(bonus)} · {t('на баланс')}
+          {bonusWhen(bonus)} · {bonusPlace(bonus)}
         </span>
       </span>
       <span className="cb-payrow-side">
         <strong className="num">{bonusAmount(bonus, money)}</strong>
-        <span className="cb-small cb-status ink2">{t('Начислено')}</span>
+        <span className="cb-small cb-status ink2">{bonusState(bonus)}</span>
       </span>
     </li>
   );

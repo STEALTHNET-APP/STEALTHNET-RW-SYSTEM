@@ -24,7 +24,14 @@ function Who({ id, person }: { id: number; person: Person | null }) {
   );
 }
 
-const RISKY = 'Панель не знает, успели ли добавиться дни. Проверьте срок подписки пригласившего: если дни уже на месте, повторять не нужно.';
+const RISKY = 'Панель не знает, успели ли добавиться дни. Проверьте срок подписки получателя: если дни уже на месте, повторять не нужно.';
+const WELCOME = 'Бонус приглашённому';
+
+function sides(r: Reward) {
+  const referrer = { id: r.referrer_id, person: r.referrer };
+  const referral = { id: r.referral_id, person: r.referral };
+  return r.for_friend ? { to: referral, other: referrer } : { to: referrer, other: referral };
+}
 
 export function GiftsCard({ data, counts }: Props) {
   const [asking, setAsking] = useState<number | null>(null);
@@ -74,17 +81,19 @@ export function GiftsCard({ data, counts }: Props) {
           {items.map((r) => {
             const state = rewardState(r);
             const reason = reasonText(r);
+            const { to, other } = sides(r);
             return (
               <Fragment key={r.id}>
                 <div role="row" className="rf-row rf-grow">
                   <span role="cell" className="pr-cell">
-                    <Who id={r.referrer_id} person={r.referrer} />
+                    <Who id={to.id} person={to.person} />
                   </span>
                   <span role="cell" className="pr-cell">
-                    <Who id={r.referral_id} person={r.referral} />
+                    <Who id={other.id} person={other.person} />
                   </span>
                   <span role="cell" className="pr-cell">
                     {givenText(r)}
+                    {r.for_friend ? <span className="pr-sub">{WELCOME}</span> : null}
                   </span>
                   <span role="cell" className="pr-cell">
                     <span className={`pr-state ${state.tone}`}>{state.text}</span>
@@ -165,21 +174,22 @@ export function GiftsPhone({ data, counts }: Props) {
       {items.length ? (
         <ul className="hp-card hp-list np-ul">
           {list.rows.map((r) => {
-            const name = personName(r.referrer, r.referrer_id);
+            const { to, other } = sides(r);
+            const name = personName(to.person, to.id);
             const state = rewardState(r);
             const reason = reasonText(r);
             return (
               <li key={r.id} className="hp-pay">
-                <Avatar id={r.referrer_id} name={name} className="hp-ava" />
+                <Avatar id={to.id} name={name} className="hp-ava" />
                 <span className="hp-pay-body">
-                  <Link to={`/admin/clients/${r.referrer_id}`} className="rf-pplain hp-title hp-ell">
+                  <Link to={`/admin/clients/${to.id}`} className="rf-pplain hp-title hp-ell">
                     {name}
                   </Link>
                   <span className="hp-note">{givenText(r)}</span>
                   <span className="hp-note muted">
-                    За друга:{' '}
-                    <Link to={`/admin/clients/${r.referral_id}`} className="rf-pplain">
-                      {personName(r.referral, r.referral_id)}
+                    {r.for_friend ? `${WELCOME}, пригласивший:` : 'За друга:'}{' '}
+                    <Link to={`/admin/clients/${other.id}`} className="rf-pplain">
+                      {personName(other.person, other.id)}
                     </Link>
                   </span>
                   <span className="hp-note">

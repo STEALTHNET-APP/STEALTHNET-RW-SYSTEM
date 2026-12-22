@@ -52,6 +52,8 @@ pub fn kind_of(template: &str, params: &serde_json::Value) -> Option<&'static st
         referral::TEMPLATE_ADMIN_CREDIT => "referral_admin_credit",
         referral::TEMPLATE_REWARD => "referral_reward",
         referral::TEMPLATE_REWARD_WAITING => "referral_reward_waiting",
+        referral::TEMPLATE_WELCOME => "referral_welcome",
+        referral::TEMPLATE_WELCOME_DAYS => "referral_welcome_days",
         referral::TEMPLATE_WITHDRAWAL_PAID => "referral_withdrawal_paid",
         referral::TEMPLATE_WITHDRAWAL_REJECTED => "referral_withdrawal_rejected",
         limits::TEMPLATE_WARNING => "traffic_warning",

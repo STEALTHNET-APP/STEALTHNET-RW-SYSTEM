@@ -35,7 +35,7 @@ export type ClientPayment = {
   pay_url: string | null;
 };
 
-export type BonusKind = 'email_bonus' | 'channel_bonus' | 'telegram_bonus';
+export type BonusKind = 'email_bonus' | 'channel_bonus' | 'telegram_bonus' | 'referral_welcome' | 'referral_welcome_reversal';
 
 export type ClientBonus = { kind: BonusKind; amount: Amount; created_at: string };
 
@@ -138,11 +138,24 @@ export function bonusTitle(kind: BonusKind): string {
       return t('Бонус за подписку на канал');
     case 'telegram_bonus':
       return t('Бонус за привязку Telegram');
+    case 'referral_welcome':
+      return t('Бонус за приглашение');
+    case 'referral_welcome_reversal':
+      return t('Бонус за приглашение снят');
   }
 }
 
 export function bonusAmount(bonus: ClientBonus, format = money): string {
-  return `+${amountText(bonus.amount, format)}`;
+  const { minor, currency } = bonus.amount;
+  return minor < 0 ? `−${amountText({ minor: -minor, currency }, format)}` : `+${amountText(bonus.amount, format)}`;
+}
+
+export function bonusState(bonus: ClientBonus): string {
+  return bonus.amount.minor < 0 ? t('Возврат') : t('Начислено');
+}
+
+export function bonusPlace(bonus: ClientBonus): string {
+  return bonus.amount.minor < 0 ? t('с баланса') : t('на баланс');
 }
 
 export function bonusWhen(bonus: ClientBonus): string {

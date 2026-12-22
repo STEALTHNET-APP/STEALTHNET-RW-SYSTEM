@@ -52,6 +52,8 @@ pub mod templates {
     pub const BALANCE_DEBIT: &str = sn_services::clients::TEMPLATE_BALANCE_DEBIT;
     pub const PERSONAL_DISCOUNT: &str = sn_modules::client_discount::TEMPLATE;
     pub const REFERRAL_REWARD: &str = sn_modules::catalog::referral::TEMPLATE_REWARD;
+    pub const REFERRAL_WELCOME: &str = sn_modules::catalog::referral::TEMPLATE_WELCOME;
+    pub const REFERRAL_WELCOME_DAYS: &str = sn_modules::catalog::referral::TEMPLATE_WELCOME_DAYS;
     pub const REFERRAL_REWARD_WAITING: &str =
         sn_modules::catalog::referral::TEMPLATE_REWARD_WAITING;
     pub const WITHDRAWAL_PAID: &str = sn_modules::catalog::referral::TEMPLATE_WITHDRAWAL_PAID;
@@ -847,6 +849,44 @@ fn render_with_url(
             ),
             Some(("notify.btn.referral", "x:referral")),
         ),
+        referral::TEMPLATE_WELCOME => {
+            let given = t(
+                "notify.referral_welcome",
+                &[("amount", Text(&raw(params, "amount")?))],
+            );
+            let left = params["left"]
+                .as_u64()
+                .filter(|left| *left > 0)
+                .map(|left| {
+                    let left = sn_domain::format::count_in(
+                        left,
+                        sn_domain::lang::current(),
+                        ["оплата", "оплаты", "оплат"],
+                        ["payment", "payments"],
+                    );
+                    t("notify.referral_welcome_left", &[("left", Text(&left))])
+                })
+                .filter(|line| !line.trim().is_empty());
+            (
+                match left {
+                    Some(left) => format!("{given}\n{left}"),
+                    None => given,
+                },
+                Some(("notify.btn.balance", "bal")),
+            )
+        }
+        referral::TEMPLATE_WELCOME_DAYS => {
+            let days = params["days"]
+                .as_u64()
+                .and_then(|days| u32::try_from(days).ok())?;
+            (
+                t(
+                    "notify.referral_welcome_days",
+                    &[("days", Text(&text::days(days)))],
+                ),
+                None,
+            )
+        }
         limits::TEMPLATE_WARNING => {
             let (when, per) = limits_period(params)?;
             (

@@ -53,7 +53,7 @@ async fn referrers(c: &Ctx<'_>) -> StoreResult<Referrers> {
            WHERE g.client_id IN (SELECT client_id FROM cohort) GROUP BY g.client_id), \
          gifts AS ( \
            SELECT r.referral_id AS client_id, sum(r.days) AS days FROM referral_rewards r \
-           WHERE r.status = 'issued' GROUP BY r.referral_id), \
+           WHERE r.status = 'issued' AND NOT r.for_friend GROUP BY r.referral_id), \
          x AS ( \
            SELECT c.referrer_id AS client_id, count(*) AS invited, count(c.first_paid_at) AS paid, \
              COALESCE(sum(m.sum), 0) AS brought, COALESCE(sum(g.sum), 0) AS given, \

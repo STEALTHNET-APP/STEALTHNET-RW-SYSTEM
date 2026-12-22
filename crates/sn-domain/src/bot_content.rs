@@ -671,11 +671,30 @@ const WITHDRAW_MIN: Var = Var {
     name: "min_withdrawal",
     hint: "наименьшая сумма вывода",
 };
-static REFERRAL_SCREEN: [Var; 17] = [
+const FIRST_PERCENT: Var = Var {
+    name: "first_percent",
+    hint: "процент с первых оплат друга",
+};
+const FIRST_PAYMENTS: Var = Var {
+    name: "first_payments",
+    hint: "сколько первых оплат, например «первая оплата» или «первые 3 оплаты»",
+};
+const FRIEND_BONUS: Var = Var {
+    name: "friend_bonus",
+    hint: "бонус приглашённому, например «20% на баланс с первой оплаты»",
+};
+const WELCOME_LEFT: Var = Var {
+    name: "left",
+    hint: "сколько оплат с бонусом осталось, со словом",
+};
+static REFERRAL_SCREEN: [Var; 20] = [
     Var {
         name: "percent1",
         hint: "процент с оплат тех, кто пришёл по ссылке",
     },
+    FIRST_PERCENT,
+    FIRST_PAYMENTS,
+    FRIEND_BONUS,
     Var {
         name: "invited1",
         hint: "сколько человек пришло по ссылке",
@@ -1005,6 +1024,13 @@ pub static CATALOG: &[Entry] = &[
         "Если подписки нет",
         "Подписки пока нет.",
         &[BRAND, NAME, BALANCE],
+    ),
+    line(
+        "menu.welcome_bonus",
+        Menu,
+        "Бонус приглашённому, пока нет подписки",
+        "Бонус за приглашение: {friend_bonus}.",
+        &[FRIEND_BONUS, BRAND, NAME, BALANCE],
     ),
     text(
         "menu.single",
@@ -2884,6 +2910,27 @@ pub static CATALOG: &[Entry] = &[
         "Условия",
         "Ваш процент с каждой оплаты:\n{percent}% — друзья",
         &[PERCENT],
+    ),
+    text(
+        "ref.first",
+        Referral,
+        "Условия, если за первые оплаты друга другой процент",
+        "Ваш процент:\n{first_percent}% — {first_payments} друга",
+        &[FIRST_PERCENT, FIRST_PAYMENTS],
+    ),
+    line(
+        "ref.next",
+        Referral,
+        "Процент со следующих оплат друга",
+        "{percent}% — следующие оплаты друга",
+        &[PERCENT],
+    ),
+    line(
+        "ref.friend",
+        Referral,
+        "Что получит друг",
+        "Друг получит {friend_bonus}.",
+        &[FRIEND_BONUS],
     ),
     line(
         "ref.level2",
@@ -4886,6 +4933,27 @@ pub static CATALOG: &[Entry] = &[
         &[FRIEND_GIFT],
     ),
     text(
+        "notify.referral_welcome",
+        Notify,
+        "Бонус приглашённому на баланс",
+        "Бонус за приглашение: {amount} на баланс.",
+        &[AMOUNT],
+    ),
+    line(
+        "notify.referral_welcome_left",
+        Notify,
+        "Бонус приглашённому: сколько оплат осталось",
+        "С бонусом ещё {left}.",
+        &[WELCOME_LEFT],
+    ),
+    text(
+        "notify.referral_welcome_days",
+        Notify,
+        "Бонус приглашённому: дни",
+        "Бонус за приглашение: {days} к подписке.",
+        &[DAYS],
+    ),
+    text(
         "notify.withdrawal_paid",
         Notify,
         "Вывод выплачен",
@@ -5228,8 +5296,8 @@ pub static CATALOG: &[Entry] = &[
     ),
 ];
 
-const REFERRAL_SAMPLE: &str = "<b>Рефералы 1 уровня: {percent1}%</b>\nВы получаете {percent1}% с каждой оплаты тех, кто пришёл по вашей ссылке.\n• Пришли по ссылке: {invited1}\n• Купили подписку: {buyers}\n• Доход с 1 уровня: {income1}\n\n<b>Рефералы 2 уровня: {percent2}%</b>\nИ ещё {percent2}% с оплат тех, кого пригласили ваши рефералы.\n• Пришли от рефералов: {invited2}\n• Доход со 2 уровня: {income2}\n\n<b>Рефералы 3 уровня: {percent3}%</b>\nИ {percent3}% с оплат тех, кого пригласили они.\n• Пришли на 3 уровне: {invited3}\n• Доход с 3 уровня: {income3}\n\n<b>Заработано за всё время: {earned}</b>\n• Выведено: {withdrawn}\n• Переведено на основной баланс: {transferred}\n• Доступно сейчас: {balance}\n\nСсылка на бота: <code>{bot_link}</code>\nСсылка на сайт: <code>{site_link}</code>\n\nЭтими деньгами можно оплатить подписку: переведите их на основной баланс.\nВывести можно от {min_withdrawal}.";
-const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get {percent1}% of every payment made by people who joined with your link.\n• Joined with your link: {invited1}\n• Bought a subscription: {buyers}\n• Level 1 income: {income1}\n\n<b>Level 2 referrals: {percent2}%</b>\nPlus {percent2}% of payments made by people your referrals invited.\n• Joined through your referrals: {invited2}\n• Level 2 income: {income2}\n\n<b>Level 3 referrals: {percent3}%</b>\nAnd {percent3}% of payments made by people they invited.\n• Joined at level 3: {invited3}\n• Level 3 income: {income3}\n\n<b>Earned so far: {earned}</b>\n• Withdrawn: {withdrawn}\n• Moved to main balance: {transferred}\n• Available now: {balance}\n\nBot link: <code>{bot_link}</code>\nWebsite link: <code>{site_link}</code>\n\nYou can pay for a subscription with this money: move it to your main balance.\nWithdrawals start from {min_withdrawal}.";
+const REFERRAL_SAMPLE: &str = "<b>Рефералы 1 уровня: {percent1}%</b>\nВы получаете {percent1}% с каждой оплаты тех, кто пришёл по вашей ссылке.\n{first_percent}% — {first_payments} друга.\nДруг получит {friend_bonus}.\n• Пришли по ссылке: {invited1}\n• Купили подписку: {buyers}\n• Доход с 1 уровня: {income1}\n\n<b>Рефералы 2 уровня: {percent2}%</b>\nИ ещё {percent2}% с оплат тех, кого пригласили ваши рефералы.\n• Пришли от рефералов: {invited2}\n• Доход со 2 уровня: {income2}\n\n<b>Рефералы 3 уровня: {percent3}%</b>\nИ {percent3}% с оплат тех, кого пригласили они.\n• Пришли на 3 уровне: {invited3}\n• Доход с 3 уровня: {income3}\n\n<b>Заработано за всё время: {earned}</b>\n• Выведено: {withdrawn}\n• Переведено на основной баланс: {transferred}\n• Доступно сейчас: {balance}\n\nСсылка на бота: <code>{bot_link}</code>\nСсылка на сайт: <code>{site_link}</code>\n\nЭтими деньгами можно оплатить подписку: переведите их на основной баланс.\nВывести можно от {min_withdrawal}.";
+const REFERRAL_SAMPLE_EN: &str = "<b>Level 1 referrals: {percent1}%</b>\nYou get {percent1}% of every payment made by people who joined with your link.\n{first_percent}% — {first_payments} of a friend.\nYour friend gets {friend_bonus}.\n• Joined with your link: {invited1}\n• Bought a subscription: {buyers}\n• Level 1 income: {income1}\n\n<b>Level 2 referrals: {percent2}%</b>\nPlus {percent2}% of payments made by people your referrals invited.\n• Joined through your referrals: {invited2}\n• Level 2 income: {income2}\n\n<b>Level 3 referrals: {percent3}%</b>\nAnd {percent3}% of payments made by people they invited.\n• Joined at level 3: {invited3}\n• Level 3 income: {income3}\n\n<b>Earned so far: {earned}</b>\n• Withdrawn: {withdrawn}\n• Moved to main balance: {transferred}\n• Available now: {balance}\n\nBot link: <code>{bot_link}</code>\nWebsite link: <code>{site_link}</code>\n\nYou can pay for a subscription with this money: move it to your main balance.\nWithdrawals start from {min_withdrawal}.";
 
 pub fn sample(key: &str, locale: Locale) -> Option<&'static str> {
     match (key, locale) {
@@ -7091,6 +7159,7 @@ mod tests {
             "menu.title",
             "menu.greeting",
             "menu.no_subscription",
+            "menu.welcome_bonus",
             "menu.single",
             "menu.single_until",
             "menu.single_ended",

@@ -17,55 +17,55 @@ use sn_store::testing::{TestDb, test_store};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-struct Bench {
-    db: TestDb,
-    core: Arc<TestCore>,
-    ctx: ModuleContext,
+pub(super) struct Bench {
+    pub(super) db: TestDb,
+    pub(super) core: Arc<TestCore>,
+    pub(super) ctx: ModuleContext,
 }
 
 impl Bench {
-    async fn new() -> Option<Self> {
+    pub(super) async fn new() -> Option<Self> {
         let db = test_store().await?;
         let core = TestCore::new(&db.store);
         let ctx = context(&db.store, &core, Currency::Usd);
         Some(Bench { db, core, ctx })
     }
 
-    fn store(&self) -> &Store {
+    pub(super) fn store(&self) -> &Store {
         &self.db.store
     }
 
-    async fn run(&self) {
+    pub(super) async fn run(&self) {
         ReferralModule
             .run_task(&self.ctx, REWARD_TASK)
             .await
             .unwrap();
     }
 
-    async fn event(&self, event: &DomainEvent) {
+    pub(super) async fn event(&self, event: &DomainEvent) {
         ReferralModule.on_event(&self.ctx, event).await.unwrap();
     }
 
-    async fn pair(&self) -> (ClientId, ClientId) {
+    pub(super) async fn pair(&self) -> (ClientId, ClientId) {
         let referrer = client(self.store()).await;
         let friend = self.friend_of(referrer).await;
         (referrer, friend)
     }
 
-    async fn friend_of(&self, referrer: ClientId) -> ClientId {
+    pub(super) async fn friend_of(&self, referrer: ClientId) -> ClientId {
         let friend = client(self.store()).await;
         let mut conn = self.store().conn().await.unwrap();
         store::link(&mut conn, friend, referrer).await.unwrap();
         friend
     }
 
-    async fn buys(&self, friend: ClientId) -> PaymentId {
+    pub(super) async fn buys(&self, friend: ClientId) -> PaymentId {
         let (payment, event) = buy(self.store(), friend, &Buy::default()).await;
         self.event(&event).await;
         payment
     }
 
-    async fn sql(&self, sql: &str, id: i64) {
+    pub(super) async fn sql(&self, sql: &str, id: i64) {
         let mut conn = self.store().conn().await.unwrap();
         sqlx::query(sql)
             .bind(id)
@@ -74,7 +74,7 @@ impl Bench {
             .unwrap();
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         self.db.cleanup().await;
     }
 
@@ -98,7 +98,7 @@ impl Bench {
             .map(|(_, status, reason)| (status, reason))
     }
 
-    async fn percents(&self, referrer: ClientId) -> Money {
+    pub(super) async fn percents(&self, referrer: ClientId) -> Money {
         let mut conn = self.store().conn().await.unwrap();
         conn.ledger()
             .balance(referrer, Wallet::Referral, Currency::Usd)
@@ -106,7 +106,7 @@ impl Bench {
             .unwrap()
     }
 
-    fn told(&self, template: &str) -> usize {
+    pub(super) fn told(&self, template: &str) -> usize {
         self.core
             .notifications()
             .iter()
@@ -115,12 +115,12 @@ impl Bench {
     }
 }
 
-struct Buy {
-    kind: OrderKind,
-    provider: &'static str,
-    amount: Amount,
-    promo: bool,
-    personal: bool,
+pub(super) struct Buy {
+    pub(super) kind: OrderKind,
+    pub(super) provider: &'static str,
+    pub(super) amount: Amount,
+    pub(super) promo: bool,
+    pub(super) personal: bool,
 }
 
 impl Default for Buy {
@@ -185,7 +185,7 @@ fn quote(total: Money, promo: bool, personal: bool) -> Quote {
     }
 }
 
-async fn buy(store: &Store, payer: ClientId, buy: &Buy) -> (PaymentId, DomainEvent) {
+pub(super) async fn buy(store: &Store, payer: ClientId, buy: &Buy) -> (PaymentId, DomainEvent) {
     let intent = match buy.kind {
         OrderKind::TopUp => PurchaseIntent::TopUp {
             amount: buy.amount.as_money().unwrap_or(usd(0)),
@@ -229,14 +229,14 @@ async fn buy(store: &Store, payer: ClientId, buy: &Buy) -> (PaymentId, DomainEve
     )
 }
 
-async fn switch(store: &Store, draft: serde_json::Value) {
+pub(super) async fn switch(store: &Store, draft: serde_json::Value) {
     let draft: TermsDraft = serde_json::from_value(draft).unwrap();
     let mut tx = store.begin().await.unwrap();
     terms::save(&mut tx, &draft, None).await.unwrap();
     tx.commit().await.unwrap();
 }
 
-async fn days(store: &Store) {
+pub(super) async fn days(store: &Store) {
     switch(
         store,
         serde_json::json!({ "model": "gift", "gift": { "kind": "days", "days": 30 } }),
@@ -282,7 +282,7 @@ fn custom_draft() -> serde_json::Value {
     })
 }
 
-async fn subscription(
+pub(super) async fn subscription(
     store: &Store,
     client_id: ClientId,
     kind: &str,
@@ -305,7 +305,7 @@ async fn subscription(
     SubscriptionId(id)
 }
 
-async fn topped_up(store: &Store, client_id: ClientId, kind: LedgerKind) {
+pub(super) async fn topped_up(store: &Store, client_id: ClientId, kind: LedgerKind) {
     let (payment, _) = buy(
         store,
         client_id,
@@ -332,7 +332,7 @@ async fn topped_up(store: &Store, client_id: ClientId, kind: LedgerKind) {
         .unwrap();
 }
 
-async fn refunded(store: &Store, payment: PaymentId) -> DomainEvent {
+pub(super) async fn refunded(store: &Store, payment: PaymentId) -> DomainEvent {
     let mut conn = store.conn().await.unwrap();
     sqlx::query("UPDATE payments SET status = 'refunded' WHERE id = $1")
         .bind(payment.0)

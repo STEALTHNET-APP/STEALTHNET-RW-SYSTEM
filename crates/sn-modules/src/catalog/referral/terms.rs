@@ -1,3 +1,4 @@
+use crate::catalog::installation_currency;
 use crate::catalog::prize::DAYS_MAX;
 use crate::error::ModuleError;
 use chrono::{DateTime, Utc};
@@ -15,6 +16,7 @@ pub const PLAN_DAYS_MAX: u32 = 3_650;
 pub const NAME_MAX: usize = 100;
 pub const DEVICES_MAX: u32 = 100;
 pub const TRAFFIC_GB_MAX: u32 = 1_000_000;
+pub const PAYMENTS_MAX: u32 = 100;
 pub const MODEL_AUDIT: &str = "referral.model";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -167,11 +169,108 @@ pub fn period_for(tariff: &Tariff, days: u32) -> Option<PeriodId> {
         .map(|p| p.id)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstPayments {
+    pub percent: u8,
+    pub payments: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FriendBonus {
+    Percent { percent: u8, payments: u32 },
+    Days { days: u32 },
+}
+
+impl FirstPayments {
+    pub fn label(&self) -> String {
+        self.label_in(sn_domain::lang::current())
+    }
+
+    pub fn label_in(&self, locale: Locale) -> String {
+        let count = self.payments;
+        match (count, locale) {
+            (1, Locale::Ru) => "первая оплата".into(),
+            (1, Locale::En) => "the first payment".into(),
+            (_, Locale::Ru) => format!(
+                "{} {count}\u{a0}{}",
+                format::plural_ru(u64::from(count), "первая", "первые", "первые"),
+                format::plural_ru(u64::from(count), "оплата", "оплаты", "оплат"),
+            ),
+            (_, Locale::En) => format!("the first {count} payments"),
+        }
+    }
+}
+
+impl FriendBonus {
+    pub fn label(&self) -> String {
+        self.label_in(sn_domain::lang::current())
+    }
+
+    pub fn label_in(&self, locale: Locale) -> String {
+        match (*self, locale) {
+            (
+                Self::Percent {
+                    percent,
+                    payments: 1,
+                },
+                Locale::Ru,
+            ) => {
+                format!("{percent}% на баланс с первой оплаты")
+            }
+            (
+                Self::Percent {
+                    percent,
+                    payments: 1,
+                },
+                Locale::En,
+            ) => {
+                format!("{percent}% of the first payment to the balance")
+            }
+            (Self::Percent { percent, payments }, Locale::Ru) => {
+                format!("{percent}% на баланс с каждой из первых {payments} оплат")
+            }
+            (Self::Percent { percent, payments }, Locale::En) => {
+                format!("{percent}% of each of the first {payments} payments to the balance")
+            }
+            (Self::Days { days }, Locale::Ru) => format!(
+                "{} к подписке после первой покупки",
+                format::days_in(days, locale)
+            ),
+            (Self::Days { days }, Locale::En) => format!(
+                "{} of subscription after the first purchase",
+                format::days_in(days, locale)
+            ),
+        }
+    }
+
+    pub fn left_label(&self, left: u32) -> String {
+        let locale = sn_domain::lang::current();
+        match (*self, left, locale) {
+            (Self::Percent { percent, .. }, 1, Locale::Ru) => {
+                format!("{percent}% на баланс со следующей оплаты")
+            }
+            (Self::Percent { percent, .. }, 1, Locale::En) => {
+                format!("{percent}% of your next payment to your balance")
+            }
+            (Self::Percent { percent, .. }, left, Locale::Ru) => {
+                format!("{percent}% на баланс с каждой из следующих {left} оплат")
+            }
+            (Self::Percent { percent, .. }, left, Locale::En) => {
+                format!("{percent}% of each of your next {left} payments to your balance")
+            }
+            (Self::Days { .. }, _, _) => self.label_in(locale),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Terms {
     pub model: Model,
     pub gift: Gift,
     pub skip_promo: bool,
+    pub first: Option<FirstPayments>,
+    pub friend: Option<FriendBonus>,
     pub since: Option<DateTime<Utc>>,
 }
 
@@ -181,6 +280,8 @@ impl Default for Terms {
             model: Model::Percent,
             gift: Gift::default(),
             skip_promo: true,
+            first: None,
+            friend: None,
             since: None,
         }
     }
@@ -217,6 +318,18 @@ pub struct TermsDraft {
     pub gift: Option<GiftDraft>,
     #[serde(default)]
     pub skip_promo: Option<bool>,
+    #[serde(default, deserialize_with = "given")]
+    pub first: Option<Option<FirstPayments>>,
+    #[serde(default, deserialize_with = "given")]
+    pub friend: Option<Option<FriendBonus>>,
+}
+
+fn given<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(sqlx::FromRow)]
@@ -224,6 +337,8 @@ struct TermsRow {
     model: String,
     gift: Json<Gift>,
     skip_promo: bool,
+    first: Option<Json<FirstPayments>>,
+    friend: Option<Json<FriendBonus>>,
     since: DateTime<Utc>,
 }
 
@@ -235,6 +350,8 @@ impl TryFrom<TermsRow> for Terms {
             model: Model::parse(&row.model)?,
             gift: row.gift.0,
             skip_promo: row.skip_promo,
+            first: row.first.map(|first| first.0),
+            friend: row.friend.map(|friend| friend.0),
             since: Some(row.since),
         })
     }
@@ -242,7 +359,7 @@ impl TryFrom<TermsRow> for Terms {
 
 pub async fn current(db: &mut impl Db) -> StoreResult<Terms> {
     let row: Option<TermsRow> = sqlx::query_as(
-        "SELECT model, gift, skip_promo, since FROM referral_terms ORDER BY since DESC, id DESC LIMIT 1",
+        "SELECT model, gift, skip_promo, first, friend, since FROM referral_terms ORDER BY since DESC, id DESC LIMIT 1",
     )
     .fetch_optional(db.conn())
     .await?;
@@ -251,7 +368,7 @@ pub async fn current(db: &mut impl Db) -> StoreResult<Terms> {
 
 pub async fn at_payment(db: &mut impl Db, payment_id: PaymentId) -> StoreResult<Terms> {
     let row: Option<TermsRow> = sqlx::query_as(
-        "SELECT t.model, t.gift, t.skip_promo, t.since FROM referral_terms t \
+        "SELECT t.model, t.gift, t.skip_promo, t.first, t.friend, t.since FROM referral_terms t \
          JOIN payments p ON p.id = $1 WHERE t.since <= COALESCE(p.paid_at, p.created_at) \
          ORDER BY t.since DESC, t.id DESC LIMIT 1",
     )
@@ -348,7 +465,82 @@ async fn checked(db: &mut impl Db, draft: &GiftDraft) -> Result<Gift, ModuleErro
     }
 }
 
-fn logged(model: Model, gift: &Gift, skip_promo: bool) -> serde_json::Value {
+fn payments(count: u32) -> Result<(), ModuleError> {
+    if (1..=PAYMENTS_MAX).contains(&count) {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "сколько первых оплат: от 1 до {PAYMENTS_MAX}"
+        )))
+    }
+}
+
+fn percent(value: u8) -> Result<(), ModuleError> {
+    if (1..=100).contains(&value) {
+        Ok(())
+    } else {
+        Err(invalid("процент от 1 до 100"))
+    }
+}
+
+fn check_bonuses(
+    model: Model,
+    first: Option<FirstPayments>,
+    friend: Option<FriendBonus>,
+    levels: [u8; super::LEVELS],
+) -> Result<(), ModuleError> {
+    if let Some(first) = first {
+        percent(first.percent)?;
+        payments(first.payments)?;
+    }
+    let friend = match friend {
+        Some(FriendBonus::Percent {
+            percent: share,
+            payments: count,
+        }) => {
+            percent(share)?;
+            payments(count)?;
+            Some((share, count))
+        }
+        Some(FriendBonus::Days { days }) => {
+            if !(1..=DAYS_MAX).contains(&days) {
+                return Err(invalid(format!("дни приглашённому: от 1 до {DAYS_MAX}")));
+            }
+            None
+        }
+        None => None,
+    };
+    if model == Model::Gift || (first.is_none() && friend.is_none()) {
+        return Ok(());
+    }
+    let share = |number: u32| {
+        let direct = first
+            .filter(|first| number <= first.payments)
+            .map_or(levels[0], |first| first.percent);
+        let friend = friend
+            .filter(|(_, count)| number <= *count)
+            .map_or(0, |(share, _)| share);
+        [direct, levels[1], levels[2], friend]
+            .into_iter()
+            .map(u32::from)
+            .sum::<u32>()
+    };
+    let after = first.map_or(1, |first| first.payments + 1);
+    if share(1).max(share(after)) > 100 {
+        return Err(invalid(
+            "сумма процентов пригласившему, следующим уровням и приглашённому больше 100",
+        ));
+    }
+    Ok(())
+}
+
+fn logged(
+    model: Model,
+    gift: &Gift,
+    skip_promo: bool,
+    first: Option<FirstPayments>,
+    friend: Option<FriendBonus>,
+) -> serde_json::Value {
     let mut details = serde_json::json!({
         "model": model,
         "gift": gift.label_in(Locale::Ru),
@@ -365,6 +557,12 @@ fn logged(model: Model, gift: &Gift, skip_promo: bool) -> serde_json::Value {
         details["traffic_gb"] = (*traffic_gb).into();
         details["squads"] = serde_json::json!(squads);
     }
+    if let Some(first) = first {
+        details["first"] = serde_json::json!(first);
+    }
+    if let Some(friend) = friend {
+        details["friend"] = serde_json::json!(friend);
+    }
     details
 }
 
@@ -379,16 +577,29 @@ pub async fn save(
         None => before.gift.clone(),
     };
     let skip_promo = draft.skip_promo.unwrap_or(before.skip_promo);
-    if before.model == draft.model && before.gift == gift && before.skip_promo == skip_promo {
+    let first = draft.first.unwrap_or(before.first);
+    let friend = draft.friend.unwrap_or(before.friend);
+    if before.model == draft.model
+        && before.gift == gift
+        && before.skip_promo == skip_promo
+        && before.first == first
+        && before.friend == friend
+    {
         return Ok(false);
     }
+    let currency = installation_currency(tx).await?;
+    let levels = super::settings(tx, currency).await?.levels;
+    check_bonuses(draft.model, first, friend, levels)?;
     sqlx::query(
-        "INSERT INTO referral_terms (model, gift, skip_promo, admin_id) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO referral_terms (model, gift, skip_promo, admin_id, first, friend) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(draft.model.as_str())
     .bind(Json(&gift))
     .bind(skip_promo)
     .bind(admin.map(|a| a.0))
+    .bind(first.map(Json))
+    .bind(friend.map(Json))
     .execute(tx.conn())
     .await
     .map_err(StoreError::from)?;
@@ -404,8 +615,8 @@ pub async fn save(
             entity_kind: None,
             entity_id: None,
             details: serde_json::json!({
-                "from": logged(before.model, &before.gift, before.skip_promo),
-                "to": logged(draft.model, &gift, skip_promo),
+                "from": logged(before.model, &before.gift, before.skip_promo, before.first, before.friend),
+                "to": logged(draft.model, &gift, skip_promo, first, friend),
             }),
             ip: None,
         })

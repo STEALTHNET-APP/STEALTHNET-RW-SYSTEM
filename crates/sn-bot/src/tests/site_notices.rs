@@ -328,6 +328,8 @@ fn каждое_уведомление_каталога_находится_по_
         ("referral_admin_credit", json!({})),
         ("referral_reward", json!({})),
         ("referral_reward_waiting", json!({})),
+        ("referral_welcome", json!({})),
+        ("referral_welcome_days", json!({})),
         ("referral_withdrawal_paid", json!({})),
         ("referral_withdrawal_rejected", json!({})),
         ("traffic_warning", json!({})),

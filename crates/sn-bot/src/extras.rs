@@ -318,11 +318,22 @@ fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&
             }
         }
         None => {
-            lines.add(ui::text(
-                c,
-                "ref.percent",
-                &[("percent", Text(&overview.levels[0].to_string()))],
-            ));
+            let percent = overview.levels[0].to_string();
+            let percent = [("percent", Text(percent.as_str()))];
+            match &overview.first {
+                Some(first) => {
+                    lines.add(ui::text(
+                        c,
+                        "ref.first",
+                        &[
+                            ("first_percent", Text(&first.percent.to_string())),
+                            ("first_payments", Text(&first.label())),
+                        ],
+                    ));
+                    lines.add(ui::text(c, "ref.next", &percent));
+                }
+                None => lines.add(ui::text(c, "ref.percent", &percent)),
+            }
             for (key, percent) in [
                 ("ref.level2", overview.levels[1]),
                 ("ref.level3", overview.levels[2]),
@@ -332,6 +343,13 @@ fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&
                 }
             }
         }
+    }
+    if let Some(friend) = &overview.friend {
+        lines.add(ui::text(
+            c,
+            "ref.friend",
+            &[("friend_bonus", Text(&friend.label()))],
+        ));
     }
     if let Some(link) = link {
         lines.add(ui::text(c, "ref.link", &[("link", Text(link))]));
@@ -394,8 +412,14 @@ fn own_referral(
     let percent = |n: usize| overview.levels[n].to_string();
     let (second_on, third_on) = (used(1, second), used(2, third));
     let payouts = overview.withdrawals_enabled;
-    let values: [(&str, Option<String>); 17] = [
+    let values: [(&str, Option<String>); 20] = [
         ("percent1", Some(percent(0))),
+        (
+            "first_percent",
+            overview.first.map(|first| first.percent.to_string()),
+        ),
+        ("first_payments", overview.first.map(|first| first.label())),
+        ("friend_bonus", overview.friend.map(|friend| friend.label())),
         ("invited1", Some(first.invited.to_string())),
         ("buyers", Some(details.buyers.to_string())),
         ("income1", Some(text::money_exact(first.earned))),

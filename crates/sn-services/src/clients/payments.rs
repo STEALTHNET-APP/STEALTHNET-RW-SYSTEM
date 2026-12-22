@@ -19,10 +19,12 @@ use uuid::Uuid;
 
 pub const PAGE: u32 = 20;
 pub const PAGE_MAX: u32 = 50;
-pub const BONUS_KINDS: [LedgerKind; 3] = [
+pub const BONUS_KINDS: [LedgerKind; 5] = [
     LedgerKind::EmailBonus,
     LedgerKind::ChannelBonus,
     LedgerKind::TelegramBonus,
+    LedgerKind::ReferralWelcome,
+    LedgerKind::ReferralWelcomeReversal,
 ];
 const BONUS_LIMIT: i64 = 20;
 
@@ -277,7 +279,7 @@ impl ClientOps<'_> {
                     .of_kinds(client_id, &BONUS_KINDS, BONUS_LIMIT)
                     .await?
                     .into_iter()
-                    .filter(|entry| entry.wallet == Wallet::Main && entry.amount.minor > 0)
+                    .filter(|entry| entry.wallet == Wallet::Main && entry.amount.minor != 0)
                     .map(|entry| ClientBonus {
                         kind: entry.kind,
                         amount: entry.amount.into(),

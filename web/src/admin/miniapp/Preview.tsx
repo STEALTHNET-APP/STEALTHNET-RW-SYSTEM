@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Lang } from '../../lib/i18n';
-import type { FriendGift } from '../../lib/referral';
+import type { FirstPayments, FriendBonus, FriendGift } from '../../lib/referral';
 import type { Theme } from '../../lib/theme';
 import { AUDIENCES, isPart, MINI_PREVIEW, type Audience, type MiniConfig, type MiniDraft, type Part, type PreviewScreen, type SectionKey } from '../../mini/config';
 import { PreviewFail, usePreviewFrame } from '../previewFrame';
@@ -49,12 +49,14 @@ type FrameProps = {
   percent: number;
   levels: number[];
   gift: FriendGift | null;
+  first: FirstPayments | null;
+  friend: FriendBonus | null;
   focus: Focus | null;
   height: number;
   onPick: (part: Part) => void;
 };
 
-export function PreviewFrame({ config, css, theme, lang, state, screen, off, percent, levels, gift, focus, height, onPick }: FrameProps) {
+export function PreviewFrame({ config, css, theme, lang, state, screen, off, percent, levels, gift, first, friend, focus, height, onPick }: FrameProps) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const { width } = useSize(box);
   const scale = width > 0 ? Math.min(1, width / WIDTH, Math.max(SMALLEST, height / TALL)) : 0;
@@ -74,11 +76,11 @@ export function PreviewFrame({ config, css, theme, lang, state, screen, off, per
       if (focus) {
         sent.current = focus.n;
       }
-      const message: MiniDraft = { type: MINI_PREVIEW.draft, config: withImages(config), css, theme, lang, state, screen, off, percent, levels, gift, focus: jump };
+      const message: MiniDraft = { type: MINI_PREVIEW.draft, config: withImages(config), css, theme, lang, state, screen, off, percent, levels, gift, first, friend, focus: jump };
       send(message);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [ready, send, config, css, theme, lang, state, screen, off, percent, levels, gift, focus]);
+  }, [ready, send, config, css, theme, lang, state, screen, off, percent, levels, gift, first, friend, focus]);
 
   return (
     <div ref={setBox} className="mce-frame" style={{ height }}>

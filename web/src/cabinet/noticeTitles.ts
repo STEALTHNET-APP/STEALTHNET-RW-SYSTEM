@@ -8,6 +8,8 @@ const TITLES: Record<string, () => string> = {
   referral_admin_credit: () => t('Начисление на бонусный баланс'),
   referral_reward: () => t('Получен подарок за друга'),
   referral_reward_waiting: () => t('Подарок за друга ждёт'),
+  referral_welcome: () => t('Бонус за приглашение'),
+  referral_welcome_days: () => t('Бонус за приглашение'),
   referral_withdrawal_paid: () => t('Вывод выплачен'),
   referral_withdrawal_rejected: () => t('Вывод отклонён'),
   traffic_warning: () => t('Трафик почти закончился'),

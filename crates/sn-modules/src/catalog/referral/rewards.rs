@@ -1,5 +1,6 @@
 use super::store;
 use super::terms::{self, Gift, Terms};
+use super::welcome::TEMPLATE_WELCOME_DAYS;
 use crate::catalog::{antibot, prize};
 use crate::context::{
     GrantRefusal, GrantSpec, GrantTarget, GrantedOrder, ModuleContext, Notification,
@@ -23,6 +24,7 @@ pub const TEMPLATE_REWARD_WAITING: &str = "referral_reward_waiting";
 pub const REWARD_AUDIT: &str = "referral.reward";
 pub const RETRY_AUDIT: &str = "referral.reward_retry";
 const DAYS_REASON: &str = "подарок за друга";
+const WELCOME_REASON: &str = "бонус за приглашение";
 const RETRY_MINUTES: i32 = 10;
 const STALE_MINUTES: i32 = 15;
 
@@ -68,6 +70,7 @@ pub enum Reason {
     Promo,
     Antibot,
     ReferrerBlocked,
+    FriendBlocked,
     Refund,
     NoSubscription,
     SubscriptionOff,
@@ -87,6 +90,7 @@ impl Reason {
             Reason::Promo => "promo",
             Reason::Antibot => "antibot",
             Reason::ReferrerBlocked => "referrer_blocked",
+            Reason::FriendBlocked => "friend_blocked",
             Reason::Refund => "refund",
             Reason::NoSubscription => "no_subscription",
             Reason::SubscriptionOff => "subscription_off",
@@ -122,10 +126,29 @@ pub struct Reward {
     pub error: Option<String>,
     pub subscription_id: Option<SubscriptionId>,
     pub order_id: Option<OrderId>,
+    pub for_friend: bool,
     #[serde(skip)]
     pub told: bool,
     pub created_at: DateTime<Utc>,
     pub issued_at: Option<DateTime<Utc>>,
+}
+
+impl Reward {
+    pub const fn recipient(&self) -> ClientId {
+        if self.for_friend {
+            self.referral_id
+        } else {
+            self.referrer_id
+        }
+    }
+
+    const fn blocked_reason(&self) -> Reason {
+        if self.for_friend {
+            Reason::FriendBlocked
+        } else {
+            Reason::ReferrerBlocked
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -140,13 +163,14 @@ struct RewardRow {
     error: Option<String>,
     subscription_id: Option<i64>,
     order_id: Option<i64>,
+    for_friend: bool,
     told: bool,
     created_at: DateTime<Utc>,
     issued_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str = "id, referrer_id, referral_id, payment_id, gift, status, reason, error, subscription_id, \
-                       order_id, told, created_at, issued_at";
+                       order_id, for_friend, told, created_at, issued_at";
 
 impl TryFrom<RewardRow> for Reward {
     type Error = StoreError;
@@ -163,6 +187,7 @@ impl TryFrom<RewardRow> for Reward {
             error: row.error,
             subscription_id: row.subscription_id.map(SubscriptionId),
             order_id: row.order_id.map(OrderId),
+            for_friend: row.for_friend,
             told: row.told,
             created_at: row.created_at,
             issued_at: row.issued_at,
@@ -280,7 +305,27 @@ async fn first_purchase(db: &mut impl Db, payment_id: PaymentId) -> StoreResult<
         .await?)
 }
 
-async fn blocked(db: &mut impl Db, client_id: ClientId) -> StoreResult<bool> {
+pub async fn is_first_purchase(db: &mut impl Db, payment_id: PaymentId) -> StoreResult<bool> {
+    Ok(first_purchase(db, payment_id).await?.is_some())
+}
+
+pub async fn awaits_first_purchase(db: &mut impl Db, client_id: ClientId) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT NOT EXISTS (SELECT 1 FROM referral_rewards WHERE referral_id = $1 AND for_friend) \
+         AND NOT EXISTS (SELECT 1 FROM payments q JOIN orders w ON w.id = q.order_id \
+           WHERE q.client_id = $1 AND q.amount_minor > 0 \
+           AND q.status IN ('paid', 'partially_refunded', 'refunded') \
+           AND (w.intent ->> 'type' = 'imported' \
+             OR (w.kind IN ('new', 'renewal', 'change') AND q.provider <> 'manual' \
+               AND (q.provider <> 'balance' OR {}))))",
+        own_money("q"),
+    ))
+    .bind(client_id.0)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub(super) async fn blocked(db: &mut impl Db, client_id: ClientId) -> StoreResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT status = 'blocked' OR deleted_at IS NOT NULL FROM clients WHERE id = $1",
     )
@@ -296,6 +341,7 @@ struct NewReward<'a> {
     payment_id: PaymentId,
     gift: &'a Gift,
     denied: Option<Reason>,
+    for_friend: bool,
 }
 
 async fn insert(db: &mut impl Db, new: &NewReward<'_>) -> StoreResult<bool> {
@@ -304,8 +350,8 @@ async fn insert(db: &mut impl Db, new: &NewReward<'_>) -> StoreResult<bool> {
         None => RewardStatus::Waiting,
     };
     let done = sqlx::query(
-        "INSERT INTO referral_rewards (referral_id, referrer_id, payment_id, gift, days, status, reason) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (referral_id) DO NOTHING",
+        "INSERT INTO referral_rewards (referral_id, referrer_id, payment_id, gift, days, status, reason, for_friend) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (referral_id, for_friend) DO NOTHING",
     )
     .bind(new.referral_id.0)
     .bind(new.referrer_id.0)
@@ -314,6 +360,7 @@ async fn insert(db: &mut impl Db, new: &NewReward<'_>) -> StoreResult<bool> {
     .bind(i32::try_from(new.gift.days()).unwrap_or(i32::MAX))
     .bind(status.as_str())
     .bind(new.denied.map(Reason::as_str))
+    .bind(new.for_friend)
     .execute(db.conn())
     .await?;
     Ok(done.rows_affected() > 0)
@@ -369,6 +416,7 @@ pub async fn earn(
             payment_id,
             gift: &terms.gift,
             denied,
+            for_friend: false,
         },
     )
     .await?;
@@ -378,6 +426,44 @@ pub async fn earn(
     tx.commit().await?;
     if created && denied == Some(Reason::Antibot) {
         antibot::record_no_bonus(ctx, payer, payment_id, &gate, &[1]).await?;
+    }
+    Ok(created && denied.is_none())
+}
+
+pub(super) async fn welcome(
+    tx: &mut Tx,
+    payment_id: PaymentId,
+    friend: ClientId,
+    referrer: ClientId,
+    days: u32,
+    allowed: bool,
+) -> Result<bool, ModuleError> {
+    let Some(purchase) = first_purchase(tx, payment_id).await? else {
+        return Ok(false);
+    };
+    let denied = if purchase.refunded {
+        Some(Reason::Refund)
+    } else if blocked(tx, friend).await? {
+        Some(Reason::FriendBlocked)
+    } else if !allowed {
+        Some(Reason::Antibot)
+    } else {
+        None
+    };
+    let created = insert(
+        tx,
+        &NewReward {
+            referral_id: friend,
+            referrer_id: referrer,
+            payment_id,
+            gift: &Gift::Days { days },
+            denied,
+            for_friend: true,
+        },
+    )
+    .await?;
+    if created && denied.is_none() {
+        tx.jobs().enqueue(&run_soon(), None).await?;
     }
     Ok(created && denied.is_none())
 }
@@ -403,7 +489,8 @@ pub async fn cancel_refunded(
 
 async fn owner(db: &mut impl Db, id: i64) -> StoreResult<Option<ClientId>> {
     let found: Option<i64> = sqlx::query_scalar(
-        "SELECT referrer_id FROM referral_rewards WHERE id = $1 AND status = 'waiting'",
+        "SELECT CASE WHEN for_friend THEN referral_id ELSE referrer_id END FROM referral_rewards \
+         WHERE id = $1 AND status = 'waiting'",
     )
     .bind(id)
     .fetch_optional(db.conn())
@@ -591,8 +678,8 @@ async fn obstacle(tx: &mut Tx, reward: &Reward) -> StoreResult<Option<Step>> {
     if payment == "refunded" || matches!(order.as_str(), "refunded" | "canceled") {
         return Ok(Some(Step::Cancel(Reason::Refund)));
     }
-    if blocked(tx, reward.referrer_id).await? {
-        return Ok(Some(Step::Cancel(Reason::ReferrerBlocked)));
+    if blocked(tx, reward.recipient()).await? {
+        return Ok(Some(Step::Cancel(reward.blocked_reason())));
     }
     Ok((order == "review").then_some(Step::Wait(Reason::OrderReview)))
 }
@@ -608,14 +695,37 @@ fn grant(reward: &Reward, spec: GrantSpec, target: GrantTarget) -> SubscriptionG
     }
 }
 
+async fn bought_subscription(
+    db: &mut impl Db,
+    payment_id: PaymentId,
+) -> StoreResult<Option<SubscriptionId>> {
+    let found: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT o.subscription_id FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = $1",
+    )
+    .bind(payment_id.0)
+    .fetch_optional(db.conn())
+    .await?;
+    Ok(found.flatten().map(SubscriptionId))
+}
+
 async fn next_step(ctx: &ModuleContext, tx: &mut Tx, reward: &Reward) -> Result<Step, ModuleError> {
-    let client_id = reward.referrer_id;
+    let client_id = reward.recipient();
     if matches!(reward.gift, Gift::Days { .. }) {
-        return Ok(match prize::live_subscription(tx, client_id, None).await? {
-            Some(subscription) => Step::Days(subscription.id),
-            None if busy(tx, client_id).await? => Step::Wait(Reason::Busy),
-            None => Step::Wait(Reason::NoSubscription),
-        });
+        let bought = if reward.for_friend {
+            if busy(tx, client_id).await? {
+                return Ok(Step::Wait(Reason::Busy));
+            }
+            bought_subscription(tx, reward.payment_id).await?
+        } else {
+            None
+        };
+        return Ok(
+            match prize::live_subscription(tx, client_id, bought).await? {
+                Some(subscription) => Step::Days(subscription.id),
+                None if busy(tx, client_id).await? => Step::Wait(Reason::Busy),
+                None => Step::Wait(Reason::NoSubscription),
+            },
+        );
     }
     let held = held(tx, client_id).await?;
     let same = match &reward.gift {
@@ -799,7 +909,15 @@ async fn give_days(
     };
     let applied = ctx
         .core
-        .add_days(subscription_id, given.days(), DAYS_REASON)
+        .add_days(
+            subscription_id,
+            given.days(),
+            if reward.for_friend {
+                WELCOME_REASON
+            } else {
+                DAYS_REASON
+            },
+        )
         .await;
     if let Err(err) = applied {
         tracing::warn!(reward = reward.id, error = %err, "подарок за друга: дни не добавлены");
@@ -816,13 +934,14 @@ async fn give_days(
     }
     let mut tx = ctx.store.begin().await?;
     mark_issued(&mut tx, reward.id, Some(subscription_id), None).await?;
-    record(&mut tx, reward, &given, Some(subscription_id), None).await?;
+    let template = if reward.for_friend {
+        TEMPLATE_WELCOME_DAYS
+    } else {
+        record(&mut tx, reward, &given, Some(subscription_id), None).await?;
+        TEMPLATE_REWARD
+    };
     ctx.core
-        .notify_in(
-            &mut tx,
-            reward.referrer_id,
-            notification(TEMPLATE_REWARD, &given),
-        )
+        .notify_in(&mut tx, reward.recipient(), notification(template, &given))
         .await?;
     tx.commit().await?;
     Ok(Attempt::Issued)
@@ -834,12 +953,13 @@ async fn hold(
     reward: &Reward,
     reason: Reason,
 ) -> Result<Attempt, ModuleError> {
-    let tell = reason == Reason::NoSubscription && !reward.told;
-    let minutes = if reason == Reason::NoSubscription {
-        0
-    } else {
-        RETRY_MINUTES
-    };
+    let tell = reason == Reason::NoSubscription && !reward.told && !reward.for_friend;
+    let minutes =
+        if reason == Reason::NoSubscription || (reward.for_friend && reason == Reason::Busy) {
+            0
+        } else {
+            RETRY_MINUTES
+        };
     sqlx::query(
         "UPDATE referral_rewards SET reason = $2, told = told OR $3, \
          try_at = now() + make_interval(mins => $4) WHERE id = $1",
@@ -928,7 +1048,7 @@ async fn due(db: &mut impl Db, limit: i64) -> StoreResult<Vec<i64>> {
     Ok(sqlx::query_scalar(
         "SELECT r.id FROM referral_rewards r WHERE r.status = 'waiting' AND r.try_at <= now() \
          AND (r.reason IS DISTINCT FROM $2 OR EXISTS (SELECT 1 FROM subscriptions s \
-           WHERE s.client_id = r.referrer_id AND s.ended_at IS NULL AND s.remna_user_id IS NOT NULL \
+           WHERE s.client_id = CASE WHEN r.for_friend THEN r.referral_id ELSE r.referrer_id END AND s.ended_at IS NULL AND s.remna_user_id IS NOT NULL \
            AND s.remna_missing_at IS NULL AND (s.status IS NULL OR s.status <> 'disabled'))) \
          ORDER BY r.try_at, r.id LIMIT $1",
     )
@@ -1020,7 +1140,7 @@ pub async fn retry(
             actor_id: admin.map(|a| a.0),
             action: RETRY_AUDIT.into(),
             entity_kind: Some("client".into()),
-            entity_id: Some(found.referrer_id.0),
+            entity_id: Some(found.recipient().0),
             details: serde_json::json!({
                 "referral_id": found.referral_id,
                 "days": found.gift.days(),
@@ -1045,7 +1165,7 @@ pub async fn list(
 ) -> StoreResult<Page<AdminReward>> {
     let rows: Vec<RewardRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM referral_rewards WHERE (cardinality($1::text[]) = 0 OR status = ANY($1)) \
-         AND ($2::bigint IS NULL OR referrer_id = $2) AND ($3::bigint IS NULL OR id < $3) \
+         AND ($2::bigint IS NULL OR (referrer_id = $2 AND NOT for_friend)) AND ($3::bigint IS NULL OR id < $3) \
          ORDER BY id DESC LIMIT $4"
     ))
     .bind(filter.statuses())
@@ -1087,7 +1207,8 @@ pub async fn for_friends(
 ) -> StoreResult<HashMap<ClientId, Reward>> {
     let friends: Vec<i64> = friends.iter().map(|c| c.0).collect();
     let rows: Vec<RewardRow> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM referral_rewards WHERE referrer_id = $1 AND referral_id = ANY($2)"
+        "SELECT {COLUMNS} FROM referral_rewards WHERE referrer_id = $1 AND referral_id = ANY($2) \
+         AND NOT for_friend"
     ))
     .bind(referrer_id.0)
     .bind(&friends)
@@ -1106,7 +1227,7 @@ pub async fn counts(db: &mut impl Db, client_id: Option<ClientId>) -> StoreResul
         "SELECT count(*) FILTER (WHERE status = 'issued'), \
            count(*) FILTER (WHERE status IN ('waiting', 'issuing')), \
            count(*) FILTER (WHERE status = 'failed'), count(*) FILTER (WHERE status = 'canceled') \
-         FROM referral_rewards WHERE $1::bigint IS NULL OR referrer_id = $1",
+         FROM referral_rewards WHERE $1::bigint IS NULL OR (referrer_id = $1 AND NOT for_friend)",
     )
     .bind(client_id.map(|c| c.0))
     .fetch_one(db.conn())

@@ -770,11 +770,21 @@ pub async fn lock_referral_balance(
     client_id: ClientId,
     currency: Currency,
 ) -> StoreResult<i64> {
+    lock_balance(db, client_id, Wallet::Referral, currency).await
+}
+
+pub async fn lock_balance(
+    db: &mut impl Db,
+    client_id: ClientId,
+    wallet: Wallet,
+    currency: Currency,
+) -> StoreResult<i64> {
     let amount: Option<i64> = sqlx::query_scalar(
-        "SELECT amount_minor FROM client_balances WHERE client_id = $1 AND wallet = 'referral' \
-         AND currency = $2 FOR UPDATE",
+        "SELECT amount_minor FROM client_balances WHERE client_id = $1 AND wallet = $2 \
+         AND currency = $3 FOR UPDATE",
     )
     .bind(client_id.0)
+    .bind(wallet.as_str())
     .bind(currency.code())
     .fetch_optional(db.conn())
     .await?;
@@ -993,7 +1003,7 @@ async fn referrers_where(
          moved AS (SELECT client_id, sum(amount_minor)::bigint AS transferred FROM referral_transfers \
              WHERE currency = $1 GROUP BY client_id), \
          given AS (SELECT referrer_id AS client_id, count(*) AS gifts FROM referral_rewards \
-             WHERE status = 'issued' GROUP BY referrer_id) \
+             WHERE status = 'issued' AND NOT for_friend GROUP BY referrer_id) \
          SELECT ids.client_id, rc.code, rc.percent, COALESCE(inv.invited, 0) AS invited, \
              COALESCE(earn.earned, 0)::bigint AS earned, COALESCE(paid.paid_out, 0)::bigint AS paid_out, \
              COALESCE(moved.transferred, 0)::bigint AS transferred, \

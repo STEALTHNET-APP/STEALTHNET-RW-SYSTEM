@@ -3,6 +3,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.title" => "<b>{brand}</b>",
         "menu.greeting" => "",
         "menu.no_subscription" => "No subscription yet.",
+        "menu.welcome_bonus" => "Invitation bonus: {friend_bonus}.",
         "menu.module_unavailable" => {
             "This section is unavailable right now. Please try again in a minute."
         }
@@ -396,6 +397,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.screen" => "",
         "ref.title" => "<b>Invite a friend</b>",
         "ref.percent" => "Your share of every payment:\n{percent}% — friends",
+        "ref.first" => "Your share:\n{first_percent}% — {first_payments} of a friend",
+        "ref.next" => "{percent}% — their next payments",
+        "ref.friend" => "Your friend gets {friend_bonus}.",
         "ref.level2" => "{percent}% — their friends",
         "ref.level3" => "{percent}% — friends of their friends",
         "ref.link" => "<code>{link}</code>",
@@ -919,6 +923,9 @@ pub fn default(key: &str) -> Option<&'static str> {
         "notify.referral_reward_waiting" => {
             "A friend you invited has paid for a subscription. Your gift: {gift}. The days will be added as soon as you have a subscription."
         }
+        "notify.referral_welcome" => "Invitation bonus: {amount} added to your balance.",
+        "notify.referral_welcome_left" => "{left} with the bonus left.",
+        "notify.referral_welcome_days" => "Invitation bonus: {days} added to your subscription.",
         "notify.withdrawal_paid" => "Your withdrawal of {amount} has been paid.",
         "notify.withdrawal_rejected" => {
             "Your withdrawal of {amount} was declined: {comment}. The money is back on your referral balance."

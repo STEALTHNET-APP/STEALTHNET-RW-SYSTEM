@@ -15,7 +15,9 @@ use sn_domain::miniapp::{self, LIMITS, Limits, MiniAppConfig, STORED_IMAGES_MAX,
 use sn_domain::miniapp_css::{CssPlace, MiniCss};
 use sn_domain::module::ModuleId;
 use sn_domain::settings::keys;
-use sn_modules::catalog::referral::{self, GiftOverview, LEVELS, ReferralSettings};
+use sn_modules::catalog::referral::{
+    self, FirstPayments, FriendBonus, GiftOverview, LEVELS, ReferralSettings,
+};
 use sn_modules::catalog::roulette;
 use sn_store::{Db, SiteAsset};
 use std::collections::BTreeMap;
@@ -47,6 +49,8 @@ pub struct MiniAppView {
     pub friends_levels: [u8; LEVELS],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub friends_gift: Option<GiftOverview>,
+    pub friends_first: Option<FirstPayments>,
+    pub friends_bonus: Option<FriendBonus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -176,6 +180,9 @@ impl<'a> MiniAppOps<'a> {
     pub async fn view(&self) -> ServiceResult<MiniAppView> {
         let settings = self.services.settings();
         let levels = self.friends_levels();
+        let bonuses = referral::bonus_terms(&self.services.module_context())
+            .await
+            .unwrap_or_default();
         let mut sections = Vec::with_capacity(Section::ALL.len());
         for key in Section::ALL {
             sections.push(SectionView {
@@ -197,6 +204,8 @@ impl<'a> MiniAppOps<'a> {
             friends_gift: referral::gift_terms(&self.services.module_context())
                 .await
                 .unwrap_or(None),
+            friends_first: bonuses.first,
+            friends_bonus: bonuses.friend,
         })
     }
 

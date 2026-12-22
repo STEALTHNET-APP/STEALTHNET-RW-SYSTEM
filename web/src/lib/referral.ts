@@ -1,4 +1,4 @@
-import { days } from './format';
+import { count, days } from './format';
 import { t } from './i18n';
 import type { Sheet } from './qrFiles';
 import { cleanReferralCode } from './referralCode';
@@ -75,13 +75,41 @@ export function giftTerms(gift: Pick<FriendGift, 'days' | 'plan' | 'skip_promo'>
   return gift.skip_promo ? `${main} ${t('Если друг оплатит с промокодом, подарка не будет.')}` : main;
 }
 
+export type FirstPayments = { percent: number; payments: number };
+export type FriendBonus = { kind: 'percent'; percent: number; payments: number } | { kind: 'days'; days: number };
+export type WelcomeBonus = FriendBonus & { left: number };
+
 export type LevelRow = { label: string; percent: number };
 
-export function levelRows(levels: readonly number[]): LevelRow[] {
-  const [first = 0, second = 0, third = 0] = levels;
-  return [
-    { label: t('С оплат друзей'), percent: first },
-    { label: t('С оплат их друзей'), percent: second },
-    { label: t('С оплат друзей их друзей'), percent: third },
-  ].filter((row) => row.percent > 0);
+export function levelRows(levels: readonly number[], first?: FirstPayments | null): LevelRow[] {
+  const [direct = 0, second = 0, third = 0] = levels;
+  const own = first
+    ? [
+        { label: first.payments === 1 ? t('С первой оплаты друга') : t('С первых {count} оплат друга', { count: first.payments }), percent: first.percent },
+        { label: t('Со следующих оплат друга'), percent: direct },
+      ]
+    : [{ label: t('С оплат друзей'), percent: direct }];
+  return [...own, { label: t('С оплат их друзей'), percent: second }, { label: t('С оплат друзей их друзей'), percent: third }].filter((row) => row.percent > 0);
+}
+
+export function friendBonusText(bonus: FriendBonus): string {
+  if (bonus.kind === 'days') {
+    return t('Другу тоже бонус: {days} к подписке после первой покупки.', { days: days(bonus.days) });
+  }
+  return bonus.payments === 1
+    ? t('Другу тоже бонус: {percent}% на баланс с первой оплаты.', { percent: bonus.percent })
+    : t('Другу тоже бонус: {percent}% на баланс с каждой из первых {count} оплат.', { percent: bonus.percent, count: bonus.payments });
+}
+
+export function welcomeText(bonus: WelcomeBonus): string {
+  if (bonus.kind === 'days') {
+    return t('Вас пригласил друг. После первой покупки подписки добавим к ней {days}.', { days: days(bonus.days) });
+  }
+  return bonus.payments === 1
+    ? t('Вас пригласил друг. С первой оплаты добавим {percent}% на баланс.', { percent: bonus.percent })
+    : t('Вас пригласил друг. С каждой из первых {count} оплат добавим {percent}% на баланс.', { percent: bonus.percent, count: bonus.payments });
+}
+
+export function welcomeLeft(bonus: WelcomeBonus): string | null {
+  return bonus.kind === 'percent' && bonus.left < bonus.payments ? t('Осталось с бонусом: {count}', { count: count(bonus.left, 'оплата', 'оплаты', 'оплат') }) : null;
 }

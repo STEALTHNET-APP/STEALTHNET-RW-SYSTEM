@@ -1,6 +1,6 @@
 import type { Lang } from '../lib/i18n';
 import type { IconName } from '../lib/icons';
-import type { FriendGift } from '../lib/referral';
+import type { FirstPayments, FriendBonus, FriendGift } from '../lib/referral';
 
 export type Phrase = { ru?: string | null; en?: string | null };
 
@@ -436,5 +436,7 @@ export type MiniDraft = {
   percent: number;
   levels?: number[];
   gift?: FriendGift | null;
+  first?: FirstPayments | null;
+  friend?: FriendBonus | null;
   focus: Part | null;
 };

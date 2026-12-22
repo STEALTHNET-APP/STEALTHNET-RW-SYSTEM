@@ -328,7 +328,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           if (kind === 'main_to_referral_out' || kind === 'main_to_referral_in') {
             return { ...base, what: 'Перевод на реферальный баланс', note: 'С основного баланса', sum: delta ? money({ ...delta, minor: Math.abs(delta.minor) }) : '' };
           }
-          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
+          const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus' || kind.startsWith('referral_welcome');
           const sum = delta ? `${plus ? '+' : ''}${exact ? moneyExact(delta) : money(delta)}` : '';
           if (kind === 'referral_credit' && item.referral) {
             return { ...base, ...referralCredit(item.referral), sum };
@@ -352,7 +352,11 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
                           ? 'Бонус за подписку на канал'
                           : kind === 'telegram_bonus'
                             ? 'Бонус за привязку Telegram'
-                            : 'Изменение баланса';
+                            : kind === 'referral_welcome'
+                              ? 'Бонус за приглашение'
+                              : kind === 'referral_welcome_reversal'
+                                ? 'Бонус за приглашение снят'
+                                : 'Изменение баланса';
           return { ...base, what, note: event.wallet === 'referral' ? 'Реферальный баланс' : '', sum };
         }
         default:

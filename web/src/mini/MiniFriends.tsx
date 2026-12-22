@@ -6,7 +6,7 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { clientMoney } from '../cabinet/clientMoney';
 import type { Referral } from '../cabinet/model';
-import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { friendBonusText, giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
 import { FRIENDS_TEXTS } from './labels';
 import { InviteQr } from './InviteQr';
@@ -27,12 +27,12 @@ export function useReferral(): Referral | null | undefined {
   return demo ? demo.referral : referral;
 }
 
-export function useFriendsText(): { title: string; text: (percent: number) => string } {
+export function useFriendsText(): { title: string; text: (percent: number, first?: boolean) => string } {
   const { config, lang } = useMini();
   const block = profileBlock(config, 'friends');
   return {
     title: pick(block.title, lang, t(FRIENDS_TEXTS.title)),
-    text: (percent) => withPercent(pick(block.text, lang, t(FRIENDS_TEXTS.text)), percent),
+    text: (percent, first = false) => withPercent(pick(block.text, lang, first ? t('Ваш процент с оплат') : t(FRIENDS_TEXTS.text)), percent),
   };
 }
 
@@ -76,9 +76,10 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
   const { copied, failed, copy } = useCopy();
   const siteLink = siteInviteLink(referral.code);
   const link = referral.bot_link ?? siteLink;
-  const rows = levelRows(referral.levels);
-  const line = rows.length ? text(referral.levels[0] ?? 0) : '';
+  const rows = levelRows(referral.levels, referral.first);
+  const line = rows.length ? text(referral.levels[0] ?? 0, Boolean(referral.first)) : '';
   const gift = referral.gift ?? null;
+  const friend = referral.friend ? friendBonusText(referral.friend) : null;
   return (
     <>
       <section className="mn-card mn-pad mn-share" aria-label={t('Ваша ссылка')} data-part={part}>
@@ -137,6 +138,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
       {gift ? (
         <section className="mn-card mn-pad" aria-label={t('Подарок за друга')} data-part={part}>
           <p>{giftTerms(gift)}</p>
+          {friend ? <span className="mn-muted small">{friend}</span> : null}
         </section>
       ) : rows.length ? (
         <section className="mn-card mn-pad" aria-label={t('Проценты')} data-part={part}>
@@ -149,6 +151,11 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
               </div>
             ))}
           </dl>
+          {friend ? <span className="mn-muted small">{friend}</span> : null}
+        </section>
+      ) : friend ? (
+        <section className="mn-card mn-pad" aria-label={t('Бонус другу')} data-part={part}>
+          <p>{friend}</p>
         </section>
       ) : null}
     </>

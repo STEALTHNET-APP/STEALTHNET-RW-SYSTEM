@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import type { Currency } from '../../lib/types';
+import { FirstPaymentsForm, FriendCard } from './BonusForms';
 import { failText } from './model';
 import {
   buildBody,
@@ -300,9 +302,9 @@ function TermsForm({ phone, terms, model, data, onCancel, onSaved }: FormProps) 
   );
 }
 
-type CardProps = { phone?: boolean; data: TermsState; percentText: string | null };
+type CardProps = { phone?: boolean; data: TermsState; percentText: string | null; currency: Currency | null };
 
-export function TermsCard({ phone = false, data, percentText }: CardProps) {
+export function TermsCard({ phone = false, data, percentText, currency }: CardProps) {
   const { terms, error } = data;
   const [editing, setEditing] = useState<Model | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -371,26 +373,38 @@ export function TermsCard({ phone = false, data, percentText }: CardProps) {
       )}
     </div>
   );
+  const first = terms.model === 'percent' && !editing ? <FirstPaymentsForm phone={phone} terms={terms} data={data} /> : null;
+  const friend = <FriendCard phone={phone} terms={terms} data={data} currency={currency} />;
   if (phone) {
     return (
-      <section className="hp-group" aria-labelledby="rf-pm">
-        <h2 id="rf-pm" className="hp-h2">
-          Что получает пригласивший
-        </h2>
-        {switcher}
-        <div className="hp-card rf-pcard">{body}</div>
-      </section>
+      <>
+        <section className="hp-group" aria-labelledby="rf-pm">
+          <h2 id="rf-pm" className="hp-h2">
+            Что получает пригласивший
+          </h2>
+          {switcher}
+          <div className="hp-card rf-pcard">
+            {body}
+            {first}
+          </div>
+        </section>
+        {friend}
+      </>
     );
   }
   return (
-    <section className="card pr-list" aria-labelledby="rf-m-h">
-      <div className="pr-top">
-        <h2 id="rf-m-h" className="section-title">
-          Что получает пригласивший
-        </h2>
-        {switcher}
-      </div>
-      {body}
-    </section>
+    <>
+      <section className="card pr-list" aria-labelledby="rf-m-h">
+        <div className="pr-top">
+          <h2 id="rf-m-h" className="section-title">
+            Что получает пригласивший
+          </h2>
+          {switcher}
+        </div>
+        {body}
+        {first}
+      </section>
+      {friend}
+    </>
   );
 }

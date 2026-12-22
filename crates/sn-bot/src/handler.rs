@@ -1351,7 +1351,7 @@ async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotEr
 }
 
 const MENU_HEAD: [&str; 2] = ["menu.title", "menu.greeting"];
-const MENU_NONE: [&str; 1] = ["menu.no_subscription"];
+const MENU_NONE: [&str; 2] = ["menu.no_subscription", "menu.welcome_bonus"];
 const MENU_SINGLE: [&str; 11] = [
     "menu.single",
     "menu.single_until",
@@ -1473,6 +1473,22 @@ fn single_lines(
     lines
 }
 
+async fn welcome_bonus(services: &Services, client: &Client) -> Option<String> {
+    if !services
+        .modules()
+        .is_enabled(sn_domain::module::ModuleId::Referral)
+    {
+        return None;
+    }
+    match referral::welcome::offer(&services.module_context(), client.id).await {
+        Ok(offer) => offer.map(|offer| offer.bonus.left_label(offer.left)),
+        Err(err) => {
+            tracing::warn!(client = client.id.0, error = %err, "бонус приглашённому не показан");
+            None
+        }
+    }
+}
+
 pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError> {
     let services = &ctx.services;
     let content = services.bot_content_in(lang::current());
@@ -1532,7 +1548,17 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
         [] if account::trial_preparing(services, client, &[]).await? => {
             lines.add(ui::text(c, "sub.trial_preparing", &[]));
         }
-        [] => lines.add(menu_text(c, "menu.no_subscription", &[], &common)),
+        [] => {
+            lines.add(menu_text(c, "menu.no_subscription", &[], &common));
+            if let Some(bonus) = welcome_bonus(services, client).await {
+                lines.add(menu_text(
+                    c,
+                    "menu.welcome_bonus",
+                    &[("friend_bonus", Text(&bonus))],
+                    &common,
+                ));
+            }
+        }
         [only] => {
             let tariff = base_name(services, only).await;
             let grace = graces

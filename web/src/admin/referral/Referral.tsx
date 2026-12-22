@@ -296,7 +296,7 @@ function ReferralDesk() {
 
       {data.full ? (
         <>
-          <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+          <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} currency={data.summary?.earned.currency ?? null} />
 
           <NoticesCard gift={gift} />
         </>

@@ -155,7 +155,7 @@ export function ReferralPhone() {
 
       {data.full ? (
         <>
-          <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} />
+          <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} currency={data.summary?.earned.currency ?? null} />
 
           <NoticesCard phone gift={gift} />
         </>

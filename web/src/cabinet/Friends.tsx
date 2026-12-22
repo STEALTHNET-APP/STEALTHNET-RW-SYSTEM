@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import { giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
+import { friendBonusText, giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
 import { clientMoney } from './clientMoney';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { ReferralQr } from './ReferralQr';
@@ -261,7 +261,7 @@ export function FriendsPage() {
     );
   }
 
-  const rows = levelRows(data.levels);
+  const rows = levelRows(data.levels, data.first);
   const siteLink = siteInviteLink(data.code);
   const balance = data.balance ?? me.referral_balance;
   const methods = data.payout_methods ?? [];
@@ -269,6 +269,7 @@ export function FriendsPage() {
   const history = refHistory(data);
   const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
   const gift = data.gift ?? null;
+  const levelsTitle = data.first ? t('Ваш процент с оплат') : t('Ваш процент с каждой оплаты');
   const sheet = inviteSheet(site.brand_name, data.code, siteLink, data.bot_link);
 
   const cancel = async (item: Withdrawal) => {
@@ -299,10 +300,11 @@ export function FriendsPage() {
         <Card label={t('Подарок за друга')}>
           <h2 className="cb-h2">{t('Подарок за друга')}</h2>
           <p className="cb-ink2">{giftTerms(gift)}</p>
+          {data.friend ? <p className="cb-ink2">{friendBonusText(data.friend)}</p> : null}
         </Card>
       ) : rows.length ? (
-        <Card className="cb-levels" label={t('Ваш процент с каждой оплаты')}>
-          <h2 className="cb-h2">{t('Ваш процент с каждой оплаты')}</h2>
+        <Card className="cb-levels" label={levelsTitle}>
+          <h2 className="cb-h2">{levelsTitle}</h2>
           <dl className="cb-levels-list">
             {rows.map((row) => (
               <div key={row.label}>
@@ -311,6 +313,11 @@ export function FriendsPage() {
               </div>
             ))}
           </dl>
+          {data.friend ? <p className="cb-ink2">{friendBonusText(data.friend)}</p> : null}
+        </Card>
+      ) : data.friend ? (
+        <Card label={t('Бонус другу')}>
+          <p className="cb-ink2">{friendBonusText(data.friend)}</p>
         </Card>
       ) : null}
 

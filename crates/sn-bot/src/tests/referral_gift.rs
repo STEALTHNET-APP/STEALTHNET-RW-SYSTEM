@@ -278,3 +278,87 @@ fn уведомления_о_подарке_называют_дни_или_та�
     );
     assert!(shown(referral::TEMPLATE_REWARD, serde_json::json!({})).is_none());
 }
+
+#[tokio::test]
+async fn экран_называет_первые_оплаты_и_бонус_друга() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    handle_update(&ctx, text_update(1, 771, "/start")).await;
+    model(
+        &services,
+        serde_json::json!({
+            "model": "percent", "first": { "percent": 50, "payments": 1 },
+            "friend": { "kind": "percent", "percent": 20, "payments": 3 }
+        }),
+    )
+    .await;
+    assert_eq!(
+        screen(&ctx, &server, 2, 771).await,
+        "<b>Пригласить друга</b>\n\
+         Ваш процент:\n\
+         50% — первая оплата друга\n\
+         30% — следующие оплаты друга\n\
+         10% — их друзья\n\
+         10% — друзья их друзей\n\
+         Друг получит 20% на баланс с каждой из первых 3 оплат.\n\
+         \n\
+         Приглашено: 0\n\
+         Заработано: $0.00\n\
+         На реферальном балансе: $0.00"
+    );
+    let code = {
+        let mut conn = services.store().conn().await.unwrap();
+        let referrer: i64 = sqlx::query_scalar("SELECT client_id FROM referral_codes LIMIT 1")
+            .fetch_one(conn.conn())
+            .await
+            .unwrap();
+        referral::ensure_code(&mut conn, ClientId(referrer))
+            .await
+            .unwrap()
+    };
+    handle_update(&ctx, text_update(3, 772, &format!("/start ref_{code}"))).await;
+    let menu = last_text(&server).await;
+    assert!(
+        menu.contains("Бонус за приглашение: 20% на баланс с каждой из следующих 3 оплат."),
+        "{menu}"
+    );
+    handle_update(&ctx, callback_update(5, 771, "menu")).await;
+    let menu = last_text(&server).await;
+    assert!(!menu.contains("Бонус за приглашение"), "{menu}");
+    db.cleanup().await;
+}
+
+#[test]
+fn уведомления_о_бонусе_за_приглашение() {
+    let utc = chrono::FixedOffset::east_opt(0).unwrap();
+    let shown = |template: &str, params: serde_json::Value| {
+        notify::render(&Content::default(), template, &params, utc).map(|shown| shown.text)
+    };
+    assert_eq!(
+        shown(
+            referral::TEMPLATE_WELCOME,
+            serde_json::json!({ "amount": "100 ₽", "left": 2 }),
+        )
+        .unwrap()
+        .replace('\u{a0}', " "),
+        "Бонус за приглашение: 100 ₽ на баланс.\nС бонусом ещё 2 оплаты."
+    );
+    assert_eq!(
+        shown(
+            referral::TEMPLATE_WELCOME,
+            serde_json::json!({ "amount": "100 ₽", "left": 0 }),
+        )
+        .unwrap(),
+        "Бонус за приглашение: 100 ₽ на баланс."
+    );
+    assert_eq!(
+        shown(
+            referral::TEMPLATE_WELCOME_DAYS,
+            serde_json::json!({ "days": 7, "plan": null }),
+        )
+        .unwrap()
+        .replace('\u{a0}', " "),
+        "Бонус за приглашение: 7 дней к подписке."
+    );
+}

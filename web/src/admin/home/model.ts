@@ -352,8 +352,12 @@ export function feedLine(item: FeedItem, nodes: NodeBrief[]): FeedLine | null {
                   ? 'бонус за подписку на канал'
                   : kind === 'telegram_bonus'
                     ? 'бонус за привязку Telegram'
-                    : 'изменение баланса';
-        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus';
+                    : kind === 'referral_welcome'
+                      ? 'бонус за приглашение'
+                      : kind === 'referral_welcome_reversal'
+                        ? 'бонус за приглашение снят'
+                        : 'изменение баланса';
+        const exact = kind.startsWith('topup_bonus') || kind === 'email_bonus' || kind === 'channel_bonus' || kind === 'telegram_bonus' || kind.startsWith('referral_welcome');
         return { ...base, who, what, note: delta ? (exact ? moneyExact(delta) : money(delta)) : '', tone: 0, icon: 'wallet', action: null };
       }
       default:

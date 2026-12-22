@@ -108,6 +108,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("automation_steps_position_key", None),
     ("automation_measures_active_key", None),
     ("referral_rewards_referral_key", None),
+    ("referral_payment_numbers_client_key", None),
     ("app_devices_client_key", None),
     ("guest_purchases_public_key", None),
     ("guest_purchases_client_key", None),

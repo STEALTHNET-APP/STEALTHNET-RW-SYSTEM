@@ -9,7 +9,7 @@ import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCh
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
-import { giftLabel, siteInviteLink } from '../lib/referral';
+import { friendBonusText, giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
 import { clientMoney } from './clientMoney';
 import { autoRenewOf } from './autorenew';
@@ -20,6 +20,7 @@ import { OtherDeviceCard } from './OtherDevice';
 import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
 import { GuestPurchasesBlock } from './GuestPurchases';
+import { WelcomeBonusBlock } from './WelcomeBonus';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
@@ -649,6 +650,7 @@ export function SubscriptionPage() {
         {subCard}
         {trialCard}
         <GuestPurchasesBlock />
+        <WelcomeBonusBlock bonus={referral?.welcome} />
         <EmailReminderBlock />
         <TelegramReminderBlock />
         <ChannelBonusBlock />
@@ -682,6 +684,7 @@ export function SubscriptionPage() {
       </div>
       <div className="cb-col right">
         <GuestPurchasesBlock />
+        <WelcomeBonusBlock bonus={referral?.welcome} />
         <EmailReminderBlock />
         <TelegramReminderBlock />
         <ChannelBonusBlock />
@@ -731,8 +734,13 @@ export function SubscriptionPage() {
             <p className="cb-ink2">
               {referral.gift
                 ? t('Пригласите друга и получите {gift} за его первую оплату.', { gift: giftLabel(referral.gift) })
-                : t('Пригласите друга и получайте {percent}% от его оплат на баланс.', { percent: referral.levels[0] ?? 0 })}
+                : referral.first
+                  ? referral.first.payments === 1
+                    ? t('Пригласите друга и получите {percent}% от его первой оплаты на баланс.', { percent: referral.first.percent })
+                    : t('Пригласите друга и получайте {percent}% от его первых оплат на баланс.', { percent: referral.first.percent })
+                  : t('Пригласите друга и получайте {percent}% от его оплат на баланс.', { percent: referral.levels[0] ?? 0 })}
               {referral.gift?.skip_promo ? ` ${t('Если друг оплатит с промокодом, подарка не будет.')}` : ''}
+              {referral.friend ? ` ${friendBonusText(referral.friend)}` : ''}
             </p>
             <span className="cb-small cb-muted">{t('Ссылка на сайт')}</span>
             <div className="cb-linkrow">

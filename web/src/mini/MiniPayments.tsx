@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { t } from '../lib/i18n';
 import { clientMoney } from '../cabinet/clientMoney';
-import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from '../cabinet/payments';
+import { absoluteUrl, amountText, bonusAmount, bonusKey, bonusPlace, bonusState, bonusTitle, bonusWhen, expired, PAGE, paymentNote, paymentState, paymentWhen, payUntil, purchaseText, type ClientBonus, type ClientPayment, type PaymentsPage } from '../cabinet/payments';
 import { historyRows } from '../cabinet/paymentRows';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal } from './telegram';
@@ -66,12 +66,12 @@ export function MiniPayments() {
                   <span className="mn-payrow-main">
                     <strong>{bonusTitle(bonus.kind)}</strong>
                     <span>
-                      {bonusWhen(bonus)} · {t('на баланс')}
+                      {bonusWhen(bonus)} · {bonusPlace(bonus)}
                     </span>
                   </span>
                   <span className="mn-payrow-side">
                     <strong className="num">{bonusAmount(bonus, money)}</strong>
-                    <span className="mn-tone ink2">{t('Начислено')}</span>
+                    <span className="mn-tone ink2">{bonusState(bonus)}</span>
                   </span>
                 </li>
               );

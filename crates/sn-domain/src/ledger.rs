@@ -54,6 +54,8 @@ pub enum LedgerKind {
     TelegramBonus,
     MainToReferralOut,
     MainToReferralIn,
+    ReferralWelcome,
+    ReferralWelcomeReversal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +66,7 @@ pub enum Direction {
 }
 
 impl LedgerKind {
-    pub const ALL: [LedgerKind; 23] = [
+    pub const ALL: [LedgerKind; 25] = [
         LedgerKind::TopUp,
         LedgerKind::Purchase,
         LedgerKind::AutoRenew,
@@ -88,6 +90,8 @@ impl LedgerKind {
         LedgerKind::TelegramBonus,
         LedgerKind::MainToReferralOut,
         LedgerKind::MainToReferralIn,
+        LedgerKind::ReferralWelcome,
+        LedgerKind::ReferralWelcomeReversal,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -115,6 +119,8 @@ impl LedgerKind {
             LedgerKind::TelegramBonus => "telegram_bonus",
             LedgerKind::MainToReferralOut => "main_to_referral_out",
             LedgerKind::MainToReferralIn => "main_to_referral_in",
+            LedgerKind::ReferralWelcome => "referral_welcome",
+            LedgerKind::ReferralWelcomeReversal => "referral_welcome_reversal",
         }
     }
 
@@ -138,7 +144,8 @@ impl LedgerKind {
             | LedgerKind::EmailBonus
             | LedgerKind::ChannelBonus
             | LedgerKind::TelegramBonus
-            | LedgerKind::MainToReferralIn => Direction::Credit,
+            | LedgerKind::MainToReferralIn
+            | LedgerKind::ReferralWelcome => Direction::Credit,
             LedgerKind::Purchase
             | LedgerKind::AutoRenew
             | LedgerKind::ReferralReversal
@@ -146,7 +153,8 @@ impl LedgerKind {
             | LedgerKind::RefundHold
             | LedgerKind::TopupBonusReversal
             | LedgerKind::ReferralTransferOut
-            | LedgerKind::MainToReferralOut => Direction::Debit,
+            | LedgerKind::MainToReferralOut
+            | LedgerKind::ReferralWelcomeReversal => Direction::Debit,
             LedgerKind::Contest | LedgerKind::Roulette | LedgerKind::AdminAdjust => {
                 Direction::Either
             }
@@ -173,7 +181,9 @@ impl LedgerKind {
             | LedgerKind::EmailBonus
             | LedgerKind::ChannelBonus
             | LedgerKind::TelegramBonus
-            | LedgerKind::MainToReferralOut => matches!(wallet, Wallet::Main),
+            | LedgerKind::MainToReferralOut
+            | LedgerKind::ReferralWelcome
+            | LedgerKind::ReferralWelcomeReversal => matches!(wallet, Wallet::Main),
             LedgerKind::Contest
             | LedgerKind::Roulette
             | LedgerKind::AdminAdjust
@@ -333,6 +343,8 @@ mod tests {
         for (kind, minor) in [
             (LedgerKind::TopupBonus, 25),
             (LedgerKind::TopupBonusReversal, -25),
+            (LedgerKind::ReferralWelcome, 25),
+            (LedgerKind::ReferralWelcomeReversal, -25),
         ] {
             assert!(entry(kind, Wallet::Main, minor).validate().is_ok());
             assert!(entry(kind, Wallet::Main, -minor).validate().is_err());

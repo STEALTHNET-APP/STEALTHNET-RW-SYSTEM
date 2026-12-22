@@ -5,7 +5,7 @@ import { count } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
 import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
-import { botLink, type FriendGift } from '../../lib/referral';
+import { botLink, type FirstPayments, type FriendBonus, type FriendGift } from '../../lib/referral';
 import { useSite } from '../../lib/site';
 import type { Theme } from '../../lib/theme';
 import {
@@ -63,7 +63,7 @@ import { PreviewFrame, StateSegs, ThemeSegs, useSize, useViewportHeight, type Fo
 import '../form.css';
 import './mini-editor.css';
 
-type Meta = { limits: Limits; rules: ImageRules; sections: SectionInfo[]; english: boolean; off: string | null; percent: number; levels: number[]; gift: FriendGift | null };
+type Meta = { limits: Limits; rules: ImageRules; sections: SectionInfo[]; english: boolean; off: string | null; percent: number; levels: number[]; gift: FriendGift | null; first: FirstPayments | null; friend: FriendBonus | null };
 
 const API = '/api/admin/settings/miniapp';
 const CHROME = 182;
@@ -114,7 +114,7 @@ export function SettingsMiniApp() {
   const viewport = useViewportHeight();
   const [saved, setSaved] = useState<MiniConfig | null>(null);
   const [draft, setDraft] = useState<MiniConfig | null>(null);
-  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, sections: [], english: false, off: null, percent: 0, levels: [], gift: null });
+  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, sections: [], english: false, off: null, percent: 0, levels: [], gift: null, first: null, friend: null });
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cssSaved, setCssSaved] = useState<CssTexts<MiniPlace>>({});
   const [cssDraft, setCssDraft] = useState<CssTexts<MiniPlace>>({});
@@ -157,6 +157,8 @@ export function SettingsMiniApp() {
       percent: view.friends_percent ?? 0,
       levels: view.friends_levels ?? [],
       gift: view.friends_gift ?? null,
+      first: view.friends_first ?? null,
+      friend: view.friends_bonus ?? null,
     });
   }, [resetCss]);
 
@@ -528,7 +530,7 @@ export function SettingsMiniApp() {
   const previewScreen: PreviewScreen = friendsScreen ? 'friends' : screen === 'profile' ? 'profile' : 'home';
   const previewHeight = Math.max(400, Math.min(844, viewport - gridTop - CHROME));
   const frame = (height: number, pick: (part: Part) => void) => (
-    <PreviewFrame config={draft} css={previewCss} theme={theme} lang={shownLang} state={state} screen={previewScreen} off={off} percent={meta.percent} levels={meta.levels} gift={meta.gift} focus={focus} height={height} onPick={pick} />
+    <PreviewFrame config={draft} css={previewCss} theme={theme} lang={shownLang} state={state} screen={previewScreen} off={off} percent={meta.percent} levels={meta.levels} gift={meta.gift} first={meta.first} friend={meta.friend} focus={focus} height={height} onPick={pick} />
   );
 
   let status: ReactNode;
