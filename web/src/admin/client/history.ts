@@ -46,6 +46,8 @@ export function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
+const PROVIDER_NAMES: Record<string, string> = { onepayment: '1Payment', cardlink: 'Cardlink' };
+
 export function methodText(provider: string, method: string | null): string {
   const m = (method ?? '').toLowerCase();
   if (provider === 'balance') {
@@ -78,7 +80,7 @@ export function methodText(provider: string, method: string | null): string {
   if (provider === 'cloudpayments' || provider === 'lava' || provider === 'overpay') {
     return 'Карта';
   }
-  return method ?? (provider === 'onepayment' ? '1Payment' : provider);
+  return method ?? PROVIDER_NAMES[provider] ?? provider;
 }
 
 function period(order: OrderBrief): string {

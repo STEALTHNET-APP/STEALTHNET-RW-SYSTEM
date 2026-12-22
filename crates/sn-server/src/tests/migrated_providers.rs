@@ -2,8 +2,8 @@ use super::*;
 use sn_domain::payment::PaymentStatus;
 use sn_payments::PaymentProvider;
 use sn_payments::providers::{
-    AuraPay, Balance, CisPay, KassaAi, MulenPay, ParityPay, PayPalych, aurapay_signature,
-    cispay_signature, kassaai_notice_signature, paritypay_signature, paypalych_signature,
+    AuraPay, Balance, Cardlink, CisPay, KassaAi, MulenPay, ParityPay, PayPalych, aurapay_signature,
+    bill_signature, cispay_signature, kassaai_notice_signature, paritypay_signature,
 };
 use sn_store::InboxOutcome;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -256,7 +256,7 @@ async fn palych_bill(api: &MockServer, bill: &str, public: Uuid, amount: &str) {
 
 fn palych_postback(public: Uuid, sum: &str, bill: &str, token: &str) -> String {
     let order = public.to_string();
-    let sign = paypalych_signature(&[sum, &order], token);
+    let sign = bill_signature(&[sum, &order], token);
     format!(
         "Status=SUCCESS&InvId={order}&Commission=0&CurrencyIn=RUB&OutSum={sum}&TrsId={bill}&AccountNumber=220220%2A%2A%2A%2A%2A%2A7046&SignatureValue={sign}"
     )
@@ -265,6 +265,17 @@ fn palych_postback(public: Uuid, sum: &str, bill: &str, token: &str) -> String {
 #[tokio::test]
 async fn paypalych_счёт_постбэк_повтор_чужая_сумма_возврат_и_журнал() {
     let api = MockServer::start().await;
+    bills_flow(&api, Arc::new(PayPalych::with_api_base(api.uri()))).await;
+}
+
+#[tokio::test]
+async fn cardlink_счёт_постбэк_повтор_чужая_сумма_возврат_и_журнал() {
+    let api = MockServer::start().await;
+    bills_flow(&api, Arc::new(Cardlink::with_api_base(api.uri()))).await;
+}
+
+async fn bills_flow(api: &MockServer, provider: Arc<dyn PaymentProvider>) {
+    let (id, title) = (provider.id(), provider.title());
     Mock::given(method("POST"))
         .and(path("/bill/create"))
         .respond_with(Counter(AtomicI64::new(1), |n, _| {
@@ -274,10 +285,10 @@ async fn paypalych_счёт_постбэк_повтор_чужая_сумма_в
                 "link_page_url": format!("https://pally.info/transfer/Bill{n}")
             }))
         }))
-        .mount(&api)
+        .mount(api)
         .await;
     let Some((h, owner)) = stand(
-        Arc::new(PayPalych::with_api_base(api.uri())),
+        provider,
         json!({"api_token": PALYCH_TOKEN, "shop_id": PALYCH_SHOP}),
     )
     .await
@@ -288,12 +299,13 @@ async fn paypalych_счёт_постбэк_повтор_чужая_сумма_в
     no_secrets(&list, &[PALYCH_TOKEN]);
     let client = h.client(5_093_118_702).await;
     let token = h.client_token(client).await;
-    let first = top_up(&h, &token, "pal24", "500").await;
-    let second = top_up(&h, &token, "pal24", "700").await;
+    let first = top_up(&h, &token, id, "500").await;
+    let second = top_up(&h, &token, id, "700").await;
     assert_eq!(txid_of(&h, first).await.as_deref(), Some("Bill1"));
-    palych_bill(&api, "Bill1", first, "500.00").await;
-    palych_bill(&api, "Bill2", second, "699.00").await;
-    let uri = "/api/webhooks/pay/pal24";
+    palych_bill(api, "Bill1", first, "500.00").await;
+    palych_bill(api, "Bill2", second, "699.00").await;
+    let uri = format!("/api/webhooks/pay/{id}");
+    let uri = uri.as_str();
     let form = "application/x-www-form-urlencoded";
     let (status, _) = notify(
         &h,
@@ -326,9 +338,9 @@ async fn paypalych_счёт_постбэк_повтор_чужая_сумма_в
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "success": true, "id": "R1", "status": "SUCCESS", "amount": "200.00", "currency": "RUB"
         })))
-        .mount(&api)
+        .mount(api)
         .await;
-    let refund_sign = paypalych_signature(&["200.00", "RUB", "Bill1", "Pay1", "R1"], PALYCH_TOKEN);
+    let refund_sign = bill_signature(&["200.00", "RUB", "Bill1", "Pay1", "R1"], PALYCH_TOKEN);
     let refund = format!(
         "Id=R1&Amount=200.00&Currency=RUB&Status=SUCCESS&InvId={first}&BillId=Bill1&PaymentId=Pay1&SignatureValue={refund_sign}"
     );
@@ -346,7 +358,7 @@ async fn paypalych_счёт_постбэк_повтор_чужая_сумма_в
             InboxOutcome::Accepted,
         ]
     );
-    let page = journal_page(&h, &owner, "pal24", "PayPalych").await;
+    let page = journal_page(&h, &owner, id, title).await;
     let shown = page.to_string();
     assert!(!shown.contains("220220******7046"), "{shown}");
     h.db.cleanup().await;

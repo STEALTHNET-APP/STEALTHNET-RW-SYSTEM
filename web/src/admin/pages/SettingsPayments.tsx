@@ -289,9 +289,10 @@ const ACCEPTS: Record<string, string> = {
   payhot: 'СБП, карты, криптовалюта, Apple Pay и Google Pay',
   rivarapay: 'СБП, карты, криптовалюта',
   onepayment: 'СБП, карты, SberPay',
+  cardlink: 'Карты и СБП',
 };
 
-const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'] };
+const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'], cardlink: ['', 'refund', 'chargeback'] };
 
 const OWN_HOOKS: Record<string, string> = {
   heleket: 'Панель передаёт Heleket адрес для уведомлений вместе с каждым счётом, в кабинете Heleket его указывать не нужно.',
@@ -334,6 +335,8 @@ const HOOK_HINTS: Record<string, string> = {
     'В кабинете RivaraPay добавьте этот адрес для вебхуков с событиями payment.paid, payment.canceled, payment.expired и payment.refunded, а секрет этого адреса вставьте в поле «Секрет вебхука». Каждую оплату панель сверяет запросом к API RivaraPay. Возврат из кабинета RivaraPay панель отметит по уведомлению. Уведомления, которые разошлись с часами сервера панели больше чем на 5 минут, отклоняются.',
   onepayment:
     'В кабинете 1Payment это notify_url: «Проекты» → карандаш у проекта. Если уведомление не дойдёт, панель сама спросит 1Payment о платеже. Тестовые оплаты не засчитываются. Возвраты делаются в кабинете 1Payment: панель о них предупредит, а отметить возврат у платежа нужно вручную.',
+  cardlink:
+    'В настройках магазина Cardlink: первый адрес — Result URL, второй — Refund URL, третий — Chargeback URL. Success URL и Fail URL — страницы, куда вернётся покупатель, например ваш сайт или бот. Каждую оплату панель сверяет запросом к API Cardlink. Возвраты через API включает поддержка Cardlink.',
 };
 
 const RETURN_DOMAIN: Record<string, string> = {

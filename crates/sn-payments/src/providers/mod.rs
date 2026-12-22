@@ -1,6 +1,8 @@
 mod antilopay;
 mod aurapay;
 mod balance;
+mod bill_api;
+mod cardlink;
 mod cispay;
 mod cloudpayments;
 mod cryptomus;
@@ -34,6 +36,8 @@ pub use antilopay::{
 };
 pub use aurapay::{AuraPay, signature as aurapay_signature};
 pub use balance::Balance;
+pub use bill_api::signature as bill_signature;
+pub use cardlink::Cardlink;
 pub use cispay::{CisPay, signature as cispay_signature};
 pub use cloudpayments::{CloudPayments, signature as cloudpayments_signature};
 pub use cryptomus::{Cryptomus, signature as cryptomus_signature};
@@ -52,7 +56,7 @@ pub use onepayment::{OnePayment, signature as onepayment_signature};
 pub use overpay::{Overpay, hook_token as overpay_hook_token};
 pub use paritypay::{ParityPay, signature as paritypay_signature};
 pub use payhot::{PayHot, signature as payhot_signature};
-pub use paypalych::{PayPalych, signature as paypalych_signature};
+pub use paypalych::PayPalych;
 pub use platega::Platega;
 pub use rivarapay::{RivaraPay, signature as rivarapay_signature};
 pub use robokassa::{
@@ -105,6 +109,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
         Arc::new(Antilopay::new()),
         Arc::new(RivaraPay::new()),
         Arc::new(OnePayment::new()),
+        Arc::new(Cardlink::new()),
         Arc::new(TelegramStars::with_api_base(telegram_api)),
         Arc::new(Balance),
     ]
@@ -211,6 +216,10 @@ mod tests {
                 ),
                 ("webhook_secret", json!("whsec_k")),
             ]),
+            providers::CARDLINK => config(&[
+                ("api_token", json!("72|abc")),
+                ("shop_id", json!("LXZv3R7Q8B")),
+            ]),
             providers::ONEPAYMENT => config(&[
                 ("partner_id", json!("1234")),
                 ("project_id", json!("5678")),
@@ -282,6 +291,7 @@ mod tests {
                     providers::TRIBUTE,
                     providers::WATA,
                     providers::CISPAY,
+                    providers::CARDLINK,
                     providers::BALANCE,
                 ],
             ),
@@ -313,6 +323,7 @@ mod tests {
                     providers::ANTILOPAY,
                     providers::RIVARAPAY,
                     providers::ONEPAYMENT,
+                    providers::CARDLINK,
                     providers::BALANCE,
                 ],
             ),
@@ -375,6 +386,9 @@ mod tests {
             assert!(registry.is_available(providers::ONEPAYMENT, Currency::Rub));
             assert!(!registry.is_available(providers::ONEPAYMENT, Currency::Usd));
             assert!(registry.accepts_webhooks(providers::ONEPAYMENT));
+            assert!(registry.is_available(providers::CARDLINK, Currency::Rub));
+            assert!(registry.is_available(providers::CARDLINK, Currency::Usd));
+            assert!(registry.accepts_webhooks(providers::CARDLINK));
             assert!(registry.is_available(providers::HOTPAY, Currency::Usd));
             assert!(registry.is_available(providers::HOTPAY, Currency::Rub));
             assert!(registry.accepts_webhooks(providers::HOTPAY));
@@ -416,6 +430,7 @@ mod tests {
             providers::ANTILOPAY,
             providers::RIVARAPAY,
             providers::ONEPAYMENT,
+            providers::CARDLINK,
             providers::HOTPAY,
             providers::PAYHOT,
             providers::STARS,
@@ -478,6 +493,7 @@ mod tests {
                 providers::CISPAY,
                 providers::ANTILOPAY,
                 providers::RIVARAPAY,
+                providers::CARDLINK,
                 providers::STARS
             ]
         );
@@ -511,7 +527,8 @@ mod tests {
                 providers::WATA,
                 providers::FREEKASSA,
                 providers::ROBOKASSA,
-                providers::ANTILOPAY
+                providers::ANTILOPAY,
+                providers::CARDLINK
             ]
         );
     }

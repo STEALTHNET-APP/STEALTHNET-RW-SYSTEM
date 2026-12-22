@@ -1,8 +1,11 @@
 use super::*;
+use crate::error::{PaymentError, PaymentResult};
+use crate::provider::*;
 use crate::test_support::*;
+use crate::util;
 use serde_json::json;
 use sn_domain::ids::PaymentId;
-use sn_domain::payment::{AmountCheck, check_paid_amount};
+use sn_domain::payment::{AmountCheck, NoticeKind, check_paid_amount};
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -476,7 +479,7 @@ async fn ошибки_paypalych_понятны_оператору() {
         (
             403,
             json!({"success": false, "message": "api:error.ip_access_denied"}),
-            PaymentError::Rejected(plain("api:error.ip_access_denied")),
+            PaymentError::Rejected(plain::<Pally>("api:error.ip_access_denied")),
         ),
         (
             403,
