@@ -134,6 +134,7 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
               lang={kit.lang}
               max={labelMax}
               standard={item.std ? kit.text(standard(item.std)) : null}
+              hint={what === 'section' && item.std === 'friends' ? 'Так же называются кнопка в профиле и раздел в кабинете на сайте' : undefined}
               onChange={(label) => set({ ...item, label })}
             />
             {item.std ? null : (
@@ -414,7 +415,7 @@ function FriendsBody({ block, change, kit, percent, gift }: BodyProps<Extract<Pr
           </button>
         </div>
         <span className="cap">
-          {place === 'screen' ? `В профиле кнопка «Друзья», ссылка и ${gift ? 'условия подарка' : 'проценты'} на отдельном экране` : `Ссылка, итоги и ${gift ? 'условия подарка' : 'проценты'} прямо в профиле`}
+          {place === 'screen' ? `В профиле кнопка «Друзья», ссылка и ${gift ? 'условия подарка' : 'проценты'} на отдельном экране. Название кнопки меняется в «Главная → Разделы → Друзья»` : `Ссылка, итоги и ${gift ? 'условия подарка' : 'проценты'} прямо в профиле`}
         </span>
       </div>
       <PhraseField label="Заголовок" value={block.title} lang={kit.lang} max={kit.limits.friends_title} standard={kit.text(FRIENDS_TEXTS.title)} onChange={(title) => change({ ...block, title })} />

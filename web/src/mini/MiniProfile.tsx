@@ -8,7 +8,7 @@ import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { clientMoney } from '../cabinet/clientMoney';
 import { heldBalance, photoUrl } from '../cabinet/model';
 import { subState } from '../cabinet/subs';
-import { audienceOf, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
+import { audienceOf, friendsName, profileBlock, profileButtons, profileOn, SECTION_ICONS, sectionPath, type FriendsBlock, type HelpBlock, type LinksBlock, type ProfileBlock } from './config';
 import { AccountCard } from './MiniAccount';
 import { CARRY_PATH } from './MiniCarryover';
 import { showEntry, STATUS_TEXT, useCarryover } from '../lib/carryover';
@@ -59,6 +59,7 @@ function useMoney(shown: boolean) {
 }
 
 function FriendsButton() {
+  const { config, lang } = useMini();
   const referral = useReferral();
   if (referral === null) {
     return null;
@@ -66,7 +67,7 @@ function FriendsButton() {
   return (
     <Link to={sectionPath('friends')} className="mn-quick-btn press">
       <Icon name={SECTION_ICONS.friends} size={22} />
-      <span className="mn-quick-name">{t('Друзья')}</span>
+      <span className="mn-quick-name">{friendsName(config, lang, t('Друзья'))}</span>
     </Link>
   );
 }

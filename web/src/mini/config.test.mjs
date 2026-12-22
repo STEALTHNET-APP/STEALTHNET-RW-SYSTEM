@@ -4,6 +4,7 @@ import {
   arrangeRows,
   audienceOf,
   currentTab,
+  friendsName,
   friendsPath,
   homeBlock,
   homeOn,
@@ -246,4 +247,16 @@ test('из превью принимаются только известные �
   for (const bad of ['', 'script', '__proto__', null, 5, {}]) {
     assert.ok(!isPart(bad));
   }
+});
+
+test('кнопка «Друзья» называется как строка в «Разделах»', () => {
+  const named = (label, on) => normalizeConfig({ home: [{ kind: 'sections', on, items: [{ std: 'friends', on, label }] }], profile: [{ kind: 'friends', title: { ru: 'Заголовок' } }] });
+  assert.equal(friendsName(standardConfig(), 'ru', 'Друзья'), 'Друзья');
+  assert.equal(friendsName(normalizeConfig(undefined), 'en', 'Friends'), 'Friends');
+  assert.equal(friendsName(named({ ru: 'Пригласить', en: 'Invite' }), 'ru', 'Друзья'), 'Пригласить');
+  assert.equal(friendsName(named({ ru: 'Пригласить', en: 'Invite' }), 'en', 'Friends'), 'Invite');
+  assert.equal(friendsName(named({ ru: 'Пригласить' }), 'en', 'Friends'), 'Friends');
+  assert.equal(friendsName(named({ ru: '   ' }), 'ru', 'Друзья'), 'Друзья');
+  assert.equal(friendsName(named({}), 'ru', 'Друзья'), 'Друзья');
+  assert.equal(friendsName(named({ ru: 'Пригласить' }, false), 'ru', 'Друзья'), 'Пригласить');
 });

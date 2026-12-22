@@ -330,6 +330,11 @@ export function pick(phrase: Phrase | null | undefined, lang: Lang, standard: st
   return own === null || own === undefined ? standard : own;
 }
 
+export function friendsName(config: MiniConfig, lang: Lang, standard: string): string {
+  const row = homeBlock(config, 'sections').items?.find((item) => item.std === 'friends');
+  return pick(row?.label, lang, standard).trim() || standard;
+}
+
 export function withName(text: string, name: string | null): string {
   if (name) {
     return text.split('{name}').join(name);
