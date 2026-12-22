@@ -34,7 +34,7 @@ pub use key::{AppSession, KeyAccess, KeyRequest, Viewer};
 pub use page::{PAGE_RETURN_PATH, PagePayment, PagePlan, PagePlans, PageSubscription};
 pub use payments::{
     AppMethod, AppOption, AppPayment, AppPlan, PaymentCreated, PaymentRequest, PaymentReturn,
-    Plans, ReturnStatus,
+    Plans, ReturnStatus, WithExtraDevices,
 };
 pub use status::{AppStatus, AppSubscription, AppTariff, UserType, VpnProfile};
 

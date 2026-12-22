@@ -57,12 +57,12 @@ struct Page {
     subscription: Subscription,
 }
 
-struct Devices {
-    extra: u32,
-    total: u32,
+pub(super) struct Devices {
+    pub(super) extra: u32,
+    pub(super) total: u32,
 }
 
-fn same_tariff(subscription: &Subscription, offer: &TariffOffer) -> bool {
+pub(super) fn same_tariff(subscription: &Subscription, offer: &TariffOffer) -> bool {
     subscription.kind != SubscriptionKind::Trial && subscription.tariff_id == Some(offer.tariff.id)
 }
 
@@ -205,7 +205,7 @@ impl AppApi<'_> {
         })
     }
 
-    async fn kept_devices(
+    pub(super) async fn kept_devices(
         &self,
         offer: &mut TariffOffer,
         subscription: &Subscription,

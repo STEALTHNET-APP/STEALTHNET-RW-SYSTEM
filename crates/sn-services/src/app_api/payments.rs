@@ -1,3 +1,4 @@
+use super::page::same_tariff;
 use super::status::{AppSubscription, UserType, VpnProfile, limit_of, live};
 use super::{AppApi, AppError, AppResult, RETURN_PATH, Refusal, Viewer, stamp};
 use crate::Actor;
@@ -51,6 +52,15 @@ pub struct AppPlan {
     pub requires_account: bool,
     pub available: bool,
     pub replaces_subscription: bool,
+    pub options: Vec<AppOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with_extra_devices: Option<WithExtraDevices>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WithExtraDevices {
+    pub extra_devices: u32,
+    pub device_limit: Option<u32>,
     pub options: Vec<AppOption>,
 }
 
@@ -343,33 +353,48 @@ impl AppApi<'_> {
         let viewer = viewer.into();
         let client_id = viewer.client_id;
         let guest = self.is_guest(client_id).await?;
-        let offers = self.offers(viewer).await?;
+        let offers = self.sold(viewer).await?;
         let totals = totals(
             offers
                 .iter()
                 .flat_map(|offer| offer.periods.iter().map(|period| period.price)),
         );
         let standing = self.standing(viewer).await?;
+        let mut plans = Vec::with_capacity(offers.len());
+        for offer in offers {
+            let with_extra_devices = match standing.bought_for(viewer, &offer) {
+                Some(subscription) => Some(self.with_extra_devices(&offer, subscription).await?),
+                None => None,
+            };
+            let replaces = standing.replaced_by(offer.category.id);
+            plans.push(AppPlan {
+                with_extra_devices,
+                ..plan(ClientOffer::from(offer), guest, replaces)
+            });
+        }
         Ok(Plans {
             user_type: match (viewer.key, guest) {
                 (Some(_), _) => UserType::Key,
                 (None, true) => UserType::Guest,
                 (None, false) => UserType::Account,
             },
-            plans: offers
-                .into_iter()
-                .map(|offer| {
-                    let replaces = standing.replaced_by(offer.category.id);
-                    plan(offer, guest, replaces)
-                })
-                .collect(),
+            plans,
             payment_methods: self.methods(viewer, &totals).await?,
         })
     }
 
-    async fn offers(&self, viewer: Viewer) -> AppResult<Vec<ClientOffer>> {
-        let offers = self.sold(viewer).await?;
-        Ok(offers.into_iter().map(ClientOffer::from).collect())
+    async fn with_extra_devices(
+        &self,
+        offer: &TariffOffer,
+        subscription: &Subscription,
+    ) -> AppResult<WithExtraDevices> {
+        let mut offer = offer.clone();
+        let devices = self.kept_devices(&mut offer, subscription).await?;
+        Ok(WithExtraDevices {
+            extra_devices: subscription.extra_devices,
+            device_limit: limit_of(devices.total),
+            options: options(&offer.periods),
+        })
     }
 
     pub(super) async fn sold(&self, viewer: Viewer) -> AppResult<Vec<TariffOffer>> {
@@ -408,6 +433,7 @@ impl AppApi<'_> {
                 .filter(|s| s.kind != SubscriptionKind::Trial && live(s, now))
                 .map(|s| s.id)
                 .collect(),
+            kept: kept.to_vec(),
         })
     }
 
@@ -471,18 +497,46 @@ impl AppApi<'_> {
     ) -> AppResult<PaymentCreated> {
         let viewer = viewer.into();
         let picked = self.pick(viewer, request).await?;
-        let subscription_id = match self.services.settings().multi_subscriptions {
-            true => self.main_of(viewer).await?.map(|main| main.id),
-            false => None,
+        let basket = self.basket(viewer, &picked).await?;
+        self.charge(viewer, &picked, basket, address).await
+    }
+
+    pub async fn pay_with_devices(
+        &self,
+        viewer: impl Into<Viewer>,
+        request: &PaymentRequest,
+        address: Option<IpAddr>,
+    ) -> AppResult<PaymentCreated> {
+        let viewer = viewer.into();
+        let mut picked = self.pick(viewer, request).await?;
+        let standing = self.standing(viewer).await?;
+        let basket = match standing.bought_for(viewer, &picked.offer) {
+            Some(subscription) => {
+                let devices = self.kept_devices(&mut picked.offer, subscription).await?;
+                Basket {
+                    subscription_id: Some(subscription.id),
+                    extra_devices: devices.extra,
+                    devices: devices.total,
+                    return_path: RETURN_PATH,
+                    forget_card: false,
+                }
+            }
+            None => self.basket(viewer, &picked).await?,
         };
-        let basket = Basket {
-            subscription_id,
+        self.charge(viewer, &picked, basket, address).await
+    }
+
+    async fn basket(&self, viewer: Viewer, picked: &Picked) -> AppResult<Basket> {
+        Ok(Basket {
+            subscription_id: match self.services.settings().multi_subscriptions {
+                true => self.main_of(viewer).await?.map(|main| main.id),
+                false => None,
+            },
             extra_devices: 0,
             devices: picked.offer.tariff.devices.included,
             return_path: RETURN_PATH,
             forget_card: false,
-        };
-        self.charge(viewer, &picked, basket, address).await
+        })
     }
 
     pub(super) async fn pick(&self, viewer: Viewer, request: &PaymentRequest) -> AppResult<Picked> {
@@ -720,9 +774,20 @@ impl AppApi<'_> {
 pub(super) struct Standing {
     held: Vec<HeldSubscription>,
     paid: Vec<SubscriptionId>,
+    kept: Vec<Subscription>,
 }
 
 impl Standing {
+    fn bought_for(&self, viewer: Viewer, offer: &TariffOffer) -> Option<&Subscription> {
+        let id = match viewer.key {
+            Some(key) => key.subscription_id,
+            None => single_target(&self.held, offer.category.id)?,
+        };
+        self.kept
+            .iter()
+            .find(|s| s.id == id && s.extra_devices > 0 && same_tariff(s, offer))
+    }
+
     pub(super) fn replaced_by(&self, category: CategoryId) -> bool {
         let Some(id) = single_target(&self.held, category) else {
             return false;
@@ -752,17 +817,21 @@ pub(super) fn plan(offer: ClientOffer, guest: bool, replaces: bool) -> AppPlan {
         requires_account: devices != 1,
         available: !guest || devices == 1,
         replaces_subscription: replaces,
-        options: offer
-            .periods
-            .iter()
-            .map(|period| AppOption {
-                id: period.period_id.to_string(),
-                duration_days: period.days,
-                price: price(period.price),
-                price_per_month: (period.days >= MONTHS_PRICE_FROM_DAYS)
-                    .then(|| price(period.per_month)),
-                traffic_limit_bytes: period.traffic_limit_bytes,
-            })
-            .collect(),
+        options: options(&offer.periods),
+        with_extra_devices: None,
     }
+}
+
+fn options(periods: &[PeriodOffer]) -> Vec<AppOption> {
+    periods
+        .iter()
+        .map(|period| AppOption {
+            id: period.period_id.to_string(),
+            duration_days: period.days,
+            price: price(period.price),
+            price_per_month: (period.days >= MONTHS_PRICE_FROM_DAYS)
+                .then(|| price(period.per_month)),
+            traffic_limit_bytes: period.traffic_limit_bytes,
+        })
+        .collect()
 }

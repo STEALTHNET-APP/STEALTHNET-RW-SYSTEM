@@ -242,6 +242,32 @@
 - `price_per_month` есть у сроков от 60 дней.
 - `needs_email: true` — для этого способа нужна почта клиента, её передают в платёж. `min_amount` — способ работает с этой суммы, `null` — с любой.
 
+**Докупленные устройства.** Если клиент докупал устройства на сайте или в боте, у тарифа его подписки есть ещё одно поле — `with_extra_devices`. Это продление вместе с ними:
+
+```json
+{
+  "id": "12",
+  "name": "1 устройство",
+  "device_limit": 1,
+  "options": [
+    { "id": "31", "duration_days": 30, "price": 249, "price_per_month": null }
+  ],
+  "with_extra_devices": {
+    "extra_devices": 2,
+    "device_limit": 3,
+    "options": [
+      { "id": "31", "duration_days": 30, "price": 347, "price_per_month": null }
+    ]
+  }
+}
+```
+
+- `extra_devices` — сколько устройств докуплено, `device_limit` — сколько их всего вместе с тарифом. В `options` те же сроки с теми же `id`, а `price` — цена вместе с докупленными.
+- Чтобы продлить с ними, передайте в платёж `"keep_extra_devices": true`. Без этого поля клиент заплатит обычную цену, но докупленные устройства сохранятся только до конца уже оплаченного срока. Предупредите его или сразу предлагайте цену из `with_extra_devices`.
+- Нет `with_extra_devices` — сохранять нечего. Так у остальных тарифов, у пробной подписки и у клиентов, которые ничего не докупали.
+- Цена может совпасть с обычной: если администратор больше не продаёт доп. устройства, они остаются у клиента без доплаты.
+- Докупить новые устройства через эти методы нельзя.
+
 ## Оплата
 
 `POST /payments`
@@ -252,6 +278,7 @@
 | `price_option_id` | да | `plans[].options[].id` |
 | `method` | да | `payment_methods[].id` |
 | `email` | если `needs_email` | Почта для чека |
+| `keep_extra_devices` | нет | `true` — продлить вместе с [докупленными устройствами](#тарифы) по цене из `with_extra_devices`. Если сохранять нечего, поле ничего не меняет |
 
 ```json
 { "tariff_id": "12", "price_option_id": "31", "method": "yookassa:sbp" }
@@ -288,7 +315,8 @@
 | 400 | `payment_method_unavailable` | Способ оплаты недоступен |
 | 400 | `tariff_blocked` | Администратор закрыл этот тариф клиенту. Причина — в `message` |
 | 400 | `email_required`, `email_invalid` | Для этого способа нужна почта |
-| 403 | `account_required` | Гость выбрал тариф не на одно устройство |
+| 400 | `renewal_devices` | Передан `keep_extra_devices`, а у подписки включено автопродление в платёжной системе. Сначала его нужно отключить на сайте или в боте, текст для клиента — в `message` |
+| 403 | `account_required` | Гость выбрал тариф не на одно устройство или продлевает вместе с докупленными |
 | 404 | `plan_not_found` | Тариф не найден или снят с продажи |
 | 409 | `plan_not_for_subscription` | Эту подписку нельзя продлить по этому тарифу: так решил владелец. Загрузите `GET /plans` ещё раз, там только подходящие тарифы |
 | 502 | `payment_provider_error` | Платёжная система не создала счёт |
@@ -569,6 +597,7 @@ handle_path /panel-api/* {
 | `method_not_allowed` | 405 | Ошибка в приложении |
 | `plan_option_not_found`, `payment_method_unavailable` | 400 | Обновить тарифы |
 | `tariff_blocked` | 400 | Показать `message` и остальные тарифы |
+| `renewal_devices` | 400 | Показать `message` |
 | `email_required`, `email_invalid`, `email_rejected`, `password_invalid` | 400 | Показать `message` у поля |
 | `code_invalid`, `code_attempts`, `code_login_only` | 400 | Показать `message` у поля с кодом |
 | `email_taken`, `already_account` | 409 | Открыть вход по почте |

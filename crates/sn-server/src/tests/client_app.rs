@@ -3,6 +3,7 @@ use super::*;
 use sn_domain::SubscriptionId;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::TrialSettings;
+use sn_domain::tariff::ExtraDevices;
 use sn_services::settings::ModuleConfigUpdate;
 
 const DEVICE: &str = "a1b2c3d4e5f60718";
@@ -1031,5 +1032,187 @@ async fn после_оплаты_на_странице_подписки_клие
     let reply = call(Method::GET, "/payment-return").send(&h).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(reply.text.contains("Вернитесь в приложение"));
+    h.db.cleanup().await;
+}
+
+async fn cashier(h: &Http) {
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        conn.settings()
+            .set(keys::PUBLIC_URL, &json!("https://panel.example.com"), None)
+            .await
+            .unwrap();
+    }
+    let owner = h.owner().await;
+    let robokassa = json!({ "enabled": true, "config": {
+        "merchant_login": "app-devices",
+        "password1": "first-password",
+        "password2": "second-password"
+    }});
+    for (path, body) in [
+        ("/api/admin/settings/core", json!({ "currency": "RUB" })),
+        ("/api/admin/payments/providers/robokassa", robokassa),
+    ] {
+        let (status, body) = h.write(Method::PUT, path, &owner, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    h.services()
+        .modules()
+        .set_enabled(h.services().store(), ModuleId::Options, true, None)
+        .await
+        .unwrap();
+    h.services().reload().await.unwrap();
+    h.services().set_remna(Some(h.remna.clone()));
+}
+
+async fn one_device(h: &Http) -> Tariff {
+    let rub = |minor| CurrencyPrices {
+        usd: None,
+        rub: Some(minor),
+    };
+    let mut tx = h.services().store().begin().await.unwrap();
+    let category = tx
+        .tariffs()
+        .create_category(&NewCategory {
+            name: "Основные".into(),
+            sort: 0,
+            visible: true,
+        })
+        .await
+        .unwrap();
+    let tariff = tx
+        .tariffs()
+        .create(&NewTariff {
+            traffic_addon: None,
+            category_id: category.id,
+            name: "1 устройство".into(),
+            description: None,
+            on_sale: true,
+            sort: 0,
+            devices: DevicePolicy {
+                included: 1,
+                extra: Some(ExtraDevices {
+                    max: 5,
+                    monthly: rub(4_900),
+                    monthly_stars: None,
+                    offer_new: true,
+                }),
+            },
+            traffic: TrafficPolicy::UNLIMITED,
+            squads: vec![squad()],
+            external_squad: None,
+            periods: vec![NewPeriod {
+                id: None,
+                traffic_limit_bytes: None,
+                days: 30,
+                prices: rub(24_900),
+                stars: None,
+                sort: 0,
+                active: true,
+            }],
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    tariff
+}
+
+#[tokio::test]
+async fn продление_с_докупленными_устройствами_через_http() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    cashier(&h).await;
+    configure(&h, json!({ "key_login": true })).await;
+    let tariff = one_device(&h).await;
+    let client = h.client(7_900).await;
+    let user = held(&h, client, start() + chrono::Duration::days(9)).await;
+    let bought = async |extra: i32| {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE subscriptions SET tariff_id = $1, extra_devices = $2 WHERE short_uuid = $3",
+        )
+        .bind(tariff.id.0)
+        .bind(extra)
+        .bind(&user.short_uuid)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    };
+    bought(0).await;
+    let reply = call(Method::POST, "/key/login")
+        .body(json!({ "key": user.short_uuid }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let token = reply.json()["auth_token"].as_str().unwrap().to_string();
+    let plans = async || {
+        let reply = call(Method::GET, "/plans").token(&token).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        reply.json()
+    };
+    let before = plans().await;
+    assert!(before["plans"][0].get("with_extra_devices").is_none());
+
+    bought(2).await;
+    let mut after = plans().await;
+    let option = tariff.periods[0].id.to_string();
+    let block = after["plans"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("with_extra_devices");
+    assert_eq!(
+        block,
+        Some(json!({
+            "extra_devices": 2,
+            "device_limit": 3,
+            "options": [
+                { "id": option, "duration_days": 30, "price": 347, "price_per_month": null }
+            ]
+        }))
+    );
+    assert_eq!(after, before, "прежние поля не изменились");
+    assert_eq!(after["plans"][0]["options"][0]["price"], 249);
+
+    let order = |extra: Value| {
+        let mut body = json!({
+            "tariff_id": tariff.id.0,
+            "price_option_id": option,
+            "method": after["payment_methods"][0]["id"]
+        });
+        let fields = extra.as_object().unwrap().clone();
+        body.as_object_mut().unwrap().extend(fields);
+        body
+    };
+    for (path, extra, amount, devices) in [
+        ("/payments", json!({}), 249, 1),
+        ("/payments", json!({ "keep_extra_devices": null }), 249, 1),
+        ("/payments", json!({ "keep_extra_devices": false }), 249, 1),
+        ("/payments", json!({ "keep_extra_devices": true }), 347, 3),
+        (
+            "/payments/create",
+            json!({ "keepExtraDevices": true }),
+            347,
+            3,
+        ),
+    ] {
+        let reply = call(Method::POST, path)
+            .token(&token)
+            .body(order(extra.clone()))
+            .send(&h)
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{extra}: {}", reply.text);
+        let created = reply.json();
+        assert_eq!(created["amount"], json!(amount), "{extra}");
+        assert_eq!(created["device_limit"], json!(devices), "{extra}");
+        assert_eq!(created["status"], "pending");
+    }
+    for wrong in [json!("true"), json!(1), json!({})] {
+        let reply = call(Method::POST, "/payments")
+            .token(&token)
+            .body(order(json!({ "keep_extra_devices": wrong })))
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (400, "invalid_request".into()));
+    }
     h.db.cleanup().await;
 }

@@ -420,6 +420,8 @@ struct PayBody {
     method: Option<String>,
     #[serde(deserialize_with = "text")]
     email: Option<String>,
+    #[serde(alias = "keepExtraDevices")]
+    keep_extra_devices: Option<bool>,
 }
 
 async fn pay(
@@ -435,14 +437,19 @@ async fn pay(
         email: given(body.email),
     };
     let address = meta.ip.as_deref().and_then(|ip| ip.parse().ok());
-    let created = state
+    let services = state
         .services
         .for_client_session(&client.0.principal)
         .await
-        .map_err(AppError::from)?
-        .app_api()
-        .pay(client.0.viewer(), &request, address)
-        .await?;
+        .map_err(AppError::from)?;
+    let app = services.app_api();
+    let created = match body.keep_extra_devices {
+        Some(true) => {
+            app.pay_with_devices(client.0.viewer(), &request, address)
+                .await?
+        }
+        _ => app.pay(client.0.viewer(), &request, address).await?,
+    };
     Ok(answer(StatusCode::CREATED, fields(&created)))
 }
 
