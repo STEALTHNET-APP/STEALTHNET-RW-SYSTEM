@@ -12,6 +12,7 @@ import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { RemoveDevice } from '../cabinet/RemoveDevice';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
@@ -312,8 +313,9 @@ export function MiniAddons() {
             {q && methods.length === 0 ? <p className="mn-muted small">{t('В мини-приложении оплатить сейчас нельзя. Докупить можно в боте или в кабинете на сайте.')}</p> : null}
             <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-chips">
               {methods.map((m) => (
-                <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
-                  {m.title}
+                <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip mn-pay-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
+                  <PayIcon of={m} currency={site.currency} />
+                  <span className="mn-chip-name">{m.title}</span>
                 </button>
               ))}
             </div>

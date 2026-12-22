@@ -8,6 +8,7 @@ import { bonusMark, bonusText, finished, limitsText, parseAmount, wireAmount, ty
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from '../cabinet/topupChoice';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 
@@ -248,8 +249,9 @@ export function MiniTopUp() {
           ) : null}
           <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-chips">
             {methods.map((m) => (
-              <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" onClick={() => setMethod(methodKey(m))}>
-                {m.title}
+              <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip mn-pay-chip press" onClick={() => setMethod(methodKey(m))}>
+                <PayIcon of={m} currency={site.currency} />
+                <span className="mn-chip-name">{m.title}</span>
                 {bonusMark(m, inRange ? amount : null, money) ? ` ${bonusMark(m, inRange ? amount : null, money)}` : null}
               </button>
             ))}

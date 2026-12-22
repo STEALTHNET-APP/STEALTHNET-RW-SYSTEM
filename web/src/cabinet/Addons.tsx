@@ -14,6 +14,7 @@ import { SubSwitch, useSubs } from './SubSwitch';
 import { subName } from './subs';
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import type { PayState } from '../lib/payWatch';
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -410,6 +411,7 @@ export function AddonsPage() {
                       onClick={() => !off && setMethod(methodKey(m))}
                     >
                       <span className="cb-radio" aria-hidden="true" />
+                      <PayIcon of={m} currency={site.currency} />
                       <span className="cb-method-text">
                         <strong>{m.title}</strong>
                         {hint ? <span>{hint}</span> : null}

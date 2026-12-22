@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { defaultPeriod } from '../lib/offers';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { clientMoney, paymentHint } from './clientMoney';
@@ -563,6 +564,7 @@ export function GiftsPage() {
                           onClick={() => !off && setMethod(methodKey(m))}
                         >
                           <span className="cb-radio" aria-hidden="true" />
+                          <PayIcon of={m} currency={site.currency} />
                           <span className="cb-method-text">
                             <strong>{m.title}</strong>
                             <span>{hint}</span>

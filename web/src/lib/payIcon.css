@@ -1,0 +1,18 @@
+.pay-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.pay-icon svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.cb-method.off .pay-icon,
+.mn-method:disabled .pay-icon {
+  opacity: 0.45;
+}

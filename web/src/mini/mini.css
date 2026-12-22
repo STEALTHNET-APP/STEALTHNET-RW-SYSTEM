@@ -1371,6 +1371,21 @@ button.mn-tab {
   cursor: pointer;
 }
 
+.mn-pay-chip {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 12px;
+}
+
+.mn-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mn-chip[aria-checked='true'] {
   background: var(--ink);
   color: var(--bg);

@@ -10,6 +10,7 @@ import { CancelPaymentButton, CancelPaymentError, useCancelPayment } from './Can
 import { heldBalance } from './model';
 import { bonusMark, bonusText, finished, limitsText, parseAmount, topUpBonus, wireAmount, type PaymentProgress, type TopUpOptions } from './payments';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from './topupChoice';
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -334,6 +335,7 @@ export function TopUpPage() {
               {methods.map((m) => (
                 <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="cb-method" onClick={() => setMethod(methodKey(m))}>
                   <span className="cb-radio" aria-hidden="true" />
+                  <PayIcon of={m} currency={site.currency} />
                   <span className="cb-method-text">
                     <strong>{m.title}</strong>
                     {m.hint ? <span>{m.hint}</span> : null}

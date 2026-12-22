@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import { api } from '../lib/api';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { defaultPeriod } from '../lib/offers';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { planWithTerm } from '../lib/planTerm';
@@ -478,8 +479,9 @@ export function MiniGifts() {
             {q && methods.length === 0 ? <p className="mn-muted small">{t('В мини-приложении оплатить сейчас нельзя. Подарок можно купить в боте или в кабинете на сайте.')}</p> : null}
             <div role="radiogroup" aria-label={t('Способ оплаты')} className="mn-chips">
               {methods.map((m) => (
-                <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
-                  {m.title}
+                <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-chip mn-pay-chip press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
+                  <PayIcon of={m} currency={site.currency} />
+                  <span className="mn-chip-name">{m.title}</span>
                 </button>
               ))}
             </div>

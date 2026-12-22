@@ -21,6 +21,7 @@ import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, re
 import { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } from './renewPlans';
 import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import type { PayState } from '../lib/payWatch';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { usePaymentConsent } from './Consent';
@@ -709,6 +710,7 @@ export function Pay() {
                       onClick={() => !off && setMethod(methodKey(m))}
                     >
                       <span className="cb-radio" aria-hidden="true" />
+                      <PayIcon of={m} currency={site.currency} />
                       <span className="cb-method-text">
                         <strong>{m.title}</strong>
                         <span>{hint}</span>

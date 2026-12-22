@@ -15,6 +15,7 @@ import { MiniAsk, MiniWhich } from './MiniWays';
 import { inStars, planTotal } from './planPrices';
 import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
+import { PayIcon } from '../lib/PayIcon';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
@@ -488,6 +489,7 @@ export function MiniPlans() {
                 return (
                   <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-term mn-method press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
                     <span className="mn-dot" aria-hidden="true" />
+                    <PayIcon of={m} currency={site.currency} />
                     <span className="mn-term-text">
                       <strong className="mn-method-name">{m.title}</strong>
                       {hint ? <span className="mn-term-sub">{hint}</span> : null}
