@@ -15,6 +15,7 @@ import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import type { Site } from '../lib/types';
+import { siteFriendsName } from '../mini/config';
 import { clientMoney } from './clientMoney';
 import { AddonsPage } from './Addons';
 import { ConsentGate } from './Consent';
@@ -270,7 +271,16 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
   );
 }
 
-type Tab = { key: string; label: string; to: string; icon: IconName };
+type Tab = { key: string; label: string; name?: string; to: string; icon: IconName };
+
+export function useFriendsName(): string {
+  const { site, lang } = useCabinet();
+  return siteFriendsName(site, lang, t('Друзья'));
+}
+
+function tabName(tab: Tab): string {
+  return tab.name ?? t(tab.label);
+}
 
 const TABS: Tab[] = [
   { key: 'sub', label: msg('Подписка'), to: '/cabinet', icon: 'zap' },
@@ -338,7 +348,8 @@ function useTabs() {
   const help = supportScreen(site) || supportLink(site) !== null;
   const shown: Record<string, boolean> = { friends: referral === true, gifts: gifts === true, roulette: roulette === true, help };
   const own = useExtButtons().map((item): Tab => ({ key: `m/${item.module}`, label: item.button, to: extPath('/cabinet', item.module), icon: extIcon(item.icon) }));
-  const tabs = TABS.filter((t) => shown[t.key] ?? true);
+  const friends = useFriendsName();
+  const tabs = TABS.filter((t) => shown[t.key] ?? true).map((tab) => (tab.key === 'friends' ? { ...tab, name: friends } : tab));
   const at = tabs.findIndex((t) => t.key === 'help');
   return at < 0 ? [...tabs, ...own] : [...tabs.slice(0, at), ...own, ...tabs.slice(at)];
 }
@@ -358,7 +369,7 @@ function AnswerDot({ tab, answered }: { tab: Tab; answered: number }) {
 function TabLabel({ tab, answered }: { tab: Tab; answered: number }) {
   return (
     <>
-      {t(tab.label)}
+      <span className="cb-tab-name">{tabName(tab)}</span>
       <AnswerDot tab={tab} answered={answered} />
     </>
   );
@@ -574,7 +585,7 @@ function SideHeader() {
         {tabs.map((item) => (
           <Link key={item.key} to={item.to} className="cb-tab hov" aria-current={tab === item.key ? 'page' : undefined}>
             <Icon name={item.icon} size={22} />
-            <span className="cb-side-name">{t(item.label)}</span>
+            <span className="cb-side-name">{tabName(item)}</span>
             <AnswerDot tab={item} answered={answered} />
           </Link>
         ))}

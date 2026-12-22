@@ -5,7 +5,7 @@ import { t } from '../lib/i18n';
 import type { Sheet } from '../lib/qrFiles';
 import { giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { clientMoney } from './clientMoney';
-import { Card, useCabinet } from './CabinetApp';
+import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { ReferralQr } from './ReferralQr';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
@@ -194,6 +194,7 @@ function MoneyCard({ balance, methods, canWithdraw, onDone }: { balance: Money; 
 
 export function FriendsPage() {
   const { site, me, reload } = useCabinet();
+  const title = useFriendsName();
   const money = clientMoney(site);
   const [data, setData] = useState<Referral | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -246,14 +247,14 @@ export function FriendsPage() {
     return (
       <div className="cb-history">
         <header className="cb-pay-head">
-          <h1 className="cb-title">{t('Друзья')}</h1>
+          <h1 className="cb-title">{title}</h1>
         </header>
         {error ? (
           <p className="cb-error" role="alert">
             {error}
           </p>
         ) : (
-          <Card label={t('Друзья')}>
+          <Card label={title}>
             <p className="cb-ink2">{t('Программа приглашений сейчас не работает.')}</p>
           </Card>
         )}
@@ -290,7 +291,7 @@ export function FriendsPage() {
   return (
     <div className="cb-history">
       <header className="cb-pay-head">
-        <h1 className="cb-title">{t('Друзья')}</h1>
+        <h1 className="cb-title">{title}</h1>
         {rows.length || gift ? null : <p className="cb-lead muted">{t('Пригласите друга по своей ссылке.')}</p>}
       </header>
       {error ? (

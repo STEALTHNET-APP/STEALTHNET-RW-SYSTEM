@@ -107,6 +107,17 @@
   padding: 0 8px;
 }
 
+.cb-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cb-tab .cb-tab-name {
+  max-width: 180px;
+}
+
 .cb-tab[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--ink);

@@ -13,7 +13,7 @@ import { giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
 import { clientMoney } from './clientMoney';
 import { autoRenewOf } from './autorenew';
-import { Card, useCabinet } from './CabinetApp';
+import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
 import { ChannelBonusBlock } from './ChannelBonus';
@@ -31,6 +31,7 @@ function failText(err: unknown, fallback: string): string {
 
 export function SubscriptionPage() {
   const { me, site, phone, theme } = useCabinet();
+  const friendsTitle = useFriendsName();
   const money = clientMoney(site);
   const location = useLocation();
   const navigate = useNavigate();
@@ -712,9 +713,9 @@ export function SubscriptionPage() {
           </Card>
         ) : null}
         {referral ? (
-          <Card id="friends" className="cb-friends" label={t('Друзья')}>
+          <Card id="friends" className="cb-friends" label={friendsTitle}>
             <div className="cb-row">
-              <h2 className="cb-h2">{t('Друзья')}</h2>
+              <h2 className="cb-h2">{friendsTitle}</h2>
               <Link to="/cabinet/friends" className="cb-accent-link cb-small">
                 {t('Подробнее')}
               </Link>

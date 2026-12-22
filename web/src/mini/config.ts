@@ -335,6 +335,10 @@ export function friendsName(config: MiniConfig, lang: Lang, standard: string): s
   return pick(row?.label, lang, standard).trim() || standard;
 }
 
+export function siteFriendsName(site: { miniapp?: unknown }, lang: Lang, standard: string): string {
+  return friendsName(normalizeConfig(site.miniapp), lang, standard);
+}
+
 export function withName(text: string, name: string | null): string {
   if (name) {
     return text.split('{name}').join(name);

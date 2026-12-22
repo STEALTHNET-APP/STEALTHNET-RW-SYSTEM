@@ -20,6 +20,7 @@ import {
   profileButtons,
   profileOn,
   say,
+  siteFriendsName,
   shownTo,
   standardConfig,
   withName,
@@ -259,4 +260,12 @@ test('кнопка «Друзья» называется как строка в 
   assert.equal(friendsName(named({ ru: '   ' }), 'ru', 'Друзья'), 'Друзья');
   assert.equal(friendsName(named({}), 'ru', 'Друзья'), 'Друзья');
   assert.equal(friendsName(named({ ru: 'Пригласить' }, false), 'ru', 'Друзья'), 'Пригласить');
+});
+
+test('кабинет берёт то же название «Друзей» из настроек мини-приложения', () => {
+  const miniapp = { home: [{ kind: 'sections', on: false, items: [{ std: 'friends', label: { ru: 'Пригласить', en: 'Invite' } }] }] };
+  assert.equal(siteFriendsName({ miniapp }, 'ru', 'Друзья'), 'Пригласить');
+  assert.equal(siteFriendsName({ miniapp }, 'en', 'Friends'), 'Invite');
+  assert.equal(siteFriendsName({ miniapp: null }, 'ru', 'Друзья'), 'Друзья');
+  assert.equal(siteFriendsName({}, 'en', 'Friends'), 'Friends');
 });
