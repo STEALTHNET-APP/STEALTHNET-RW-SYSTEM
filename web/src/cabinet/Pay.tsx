@@ -27,6 +27,7 @@ import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flat
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
+import { usePlainPay } from '../lib/themeStyles';
 
 const PAYMENT_KEY = 'sn.cabinet.payment';
 
@@ -88,6 +89,7 @@ function Waiting({ wait, bill, state }: { wait: PayWait; bill: PaymentProgress; 
 }
 
 export function Pay() {
+  usePlainPay();
   const { me, site } = useCabinet();
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);

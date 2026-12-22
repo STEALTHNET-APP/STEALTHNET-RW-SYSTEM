@@ -10,6 +10,7 @@ import './themes.css';
 
 const API = '/api/admin/settings/theme';
 const SAMPLE = `${API}/sample`;
+const PRESENT = `${API}/present`;
 
 function quoted(name: string): string {
   return `«${name}»`;
@@ -36,7 +37,7 @@ function Rejected({ rejection }: { rejection: Rejection }) {
           <li key={index}>
             {problem.file ? <code>{problem.file}</code> : null}
             {problem.file && problem.place ? ', ' : null}
-            {problem.place ? <code>{problem.place}</code> : null}
+            {problem.place?.startsWith('строка') ? problem.place : problem.place ? <code>{problem.place}</code> : null}
             {problem.file || problem.place ? ': ' : null}
             {problem.text}
           </li>
@@ -132,12 +133,17 @@ export function ThemeCard({ clientTheme }: { clientTheme: Theme | null }) {
   ) : null;
 
   let title = 'Тема сервиса';
-  let sub = view ? 'Стоит стандартная. Своя тема сразу меняет цвета, скругления, шрифт и логотип на всех экранах' : 'Загружаем…';
+  let sub = view ? 'Стоит стандартная. Своя тема сразу меняет цвета, шрифт, логотип, стили и картинки на всех экранах' : 'Загружаем…';
   let foot: ReactNode = (
     <div className="th-foot">
       {pick}
       {restore}
       <span className="th-grow" />
+      {view && !view.current ? (
+        <a className="th-quiet" href={PRESENT} download="theme.zip">
+          Скачать нынешнее
+        </a>
+      ) : null}
       <a className="th-quiet" href={SAMPLE} download="theme-sample.zip">
         Скачать образец
       </a>
@@ -238,6 +244,7 @@ export function ThemeCard({ clientTheme }: { clientTheme: Theme | null }) {
         </div>
         {view && sources && (draft || current) ? <Screens view={view} fresh={fresh} theme={theme} phone={phone} sources={sources} /> : null}
         {draft && sources && hasOwnCss(sources) ? <p className="muted">Ваш CSS останется и ляжет поверх темы</p> : null}
+        {(draft ?? current)?.styled ? <p className="muted">На оплате стили темы не действуют: там только её цвета, скругления и логотип</p> : null}
         {foot}
         {rejection ? <Rejected rejection={rejection} /> : null}
         {error ? (

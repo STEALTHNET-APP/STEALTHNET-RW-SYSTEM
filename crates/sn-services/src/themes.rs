@@ -9,16 +9,17 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sn_domain::css::{ArchiveCss, check_archive};
 use sn_domain::ids::AdminId;
 use sn_domain::own_site::{self, SkipReason};
 use sn_domain::settings::keys;
 use sn_domain::theme::{
-    self, ARCHIVE_MAX_BYTES, AppliedTheme, FILES, FILES_MAX, FileRole, MANIFEST,
-    MANIFEST_MAX_BYTES, PROBLEMS_SHOWN, Problem, Scope, StoredFile, StoredTheme, TAG_LEN, Themes,
-    UNPACKED_MAX_BYTES,
+    self, ARCHIVE_MAX_BYTES, AppliedTheme, COMMON_STYLE, FILES, FILES_MAX, FileRole, MANIFEST,
+    MANIFEST_MAX_BYTES, PROBLEMS_SHOWN, Problem, STYLE_MAX_BYTES, Scope, Screen, StoredFile,
+    StoredTheme, TAG_LEN, Themes, UNPACKED_MAX_BYTES,
 };
 use sn_store::{Db, ThemeFile, Tx};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 use std::sync::Arc;
 use zip::ZipArchive;
@@ -27,6 +28,7 @@ use zip::write::SimpleFileOptions;
 const MEGABYTE: u64 = 1024 * 1024;
 const JSON_TYPE: &str = "application/json";
 const FONT_TYPE: &str = "font/woff2";
+const CSS_TYPE: &str = "text/css; charset=utf-8";
 const SAMPLE: [(&str, &[u8]); 2] = [
     (MANIFEST, include_bytes!("theme_sample/theme.json")),
     ("README.txt", include_bytes!("theme_sample/README.txt")),
@@ -46,6 +48,7 @@ pub struct ThemeView {
     pub uploaded_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo_url: Option<String>,
+    pub styled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -102,6 +105,7 @@ impl From<&StoredTheme> for ThemeView {
             archive: theme.archive.clone(),
             uploaded_at: theme.uploaded_at,
             logo_url: theme.logo_url(),
+            styled: theme.styled(),
         }
     }
 }
@@ -215,7 +219,7 @@ fn unpack(archive: &[u8]) -> Result<Unpacked, Vec<Problem>> {
         } else if theme::role(&entry.path) == FileRole::Foreign {
             problems.push(Problem::file(
                 shown(&entry.path),
-                "такие файлы в теме не принимаются. Подходят theme.json, шрифт WOFF2 и логотип PNG, JPEG или WebP",
+                theme::refusal(&entry.path),
             ));
         }
     }
@@ -231,22 +235,34 @@ fn unpack(archive: &[u8]) -> Result<Unpacked, Vec<Problem>> {
             return Err(problems);
         }
     };
-    let spec = match theme::parse(&raw) {
-        Ok(spec) => spec,
+    let mut left = UNPACKED_MAX_BYTES;
+    let sheets = read_styles(&mut zip, &entries, &mut left, &mut problems);
+    let styled = !sheets.is_empty() || !problems.is_empty();
+    let spec = match theme::parse(&raw, styled) {
+        Ok(spec) => Some(spec),
         Err(found) => {
             problems.extend(found);
-            return Err(problems);
+            None
         }
     };
     let mut files = vec![stored(MANIFEST, JSON_TYPE, raw)];
-    let mut left = UNPACKED_MAX_BYTES;
-    for path in spec.files() {
+    let logo = spec.as_ref().and_then(|spec| spec.logo.as_deref());
+    let mut wanted: BTreeMap<&str, (&str, Option<u32>)> = BTreeMap::new();
+    for path in spec.iter().flat_map(theme::ThemeSpec::files) {
+        wanted.insert(path, (MANIFEST, None));
+    }
+    for (name, sheet) in &sheets {
+        for (path, line) in sheet.css.files() {
+            if entries.iter().all(|entry| entry.path != path) {
+                problems.push(lost(name, Some(line), path));
+            } else {
+                wanted.entry(path).or_insert((*name, Some(line)));
+            }
+        }
+    }
+    for (path, (from, line)) in wanted {
         let Some(entry) = entries.iter().find(|entry| entry.path == path) else {
-            problems.push(Problem {
-                file: MANIFEST.to_string(),
-                place: None,
-                text: format!("в архиве нет файла {}", shown(path)),
-            });
+            problems.push(lost(from, line, path));
             continue;
         };
         let bytes = match read_entry(&mut zip, entry, &mut left) {
@@ -256,21 +272,132 @@ fn unpack(archive: &[u8]) -> Result<Unpacked, Vec<Problem>> {
                 continue;
             }
         };
-        let kind = if theme::role(path) == FileRole::Font {
-            theme::check_font(&bytes).map(|()| FONT_TYPE)
-        } else {
-            theme::check_logo(&bytes).map(|kind| kind.content_type())
-        };
-        match kind {
-            Ok(content_type) => files.push(stored(path, content_type, bytes)),
+        match checked(path, bytes, logo == Some(path)) {
+            Ok(file) => files.push(file),
             Err(text) => problems.push(Problem::file(shown(path), text)),
         }
     }
-    if problems.is_empty() {
-        Ok(Unpacked { spec, files })
-    } else {
-        Err(problems)
+    match spec {
+        Some(spec) if problems.is_empty() => {
+            let built = built(&sheets, &files);
+            files.extend(
+                sheets
+                    .into_iter()
+                    .map(|(name, sheet)| stored(name, CSS_TYPE, sheet.raw)),
+            );
+            files.extend(built);
+            Ok(Unpacked { spec, files })
+        }
+        _ => Err(problems),
     }
+}
+
+struct Sheet {
+    raw: Vec<u8>,
+    css: ArchiveCss,
+}
+
+type Sheets = BTreeMap<&'static str, Sheet>;
+
+fn lost(file: &str, line: Option<u32>, path: &str) -> Problem {
+    Problem {
+        file: file.to_string(),
+        place: line.map(|line| format!("строка {line}")),
+        text: format!("в архиве нет файла {}", shown(path)),
+    }
+}
+
+fn read_styles(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    entries: &[Entry],
+    left: &mut u64,
+    problems: &mut Vec<Problem>,
+) -> Sheets {
+    let mut sheets = Sheets::new();
+    let names = std::iter::once(COMMON_STYLE).chain(Screen::ALL.map(Screen::style));
+    for name in names {
+        let Some(entry) = entries.iter().find(|entry| entry.path == name) else {
+            continue;
+        };
+        if entry.size > STYLE_MAX_BYTES {
+            problems.push(Problem::file(
+                name,
+                format!("стиль больше {} КБ", STYLE_MAX_BYTES / 1024),
+            ));
+            continue;
+        }
+        let raw = match read_entry(zip, entry, left) {
+            Ok(raw) => raw,
+            Err(problem) => {
+                problems.push(problem);
+                continue;
+            }
+        };
+        let Ok(text) = std::str::from_utf8(&raw) else {
+            problems.push(Problem::file(name, "сохраните файл в кодировке UTF-8"));
+            continue;
+        };
+        match check_archive(text) {
+            Ok(css) if css.is_empty() => {}
+            Ok(css) => {
+                sheets.insert(name, Sheet { raw, css });
+            }
+            Err(errors) => problems.extend(errors.into_iter().map(|error| Problem {
+                file: name.to_string(),
+                place: error.line.map(|line| format!("строка {line}")),
+                text: error.reason,
+            })),
+        }
+    }
+    sheets
+}
+
+fn checked(path: &str, bytes: Vec<u8>, logo: bool) -> Result<ThemeFile, String> {
+    match theme::role(path) {
+        FileRole::Font => {
+            theme::check_font(&bytes)?;
+            Ok(stored(path, FONT_TYPE, bytes))
+        }
+        FileRole::Image if logo => {
+            let kind = theme::check_logo(&bytes)?;
+            Ok(stored(path, kind.content_type(), bytes))
+        }
+        FileRole::Image => {
+            let (kind, safe) = theme::check_image(&bytes)?;
+            Ok(stored(path, kind.content_type(), safe.into_owned()))
+        }
+        _ => Err("в стилях можно указать только картинку или шрифт WOFF2".to_string()),
+    }
+}
+
+fn built(sheets: &Sheets, files: &[ThemeFile]) -> Vec<ThemeFile> {
+    let url = |path: &str| {
+        let file = files.iter().find(|file| file.path == path)?;
+        public(file).map(|file| file.url())
+    };
+    Screen::ALL
+        .into_iter()
+        .filter_map(|screen| {
+            let text: String = [COMMON_STYLE, screen.style()]
+                .iter()
+                .filter_map(|name| sheets.get(name))
+                .map(|sheet| sheet.css.linked(url))
+                .collect();
+            (!text.is_empty()).then(|| stored(&screen.built(), CSS_TYPE, text.into_bytes()))
+        })
+        .collect()
+}
+
+fn public(file: &ThemeFile) -> Option<StoredFile> {
+    let extension = match file.content_type.as_str() {
+        CSS_TYPE if theme::is_built(&file.path) => "css",
+        kind => public_extension(kind)?,
+    };
+    Some(StoredFile {
+        path: file.path.clone(),
+        tag: file.sha256[..TAG_LEN].to_string(),
+        extension: extension.to_string(),
+    })
 }
 
 fn theme_id(files: &[ThemeFile]) -> String {
@@ -288,11 +415,14 @@ fn public_extension(content_type: &str) -> Option<&'static str> {
         "image/png" => Some("png"),
         "image/jpeg" => Some("jpg"),
         "image/webp" => Some("webp"),
+        "image/svg+xml" => Some("svg"),
         _ => None,
     }
 }
 
-fn zipped<'f>(files: impl Iterator<Item = (&'f str, &'f [u8])>) -> ServiceResult<Vec<u8>> {
+pub(crate) fn zipped<'f>(
+    files: impl Iterator<Item = (&'f str, &'f [u8])>,
+) -> ServiceResult<Vec<u8>> {
     let failed = |err: String| ServiceError::Internal(format!("архив темы не собран: {err}"));
     let mut out = Cursor::new(Vec::new());
     let mut writer = zip::ZipWriter::new(&mut out);
@@ -319,6 +449,10 @@ pub struct ThemeOps<'a> {
 impl<'a> ThemeOps<'a> {
     pub fn new(services: &'a Services) -> Self {
         ThemeOps { services }
+    }
+
+    pub(crate) fn services(&self) -> &'a Services {
+        self.services
     }
 
     pub fn view(&self) -> ThemesView {
@@ -393,16 +527,7 @@ impl<'a> ThemeOps<'a> {
         let id = theme_id(&files);
         let draft = StoredTheme {
             id: id.clone(),
-            files: files
-                .iter()
-                .filter_map(|file| {
-                    public_extension(&file.content_type).map(|extension| StoredFile {
-                        path: file.path.clone(),
-                        tag: file.sha256[..TAG_LEN].to_string(),
-                        extension: extension.to_string(),
-                    })
-                })
-                .collect(),
+            files: files.iter().filter_map(public).collect(),
             spec,
             archive: archive_name,
             uploaded_at: self.services.now(),
@@ -583,6 +708,7 @@ impl<'a> ThemeOps<'a> {
             bytes: zipped(
                 files
                     .iter()
+                    .filter(|file| !theme::is_built(&file.path))
                     .map(|file| (file.path.as_str(), file.bytes.as_slice())),
             )?,
         })
@@ -630,16 +756,16 @@ mod tests {
     }
 
     #[test]
-    fn скрипты_страницы_svg_и_css_не_принимаются() {
+    fn скрипты_страницы_и_чужие_стили_не_принимаются() {
         let found = problems(&[
             (MANIFEST, PLAIN),
             ("a.js", b"x"),
             ("index.html", b"x"),
-            ("logo.svg", b"x"),
-            ("mini.css", b"x"),
+            ("pay.css", b"x"),
+            ("css/mini.css", b"x"),
         ]);
         let files: Vec<&str> = found.iter().map(|problem| problem.file.as_str()).collect();
-        assert_eq!(files, ["a.js", "index.html", "logo.svg", "mini.css"]);
+        assert_eq!(files, ["a.js", "index.html", "pay.css", "css/mini.css"]);
     }
 
     #[test]
@@ -684,6 +810,89 @@ mod tests {
         assert_eq!(
             theme_id(&unpack(&again).unwrap().files),
             theme_id(&first.files)
+        );
+    }
+
+    const ICON: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h1v1z"/></svg>"#;
+
+    #[test]
+    fn стили_собираются_по_экранам_с_адресами_файлов() {
+        let only: &[u8] = br#"{"format":1,"name":"A"}"#;
+        let archive = zipped(
+            [
+                (MANIFEST, only),
+                ("style.css", b"a{background:url(icons/a.svg)}".as_slice()),
+                ("mini.css", b".mn{background:url(icons/a.svg)}".as_slice()),
+                ("icons/a.svg", ICON),
+                ("icons/spare.png", b"x".as_slice()),
+            ]
+            .into_iter(),
+        )
+        .unwrap();
+        let first = unpack(&archive).unwrap();
+        let text = |files: &[ThemeFile], path: &str| {
+            let file = files.iter().find(|file| file.path == path).unwrap();
+            String::from_utf8(file.bytes.clone()).unwrap()
+        };
+        let mini = text(&first.files, "@mini.css");
+        assert!(mini.contains(".mn{") && mini.starts_with("a{"), "{mini}");
+        assert_eq!(mini.matches("url(\"/api/public/theme/").count(), 2);
+        let landing = text(&first.files, "@landing.css");
+        assert!(!landing.contains(".mn"), "{landing}");
+        assert!(
+            first
+                .files
+                .iter()
+                .all(|file| file.path != "icons/spare.png")
+        );
+        let again = zipped(
+            first
+                .files
+                .iter()
+                .filter(|file| !theme::is_built(&file.path))
+                .map(|file| (file.path.as_str(), file.bytes.as_slice())),
+        )
+        .unwrap();
+        assert_eq!(
+            theme_id(&unpack(&again).unwrap().files),
+            theme_id(&first.files)
+        );
+    }
+
+    #[test]
+    fn ошибки_стилей_называют_файл_и_строку() {
+        let big = vec![b' '; STYLE_MAX_BYTES as usize + 1];
+        let found = problems(&[
+            (MANIFEST, br#"{"format":1,"name":"A"}"#),
+            (
+                "mini.css",
+                b"a{color:red}\nb{background:url(images/fon.webp)}",
+            ),
+            (
+                "landing.css",
+                b"a{background:url(https://example.com/a.png)}\nb::after{content:\"1\"}",
+            ),
+            ("cabinet.css", b"a{background:url(a.svg)}"),
+            ("a.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><script>alert(1)</script></svg>"),
+            ("style.css", &big),
+            ("connect.css", b"\xff\xfe"),
+        ]);
+        let shown: Vec<(&str, Option<&str>)> = found
+            .iter()
+            .map(|problem| (problem.file.as_str(), problem.place.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("style.css", None),
+                ("landing.css", Some("строка 1")),
+                ("landing.css", Some("строка 2")),
+                ("connect.css", None),
+                ("mini.css", Some("строка 2")),
+                ("a.svg", None),
+            ],
+            "{found:?}"
         );
     }
 }

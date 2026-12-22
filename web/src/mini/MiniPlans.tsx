@@ -22,6 +22,7 @@ import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewal
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
+import { usePlainPay } from '../lib/themeStyles';
 
 const PAY_STEP = 'pay';
 const TAP_GUARD_MS = 450;
@@ -46,6 +47,7 @@ function fromTerms(state: unknown): boolean {
 }
 
 export function MiniPlans() {
+  usePlainPay();
   const { me, site, subs, view: shown, choose, payments, followPayment } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);

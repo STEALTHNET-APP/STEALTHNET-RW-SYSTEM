@@ -20,6 +20,7 @@ import { payTaken, type PayState } from '../lib/payWatch';
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote } from '../lib/TgText';
+import { usePlainPay } from '../lib/themeStyles';
 
 const PAYMENT_KEY = 'sn.cabinet.gift';
 
@@ -354,6 +355,7 @@ function PaidCard({ wait, newest }: { wait: PayWait; newest: MyGift | null }) {
 }
 
 export function GiftsPage() {
+  usePlainPay();
   const { me, reload, site } = useCabinet();
   const money = clientMoney(site);
   const consent = usePaymentConsent(site);

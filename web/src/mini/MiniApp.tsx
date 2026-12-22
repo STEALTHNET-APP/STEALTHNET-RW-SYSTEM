@@ -14,6 +14,7 @@ import type { PayWatch } from '../lib/payWatch';
 import { usePayWatch } from '../lib/usePayWatch';
 import { useScrollRow } from '../lib/scrollRow';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import type { Site } from '../lib/types';
 import type { ClientMe, Device, SubscriptionView } from '../cabinet/model';
 import { liveSubs, pickSub, readRemembered, remember as rememberSub, subLabel, subState, takeBetterStart, useShowPressed } from '../cabinet/subs';
@@ -271,7 +272,8 @@ export function MiniApp() {
     }
   }, [start]);
 
-  const styled = useOwnStyles(styleFile((site.miniapp as { css?: unknown } | null | undefined)?.css, 'miniapp'));
+  const themed = useThemeStyles('mini');
+  const styled = useOwnStyles(styleFile((site.miniapp as { css?: unknown } | null | undefined)?.css, 'miniapp')) && themed;
   useMaintenanceWatch(maintenance !== null);
   const shown = state.kind !== 'loading' && applied && styled;
 

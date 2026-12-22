@@ -14,6 +14,7 @@ import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import { supportLink, supportScreen, supportTickets } from '../lib/support';
 import { useSupportUnread } from '../lib/supportUnread';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import type { Site } from '../lib/types';
 import { siteFriendsName } from '../mini/config';
 import { clientMoney } from './clientMoney';
@@ -100,7 +101,8 @@ export function CabinetApp() {
   const wanted: Lang | null = loadedSite ? (picked && langs.includes(picked) ? picked : (account ?? guessLang(loadedSite))) : null;
   const ready = useApplied(wanted);
   const lang = useLang();
-  const styled = useOwnStyles(styleFile(loadedSite?.cabinet?.css, 'cabinet'));
+  const themed = useThemeStyles('cabinet');
+  const styled = useOwnStyles(styleFile(loadedSite?.cabinet?.css, 'cabinet')) && themed;
   const opened = ready && styled && state.kind !== 'loading';
   useMaintenanceWatch(maintenance !== null);
   useEffect(() => {

@@ -15,6 +15,7 @@ import { sampleTitle } from '../lib/planTerm';
 import { promoCut, promoOf, promoTitle } from '../lib/promo';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import './landing.css';
 import './amber.css';
 import { FooterLine } from './FooterLine';
@@ -207,7 +208,8 @@ function LandingPage({ mode }: { mode: Mode }) {
   const fixed = choice === 'dark' || choice === 'light' ? choice : null;
   const theme: Theme = forced ?? fixed ?? personal ?? system;
   useSurface('landing', theme, designOf(site.appearance.client));
-  const styled = useOwnStyles(cssHref);
+  const themed = useThemeStyles('landing');
+  const styled = useOwnStyles(cssHref) && themed;
   const maintenance = mode === 'live' ? maintenanceOf(loadedSite) : null;
   usePreviewStyles(draftCss);
   const [opened, setOpened] = useState(false);

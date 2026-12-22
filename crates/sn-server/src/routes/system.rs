@@ -417,20 +417,20 @@ async fn theme_file(
         return ApiError::not_found().into_response();
     };
     let themes = state.services.themes();
-    if extension == "css" {
-        return style_file(themes.style_of(tag), tag, &headers);
-    }
+    let svg = extension == "svg";
+    let policy = if svg { SVG_POLICY } else { STYLE_POLICY };
     match themes.public_file(tag, extension).await {
         Ok(Some(found)) => (
             [
                 (header::CONTENT_TYPE, found.content_type),
                 (header::CACHE_CONTROL, IMAGE_CACHE.to_string()),
-                (header::CONTENT_SECURITY_POLICY, STYLE_POLICY.to_string()),
+                (header::CONTENT_SECURITY_POLICY, policy.to_string()),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ],
             found.bytes,
         )
             .into_response(),
+        Ok(None) if extension == "css" => style_file(themes.style_of(tag), tag, &headers),
         Ok(None) => ApiError::not_found().into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

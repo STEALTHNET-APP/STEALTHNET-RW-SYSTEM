@@ -17,6 +17,7 @@ import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePayWatch } from '../lib/usePayWatch';
+import { usePlainPay } from '../lib/themeStyles';
 
 function Redeem({ code, onClose, onRetry }: { code: string; onClose: () => void; onRetry: () => void }) {
   const { reload, site } = useMini();
@@ -205,6 +206,7 @@ function Mine({ mine, onCanceled, onStale }: { mine: MyGift[]; onCanceled: (gift
 }
 
 export function MiniGifts() {
+  usePlainPay();
   const { me, reload, site } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);

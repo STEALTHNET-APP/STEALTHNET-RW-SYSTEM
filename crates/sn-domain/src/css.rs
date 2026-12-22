@@ -1,3 +1,7 @@
+mod archive;
+
+pub use archive::{ArchiveCss, Exported, check_archive, export};
+
 use crate::landing::valid_tag;
 use cssparser::{ParseError, ParseErrorKind, Parser, Token};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -350,7 +354,7 @@ fn has_scheme(url: &str) -> bool {
     })
 }
 
-fn check_url(raw: &str, line: u32, site: &CssSite) -> Result<Option<String>, CssError> {
+fn inline_url(raw: &str, line: u32) -> Result<bool, CssError> {
     if runs_script(raw) {
         return Err(script_error(line));
     }
@@ -359,7 +363,7 @@ fn check_url(raw: &str, line: u32, site: &CssSite) -> Result<Option<String>, Css
         return Err(CssError::at(line, "в url() нет адреса"));
     }
     if url.starts_with('#') {
-        return Ok(None);
+        return Ok(true);
     }
     if url
         .get(..5)
@@ -375,13 +379,21 @@ fn check_url(raw: &str, line: u32, site: &CssSite) -> Result<Option<String>, Css
             || mime.starts_with("font/")
             || DATA_FONTS.contains(&mime.as_str())
         {
-            return Ok(None);
+            return Ok(true);
         }
         return Err(CssError::at(
             line,
             "в data: можно вставить только картинку или шрифт",
         ));
     }
+    Ok(false)
+}
+
+fn check_url(raw: &str, line: u32, site: &CssSite) -> Result<Option<String>, CssError> {
+    if inline_url(raw, line)? {
+        return Ok(None);
+    }
+    let url = raw.trim();
     if url.starts_with("//") || has_scheme(url) {
         return Err(CssError::at(
             line,
@@ -493,8 +505,9 @@ fn starts_declaration(pieces: &[Piece], at: usize) -> bool {
 }
 
 type Images = BTreeMap<String, u32>;
+type UrlRule<'a> = &'a dyn Fn(&str, u32) -> Result<Option<String>, CssError>;
 
-fn check_pieces(pieces: &[Piece], site: &CssSite) -> Result<Images, CssError> {
+fn check_pieces(pieces: &[Piece], address: UrlRule) -> Result<Images, CssError> {
     let mut images = Images::new();
     let mut found = |tag: Option<String>, line: u32| {
         if let Some(tag) = tag {
@@ -511,10 +524,10 @@ fn check_pieces(pieces: &[Piece], site: &CssSite) -> Result<Images, CssError> {
                 let name = name.to_ascii_lowercase();
                 check_function(&name, outer, line)?;
                 if name == "url" {
-                    found(check_url_call(pieces, at, site)?, line);
+                    found(check_url_call(pieces, at, address)?, line);
                 }
             }
-            Kind::Url(url) => found(check_url(url, line, site)?, line),
+            Kind::Url(url) => found(address(url, line)?, line),
             Kind::Text(text) => {
                 if runs_script(text) {
                     return Err(script_error(line));
@@ -546,14 +559,18 @@ fn check_pieces(pieces: &[Piece], site: &CssSite) -> Result<Images, CssError> {
     Ok(images)
 }
 
-fn check_url_call(pieces: &[Piece], at: usize, site: &CssSite) -> Result<Option<String>, CssError> {
+fn check_url_call(
+    pieces: &[Piece],
+    at: usize,
+    address: UrlRule,
+) -> Result<Option<String>, CssError> {
     let line = pieces[at].line;
     let mut inside = pieces[at + 1..]
         .iter()
         .take_while(|piece| !piece.kind.closes())
         .filter(|piece| !piece.kind.blank());
     match (inside.next().map(|piece| &piece.kind), inside.next()) {
-        (Some(Kind::Text(url)), None) => check_url(url, line, site),
+        (Some(Kind::Text(url)), None) => address(url, line),
         _ => Err(CssError::at(
             line,
             "внутри url() должен быть один адрес в кавычках",
@@ -1113,7 +1130,7 @@ pub fn check<P: Place>(place: P, raw: &str) -> Result<CheckedCss, CssError> {
     }
     let source = format!("{text}\n");
     let pieces = read(&source)?;
-    let images = check_pieces(&pieces, &P::SITE)?;
+    let images = check_pieces(&pieces, &|url, line| check_url(url, line, &P::SITE))?;
     let rules = Rules {
         source: &source,
         pieces: &pieces,

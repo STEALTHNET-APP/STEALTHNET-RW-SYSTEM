@@ -9,6 +9,7 @@ import { applyLang, guessLang, otherLang, rememberLang, siteLangs, t, useApplied
 import { usePhone } from '../lib/media';
 import { botLink, storedReferral } from '../lib/referral';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import { DEFAULT_SITE, showTitle, useSite } from '../lib/site';
 import type { Site, SiteDocument } from '../lib/types';
 import { storedUtm } from '../lib/utm';
@@ -141,6 +142,7 @@ export function DocumentPreview() {
   const blocks = useBlocks();
   const [draft, setDraft] = useState<DocDraft | null>(null);
   const ready = useApplied(draft ? draft.lang : null);
+  useThemeStyles('landing');
   useSurface('landing', draft?.theme ?? 'light', designOf(site.appearance.client));
 
   useEffect(() => {
@@ -216,6 +218,7 @@ export function DocumentPage({ site, path }: Props) {
   const choice = site.appearance.client_theme;
   const fixed = choice === 'dark' || choice === 'light' ? choice : null;
   const theme: Theme = fixed ?? personal ?? system;
+  const themed = useThemeStyles('landing');
   useSurface('landing', theme, designOf(site.appearance.client));
   const [page, setPage] = useState<PublicPage | null>(null);
   const [missing, setMissing] = useState(false);
@@ -276,7 +279,7 @@ export function DocumentPage({ site, path }: Props) {
   if (ready && !page && failed) {
     return <PageFailed site={site} busy={loading} onRetry={() => setTurn((value) => value + 1)} />;
   }
-  if (!ready || !page) {
+  if (!ready || !themed || !page) {
     return <div className={phone ? 'ld ld-phone' : 'ld'} aria-busy="true" />;
   }
 

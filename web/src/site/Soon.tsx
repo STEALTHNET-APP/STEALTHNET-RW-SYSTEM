@@ -1,6 +1,7 @@
 import { BrandMark } from '../lib/brand';
 import { t } from '../lib/i18n';
 import { designOf, useSurface, useSystemTheme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import type { Site } from '../lib/types';
 import './soon.css';
 
@@ -17,6 +18,7 @@ function Soon({ site, title, text, retry }: Props) {
   const system = useSystemTheme();
   const choice = site.appearance.client_theme;
   const theme = choice === 'dark' || choice === 'light' ? choice : system;
+  useThemeStyles('landing');
   useSurface('landing', theme, designOf(site.appearance.client));
   return (
     <main className="soon">

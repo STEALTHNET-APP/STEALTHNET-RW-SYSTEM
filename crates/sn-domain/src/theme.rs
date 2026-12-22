@@ -1,8 +1,10 @@
-use crate::image::{ImageKind, LOGO_RULES};
+use crate::image::{ImageKind, ImageProblem, ImageRules, LANDING_RULES, LOGO_RULES};
 use crate::mail_layout::Rgb;
+use crate::settings::ClientDesign;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -22,13 +24,32 @@ pub const CONTRAST_MIN: f64 = 4.5;
 pub const PROBLEMS_SHOWN: usize = 20;
 pub const TAG_LEN: usize = 16;
 pub const FILES: &str = "/api/public/theme/";
+pub const STYLE_MAX_BYTES: u64 = 200 * 1024;
+pub const COMMON_STYLE: &str = "style.css";
+pub const IMAGE_RULES: ImageRules = ImageRules {
+    min_side: 1,
+    ..LANDING_RULES
+};
 
+const BUILT: &str = "@";
 const SURFACES: [&str; 4] = ["landing", "cabinet", "cabinet-phone", "mini"];
 const MINI_SURFACES: [&str; 1] = ["mini"];
 const PAY_PLACES: &str = ".gp,main[data-part=\"pay\"],main[data-part=\"money\"],.mn-pay,.mn-paybtn,.mn-page.plans,.mn-page.topup";
 const BUILT_IN_FONT: &str = "\"Onest Variable\",\"Onest\",system-ui,sans-serif";
 const THEME_FONT: &str = "Service Theme";
 const WOFF2: &[u8; 4] = b"wOF2";
+const COLOR_NAMES: [&str; 10] = [
+    "background",
+    "card",
+    "soft",
+    "line",
+    "text",
+    "text_second",
+    "text_muted",
+    "button",
+    "button_text",
+    "accent",
+];
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(0, 0, 0);
 const DARK_INK: Rgb = Rgb(16, 17, 20);
@@ -151,6 +172,57 @@ impl StoredTheme {
     pub fn logo_url(&self) -> Option<String> {
         self.file(self.spec.logo.as_deref()?).map(StoredFile::url)
     }
+
+    pub fn style_url(&self, screen: Screen) -> Option<String> {
+        self.file(&screen.built()).map(StoredFile::url)
+    }
+
+    pub fn styled(&self) -> bool {
+        self.files.iter().any(|file| is_built(&file.path))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Landing,
+    Cabinet,
+    Mini,
+    Connect,
+}
+
+impl Screen {
+    pub const ALL: [Screen; 4] = [
+        Screen::Landing,
+        Screen::Cabinet,
+        Screen::Mini,
+        Screen::Connect,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Screen::Landing => "landing",
+            Screen::Cabinet => "cabinet",
+            Screen::Mini => "mini",
+            Screen::Connect => "connect",
+        }
+    }
+
+    pub fn style(self) -> &'static str {
+        match self {
+            Screen::Landing => "landing.css",
+            Screen::Cabinet => "cabinet.css",
+            Screen::Mini => "mini.css",
+            Screen::Connect => "connect.css",
+        }
+    }
+
+    pub fn built(self) -> String {
+        format!("{BUILT}{}", self.style())
+    }
+}
+
+pub fn is_built(path: &str) -> bool {
+    path.starts_with(BUILT)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +239,10 @@ impl Scope {
             Scope::All => &SURFACES,
             Scope::Mini => &MINI_SURFACES,
         }
+    }
+
+    pub fn covers(self, screen: Screen) -> bool {
+        self == Scope::All || screen == Screen::Mini
     }
 }
 
@@ -286,6 +362,7 @@ impl Problem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileRole {
     Manifest,
+    Style,
     Font,
     Image,
     Note,
@@ -304,11 +381,27 @@ pub fn role(path: &str) -> FileRole {
     if path == MANIFEST {
         return FileRole::Manifest;
     }
+    if path == COMMON_STYLE || Screen::ALL.iter().any(|screen| screen.style() == path) {
+        return FileRole::Style;
+    }
     match extension(path).as_str() {
         "woff2" => FileRole::Font,
-        "png" | "jpg" | "jpeg" | "webp" => FileRole::Image,
+        "png" | "jpg" | "jpeg" | "webp" | "svg" => FileRole::Image,
         "txt" | "md" => FileRole::Note,
         _ => FileRole::Foreign,
+    }
+}
+
+pub fn refusal(path: &str) -> &'static str {
+    match extension(path).as_str() {
+        "css" => {
+            "такой стиль панель не подключит. Подходят style.css, landing.css, cabinet.css, mini.css и connect.css в корне архива"
+        }
+        "ttf" | "otf" | "woff" => "шрифт нужен в формате WOFF2",
+        "gif" | "avif" | "bmp" | "ico" => "картинка нужна в формате PNG, JPEG, WebP или SVG",
+        _ => {
+            "такие файлы в теме не принимаются. Подходят theme.json, стили, шрифты WOFF2 и картинки"
+        }
     }
 }
 
@@ -327,7 +420,6 @@ pub fn check_font(bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn check_logo(bytes: &[u8]) -> Result<ImageKind, String> {
-    use crate::image::ImageProblem;
     crate::image::check(bytes, &LOGO_RULES)
         .map(|info| info.kind)
         .map_err(|problem| match problem {
@@ -344,6 +436,25 @@ pub fn check_logo(bytes: &[u8]) -> Result<ImageKind, String> {
             }
             ImageProblem::TooLarge => {
                 format!("логотип больше {} точек по стороне", LOGO_RULES.max_side)
+            }
+        })
+}
+
+pub fn check_image(bytes: &[u8]) -> Result<(ImageKind, Cow<'_, [u8]>), String> {
+    crate::image::accept(bytes, &IMAGE_RULES)
+        .map(|(info, bytes)| (info.kind, bytes))
+        .map_err(|problem| match problem {
+            ImageProblem::Empty => "файл пустой".to_string(),
+            ImageProblem::TooHeavy => {
+                format!("картинка больше {} МБ", IMAGE_RULES.max_bytes / 1024 / 1024)
+            }
+            ImageProblem::Format | ImageProblem::NotSquare => {
+                "это не PNG, JPEG, WebP или SVG".to_string()
+            }
+            ImageProblem::Svg(problem) => problem.text(),
+            ImageProblem::Damaged | ImageProblem::TooSmall => "картинка повреждена".to_string(),
+            ImageProblem::TooLarge => {
+                format!("картинка больше {} точек по стороне", IMAGE_RULES.max_side)
             }
         })
 }
@@ -431,19 +542,7 @@ impl Reader {
     }
 
     fn palette(&mut self, colors: &Map<String, Value>, mode: &str) -> Palette {
-        const NAMES: [&str; 10] = [
-            "background",
-            "card",
-            "soft",
-            "line",
-            "text",
-            "text_second",
-            "text_muted",
-            "button",
-            "button_text",
-            "accent",
-        ];
-        let Some(map) = self.section(colors, "colors", mode, &NAMES) else {
+        let Some(map) = self.section(colors, "colors", mode, &COLOR_NAMES) else {
             return Palette::default();
         };
         let place = joined("colors", mode);
@@ -624,7 +723,7 @@ fn shown_ratio(ratio: f64) -> String {
     format!("{:.1}", (ratio * 10.0).floor() / 10.0).replace('.', ",")
 }
 
-pub fn parse(raw: &[u8]) -> Result<ThemeSpec, Vec<Problem>> {
+pub fn parse(raw: &[u8], styled: bool) -> Result<ThemeSpec, Vec<Problem>> {
     let single = |text: String| vec![Problem::file(MANIFEST, text)];
     let raw = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(raw);
     let value: Value = serde_json::from_slice(raw).map_err(|err| {
@@ -680,10 +779,10 @@ pub fn parse(raw: &[u8]) -> Result<ThemeSpec, Vec<Problem>> {
         fonts,
         logo,
     };
-    if reader.problems.is_empty() && spec.is_empty() {
+    if !styled && reader.problems.is_empty() && spec.is_empty() {
         reader.fail(
             "",
-            "тема ничего не меняет: добавьте colors, radius, font или logo",
+            "тема ничего не меняет: добавьте colors, radius, font, logo или файл стилей",
         );
     }
     if reader.problems.is_empty() {
@@ -882,6 +981,58 @@ fn radius_vars(radius: &Radius, vars: &mut Vars) {
     }
 }
 
+pub fn standard(design: ClientDesign, name: &str, logo: Option<&str>) -> Value {
+    let (light, dark): ([&str; 10], [&str; 10]) = match design {
+        ClientDesign::Accent => (
+            [
+                "#F2F4F7", "#FFFFFF", "#F4F5F7", "#E3E6EB", "#0E1116", "#3B424D", "#5F6773",
+                "#FF4D79", "#101114", "#FF4D79",
+            ],
+            [
+                "#0F1013", "#17191D", "#1E2126", "#262A30", "#EDEEF0", "#BCC1C9", "#8C929C",
+                "#FF4D79", "#101114", "#FF4D79",
+            ],
+        ),
+        ClientDesign::Mono => (
+            [
+                "#F2F4F7", "#FFFFFF", "#F4F5F7", "#E3E6EB", "#0E1116", "#3B424D", "#5F6773",
+                "#151A22", "#FFFFFF", "#2B5BF0",
+            ],
+            [
+                "#0F1013", "#17191D", "#1E2126", "#262A30", "#EDEEF0", "#BCC1C9", "#8C929C",
+                "#EDEEF0", "#0F1013", "#2B5BF0",
+            ],
+        ),
+        ClientDesign::Amber => (
+            [
+                "#ECF2FA", "#FFFFFF", "#E9F0F9", "#D4DFED", "#12203A", "#3B4C6A", "#566783",
+                "#FFB547", "#1E1503", "#D27A00",
+            ],
+            [
+                "#0C1526", "#131F37", "#1D2C4A", "#2A3C5E", "#F3F6FC", "#C5D0E2", "#95A5C0",
+                "#FFB547", "#1E1503", "#FFB547",
+            ],
+        ),
+    };
+    let palette = |colors: [&str; 10]| -> Value {
+        COLOR_NAMES
+            .iter()
+            .zip(colors)
+            .map(|(name, color)| (name.to_string(), Value::from(color)))
+            .collect::<Map<String, Value>>()
+            .into()
+    };
+    let mut manifest = serde_json::json!({
+        "format": FORMAT,
+        "name": name,
+        "colors": { "light": palette(light), "dark": palette(dark) },
+    });
+    if let Some(logo) = logo {
+        manifest["logo"] = logo.into();
+    }
+    manifest
+}
+
 fn places(surfaces: &[&str], mode: &str) -> String {
     surfaces
         .iter()
@@ -964,7 +1115,7 @@ mod tests {
     use serde_json::json;
 
     fn problems(value: Value) -> Vec<(String, String)> {
-        parse(value.to_string().as_bytes())
+        parse(value.to_string().as_bytes(), false)
             .unwrap_err()
             .into_iter()
             .map(|problem| (problem.place.unwrap_or_default(), problem.text))
@@ -974,7 +1125,7 @@ mod tests {
     fn themed(id: &str, value: Value) -> StoredTheme {
         StoredTheme {
             id: id.to_string(),
-            spec: parse(value.to_string().as_bytes()).unwrap(),
+            spec: parse(value.to_string().as_bytes(), false).unwrap(),
             files: vec![
                 StoredFile {
                     path: "fonts/a.woff2".into(),
@@ -1109,7 +1260,7 @@ mod tests {
             );
             assert_eq!(found[0].0, "colors.light.button", "{bad}");
         }
-        for bad in ["/etc/a.png", "../a.png", "logo.svg", "a.html"] {
+        for bad in ["/etc/a.png", "../a.png", "a.html"] {
             let found = problems(json!({ "format": 1, "name": "А", "logo": bad }));
             assert_eq!(found[0].0, "logo", "{bad}");
         }
@@ -1177,9 +1328,9 @@ mod tests {
     fn чужой_формат_и_сломанный_json_объясняются() {
         assert_eq!(problems(json!({ "format": 2, "name": "А" }))[0].0, "format");
         assert_eq!(problems(json!({ "format": 1, "name": "А" })).len(), 1);
-        let broken = parse(b"{\n\"format\": 1,,\n}").unwrap_err();
+        let broken = parse(b"{\n\"format\": 1,,\n}", false).unwrap_err();
         assert_eq!(broken[0].place.as_deref(), Some("строка 2"));
-        assert!(parse(b"[]").is_err() && parse(b"").is_err());
+        assert!(parse(b"[]", false).is_err() && parse(b"", false).is_err());
     }
 
     #[test]
@@ -1203,6 +1354,50 @@ mod tests {
         assert_eq!(themes.ids(), ["b"]);
         let kept: Themes = serde_json::from_value(serde_json::to_value(&themes).unwrap()).unwrap();
         assert_eq!(kept, themes);
+    }
+
+    #[test]
+    fn стандартное_оформление_подходит_как_тема() {
+        for design in [
+            ClientDesign::Accent,
+            ClientDesign::Mono,
+            ClientDesign::Amber,
+        ] {
+            let manifest = standard(design, "Мой сервис", Some("logo.png")).to_string();
+            let spec = parse(manifest.as_bytes(), false).unwrap();
+            assert!(spec.light.base.is_some() && spec.dark.button.is_some());
+            assert_eq!(spec.logo.as_deref(), Some("logo.png"));
+        }
+    }
+
+    #[test]
+    fn стили_принимаются_по_именам_а_картинки_по_содержимому() {
+        for path in [
+            "style.css",
+            "landing.css",
+            "cabinet.css",
+            "mini.css",
+            "connect.css",
+        ] {
+            assert_eq!(role(path), FileRole::Style);
+        }
+        for path in ["pay.css", "css/mini.css", "a.js", "a.html", "a.ttf"] {
+            assert_eq!(role(path), FileRole::Foreign);
+        }
+        assert_eq!(role("@mini.css"), FileRole::Foreign);
+        let only_style = json!({ "format": 1, "name": "А" }).to_string();
+        assert!(parse(only_style.as_bytes(), true).is_ok());
+        let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><rect width='1' height='1'/></svg>";
+        assert_eq!(check_image(svg).unwrap().0, ImageKind::Svg);
+        for bad in [
+            "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1' onload='alert(1)'/>",
+            "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><script>1</script></svg>",
+            "<html></html>",
+            "",
+        ] {
+            assert!(check_image(bad.as_bytes()).is_err(), "{bad}");
+        }
+        assert!(Scope::Mini.covers(Screen::Mini) && !Scope::Mini.covers(Screen::Connect));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 export type Scope = 'all' | 'mini';
 
-export type ThemeInfo = { id: string; name: string; version?: string; archive: string; uploaded_at: string; logo_url?: string };
+export type ThemeInfo = { id: string; name: string; version?: string; archive: string; uploaded_at: string; logo_url?: string; styled?: boolean };
 
 export type AppliedInfo = ThemeInfo & { scope: Scope; since: string };
 

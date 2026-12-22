@@ -7,6 +7,7 @@ import { guessLang, locale, msg, siteLangs, t, useApplied, type Lang } from '../
 import { usePhone } from '../lib/media';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { designOf, readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import { pickApp, type PageApp, type PageApps, type Picked } from './pick';
 import { sameVisit, takeVisit, watchStay, type KeyVisit, type Visit } from './visit';
 import './open.css';
@@ -296,12 +297,13 @@ export function OpenPage() {
   const personal: Theme | null = stored === 'dark' || stored === 'light' ? stored : null;
   const theme: Theme = choice === 'dark' || choice === 'light' ? choice : (personal ?? system);
   useSurface(phone ? 'cabinet-phone' : 'cabinet', theme, designOf(site.appearance.client));
+  const themed = useThemeStyles('connect');
   const { view, failed, account, again } = useOpened();
   const wanted = account && siteLangs(loadedSite).includes(account) ? account : loadedSite ? guessLang(loadedSite) : null;
   const ready = useApplied(loadedSite && (view || failed) ? wanted : null);
   const bot = site.bot_username ? `https://t.me/${site.bot_username.replace(/^@/, '')}` : null;
 
-  if (!loadedSite) {
+  if (!loadedSite || !themed) {
     return <main className="oa" aria-busy="true" />;
   }
   return (

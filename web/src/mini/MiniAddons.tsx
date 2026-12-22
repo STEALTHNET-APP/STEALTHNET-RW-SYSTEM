@@ -15,12 +15,14 @@ import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
+import { usePlainPay } from '../lib/themeStyles';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
 export function MiniAddons() {
+  usePlainPay();
   const { me, view, payments, followPayment, reload, site } = useMini();
   const money = clientMoney(site);
   const navigate = useNavigate();

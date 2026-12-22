@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/settings/theme/restore", post(restore))
         .route("/settings/theme/draft", axum::routing::delete(discard))
         .route("/settings/theme/sample", get(sample))
+        .route("/settings/theme/present", get(present))
         .route(
             "/settings/theme/archive",
             get(download)
@@ -171,4 +172,9 @@ async fn sample(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult
         .sample()
         .map(zip_response)
         .map_err(ApiError::from)
+}
+
+async fn present(admin: CurrentAdmin, State(state): State<AppState>) -> ApiResult<Response> {
+    admin.require(Permission::Settings)?;
+    Ok(zip_response(state.services.themes().present().await?))
 }

@@ -362,7 +362,18 @@ export function SettingsMiniApp() {
       problem={css.problems[place] ?? null}
       imageRule={place === 'page' ? '.mn' : null}
       rows={place === 'page' ? [14, 28] : [4, 18]}
-      hint={placeHint(place)}
+      hint={
+        place === 'page' ? (
+          <>
+            {placeHint(place)}. Стили с картинками и шрифтом одним архивом загружаются{' '}
+            <Link className="link" to="/admin/settings/look">
+              темой в «Оформлении»
+            </Link>
+          </>
+        ) : (
+          placeHint(place)
+        )
+      }
       placeholder={placeSample(place)}
       snippets={MINI_SNIPPETS[place]}
       types={meta.rules.types}

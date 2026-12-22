@@ -11,7 +11,7 @@ use sn_domain::client::Locale;
 use sn_domain::format;
 use sn_domain::module::ModuleId;
 use sn_domain::settings::CoreSettings;
-use sn_domain::theme::{Scope, StoredTheme};
+use sn_domain::theme::{Scope, Screen, StoredTheme};
 use sn_services::branding::{TabIcon, tab_icon, touch_icon};
 use sn_services::documents::{PublicPage, find_page};
 use std::path::Path;
@@ -108,6 +108,7 @@ const CABINET: &str = "/cabinet";
 const ROOT: &str = "<div id=\"root\">";
 pub const ADMIN_MARK: &str = "sn-admin";
 const THEME_LOGO: &str = "sn-theme-logo";
+const THEME_STYLES: &str = "sn-theme-styles";
 const THEME_QUERY: &str = "theme=";
 const MINI_PREVIEW: &str = "/admin/mini-preview";
 
@@ -458,6 +459,16 @@ fn asked_theme(query: Option<&str>) -> Option<&str> {
         .find_map(|pair| pair.strip_prefix(THEME_QUERY))
 }
 
+fn first_screen(page: Page, path: &str) -> Option<Screen> {
+    match page {
+        Page::Landing => Some(Screen::Landing),
+        Page::MiniApp => Some(Screen::Mini),
+        Page::Cabinet => Some(Screen::Cabinet),
+        Page::Other if path == "/open-app" => Some(Screen::Connect),
+        Page::Admin | Page::Other => None,
+    }
+}
+
 fn theme_tags(state: &AppState, path: &str, query: Option<&str>) -> Option<String> {
     let page = Page::of(path);
     let frame = landing_preview(path);
@@ -466,10 +477,11 @@ fn theme_tags(state: &AppState, path: &str, query: Option<&str>) -> Option<Strin
     }
     let themes = state.services.themes();
     let settings = state.services.settings();
-    let (style, logo) = match asked_theme(query).filter(|_| frame) {
+    let (style, theme, scope) = match asked_theme(query).filter(|_| frame) {
         Some(id) => (
             themes.preview_style(id),
-            settings.themes.find(id).and_then(StoredTheme::logo_url),
+            settings.themes.find(id),
+            Scope::All,
         ),
         None => {
             let current = settings.themes.current.as_ref()?;
@@ -477,12 +489,13 @@ fn theme_tags(state: &AppState, path: &str, query: Option<&str>) -> Option<Strin
             let covers = current.scope == Scope::All || mini;
             (
                 themes.style().filter(|_| covers),
-                current.theme.logo_url().filter(|_| covers),
+                Some(&current.theme).filter(|_| covers),
+                current.scope,
             )
         }
     };
     let mut tags = String::new();
-    if let Some(logo) = logo {
+    if let Some(logo) = theme.and_then(StoredTheme::logo_url) {
         tags.push_str(&format!(
             "  <meta name=\"{THEME_LOGO}\" content=\"{}\">\n  ",
             escape_html(&logo)
@@ -492,6 +505,34 @@ fn theme_tags(state: &AppState, path: &str, query: Option<&str>) -> Option<Strin
         tags.push_str(&format!(
             "  <link rel=\"stylesheet\" href=\"{}\">\n  ",
             escape_html(&style.path())
+        ));
+    }
+    let styles: Vec<(Screen, String)> = theme
+        .into_iter()
+        .flat_map(|theme| {
+            Screen::ALL
+                .into_iter()
+                .filter(|screen| scope.covers(*screen))
+                .filter_map(|screen| Some((screen, theme.style_url(screen)?)))
+        })
+        .collect();
+    if !styles.is_empty() {
+        let listed: Vec<String> = styles
+            .iter()
+            .map(|(screen, url)| format!("{}={url}", screen.as_str()))
+            .collect();
+        tags.push_str(&format!(
+            "  <meta name=\"{THEME_STYLES}\" content=\"{}\">\n  ",
+            escape_html(&listed.join(" "))
+        ));
+    }
+    if let Some((_, url)) = styles
+        .iter()
+        .find(|(screen, _)| first_screen(page, path) == Some(*screen))
+    {
+        tags.push_str(&format!(
+            "  <link rel=\"preload\" as=\"style\" href=\"{}\">\n  ",
+            escape_html(url)
         ));
     }
     (!tags.is_empty()).then_some(tags)

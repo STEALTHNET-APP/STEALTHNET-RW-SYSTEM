@@ -313,6 +313,7 @@ async fn тему_меняет_только_тот_у_кого_есть_наст
         (Method::DELETE, VIEW.to_string()),
         (Method::GET, archive.clone()),
         (Method::GET, format!("{VIEW}/sample")),
+        (Method::GET, format!("{VIEW}/present")),
         (Method::DELETE, format!("{VIEW}/draft?id={id}")),
     ] {
         let (status, _, _) = h.send(method.clone(), &path, Some(&support), None).await;
@@ -326,7 +327,7 @@ async fn тему_меняет_только_тот_у_кого_есть_наст
         let (status, _) = h.write(Method::POST, &path, &support, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{action}");
     }
-    for path in [archive, format!("{VIEW}/sample")] {
+    for path in [archive, format!("{VIEW}/sample"), format!("{VIEW}/present")] {
         let request = Request::builder()
             .uri(&path)
             .header(header::AUTHORIZATION, format!("Bearer {owner}"))
@@ -339,5 +340,132 @@ async fn тему_меняет_только_тот_у_кого_есть_наст
         let (status, view) = upload(&h, &owner, bytes.to_vec()).await;
         assert_eq!(status, StatusCode::OK, "{view}");
     }
+    h.db.cleanup().await;
+}
+
+const ICON: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h1v1z"/></svg>"#;
+
+fn sheet_of(page: &str, screen: &str) -> Option<String> {
+    let from = page.find("sn-theme-styles")?;
+    let listed = page[from..].split('"').nth(2)?;
+    listed.split(' ').find_map(|item| {
+        let (name, url) = item.split_once('=')?;
+        (name == screen).then(|| url.to_string())
+    })
+}
+
+#[tokio::test]
+async fn стили_темы_раздаются_по_экранам_и_не_попадают_на_оплату() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    let extra: [(&str, &[u8]); 4] = [
+        ("style.css", b"a{color:red}"),
+        ("mini.css", b".mn{background:url(icons/a.svg)}"),
+        ("icons/a.svg", ICON),
+        ("spare.png", b"x"),
+    ];
+    let (status, view) = upload(&h, &owner, theme_zip("Мята", "#0B7A53", &extra)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["draft"]["styled"], true);
+    let id = view["draft"]["id"].as_str().unwrap().to_string();
+    let frame = html(&state, &format!("/admin/theme-preview?theme={id}")).await;
+    assert!(sheet_of(&frame, "connect").is_some(), "{frame}");
+    assert_eq!(sheet_of(&html(&state, "/app").await, "mini"), None);
+
+    for (scope, seen) in [("mini", 1), ("all", 4)] {
+        let action = if scope == "mini" { "apply" } else { "scope" };
+        let (status, view) = h
+            .write(
+                Method::POST,
+                &format!("{VIEW}/{action}"),
+                &owner,
+                json!({ "id": id, "scope": scope }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        let page = html(&state, "/app").await;
+        let screens = ["landing", "cabinet", "mini", "connect"];
+        let found = screens
+            .iter()
+            .filter(|name| sheet_of(&page, name).is_some());
+        assert_eq!(found.count(), seen, "{page}");
+    }
+    let pay = html(&state, "/pay/1").await;
+    assert!(!pay.contains("rel=\"preload\" as=\"style\""), "{pay}");
+    let page = html(&state, "/app").await;
+    let mini = sheet_of(&page, "mini").unwrap();
+    assert!(page.contains(&format!(
+        "<link rel=\"preload\" as=\"style\" href=\"{mini}\">"
+    )));
+    assert!(!page.contains(&format!("rel=\"stylesheet\" href=\"{mini}\"")));
+    let (status, headers, text) = open(&state, &mini).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.starts_with("a{color:red}"), "{text}");
+    let icon = text.split('"').nth(1).unwrap().to_string();
+    let (status, headers, _) = open(&state, &icon).await;
+    assert_eq!(status, StatusCode::OK, "{icon}");
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(policy.contains("sandbox") && policy.contains("default-src 'none'"));
+
+    let request = Request::builder()
+        .uri(format!("{VIEW}/archive?id={id}"))
+        .header(header::AUTHORIZATION, format!("Bearer {owner}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["icons/a.svg", "mini.css", "style.css", "theme.json"]
+    );
+    let (status, view) = upload(&h, &owner, bytes.to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["draft"]["id"], id);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn нынешнее_оформление_со_своим_css_загружается_темой() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let css = json!({ "css": {
+        "page": ".cb{color:red}\n.cb::after{content:\"Скидка\"}",
+        "header": "background:blue;",
+    } });
+    let (status, view) = h
+        .write(Method::PUT, "/api/admin/settings/cabinet", &owner, css)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let request = Request::builder()
+        .uri(format!("{VIEW}/present"))
+        .header(header::AUTHORIZATION, format!("Bearer {owner}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = router(h.state.clone()).oneshot(request).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut read = |name: &str| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name(name).unwrap(), &mut text).unwrap();
+        text
+    };
+    let cabinet = read("cabinet.css");
+    assert!(cabinet.contains("color:red") && cabinet.contains("background:blue"));
+    assert!(!cabinet.contains("Скидка"), "{cabinet}");
+    assert!(read("README.txt").contains("Скидка"));
+    let (status, view) = upload(&h, &owner, bytes.to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["draft"]["styled"], true);
     h.db.cleanup().await;
 }

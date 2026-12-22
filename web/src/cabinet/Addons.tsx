@@ -18,6 +18,7 @@ import { PayIcon } from '../lib/PayIcon';
 import type { PayState } from '../lib/payWatch';
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
+import { usePlainPay } from '../lib/themeStyles';
 
 const ADDON_KEY = 'sn.cabinet.addon';
 
@@ -43,6 +44,7 @@ function waitText(state: PayState, done: string | null): string {
 }
 
 export function AddonsPage() {
+  usePlainPay();
   const { me, site, phone } = useCabinet();
   const money = clientMoney(site);
   const consent = usePaymentConsent(site);

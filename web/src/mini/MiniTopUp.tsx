@@ -11,12 +11,14 @@ import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from '../cabinet/topupChoice';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
+import { usePlainPay } from '../lib/themeStyles';
 
 function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
 export function MiniTopUp() {
+  usePlainPay();
   const { me, reload, site } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);

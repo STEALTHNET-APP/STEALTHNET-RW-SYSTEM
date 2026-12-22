@@ -5,6 +5,7 @@ import type { Money } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { usePreviewStyles } from '../lib/ownStyles';
 import { designOf, useSurface } from '../lib/theme';
+import { useThemeStyles } from '../lib/themeStyles';
 import type { Currency, Site } from '../lib/types';
 import type { ClientMe, SubscriptionView, TrafficReset } from '../cabinet/model';
 import { isPart, MINI_PREVIEW, normalizeConfig, type Audience, type MiniDraft } from './config';
@@ -116,6 +117,7 @@ export function MiniPreview() {
   const [catalog, setCatalog] = useState<DemoCatalog | null>(null);
   const [applied, setApplied] = useState<Lang | null>(null);
   const wanted = draft?.lang ?? null;
+  useThemeStyles('mini');
   usePreviewStyles(typeof draft?.css === 'string' ? draft.css : '');
   useSurface('mini', draft?.theme ?? 'light', designOf(site.appearance.client));
 

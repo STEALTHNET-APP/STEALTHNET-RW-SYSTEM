@@ -14,6 +14,7 @@ import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from './topupChoice';
 import { usePaymentConsent } from './Consent';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
+import { usePlainPay } from '../lib/themeStyles';
 
 const TOPUP_KEY = 'sn.cabinet.topup';
 
@@ -38,6 +39,7 @@ function forgetKey(): void {
 }
 
 export function TopUpPage() {
+  usePlainPay();
   const { me, reload, site } = useCabinet();
   const money = clientMoney(site);
   const consent = usePaymentConsent(site);
