@@ -16,6 +16,7 @@ import { autoRenewOf } from './autorenew';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { ConnectSteps } from './ConnectSteps';
 import { DevicesCard } from './DevicesCard';
+import { OtherDeviceCard } from './OtherDevice';
 import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
 import { TelegramReminderBlock } from './TelegramReminder';
@@ -592,6 +593,8 @@ export function SubscriptionPage() {
     </Card>
   ) : null;
 
+  const otherCard = view && !blocked && !preparing && view.status !== 'blocked' ? <OtherDeviceCard view={view} devices={devices} link={subs.link} /> : null;
+
   const devicesCard = preparing && !view ? null : <DevicesCard view={view} devices={devices} loading={!detail.ready} onDevices={detail.setDevices} onError={setError} link={subs.link} addLink />;
 
   const autoSwitch = view ? (
@@ -648,6 +651,7 @@ export function SubscriptionPage() {
         <TelegramReminderBlock />
         <ChannelBonusBlock />
         {connectCard}
+        {otherCard}
         {devicesCard}
         {view ? (
           <Card className="cb-auto" label={t('Автопродление')}>
@@ -671,6 +675,7 @@ export function SubscriptionPage() {
         {subCard}
         {trialCard}
         {connectCard}
+        {otherCard}
         {devicesCard}
       </div>
       <div className="cb-col right">

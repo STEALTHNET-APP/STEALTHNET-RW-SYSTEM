@@ -3,7 +3,7 @@ export const OPEN: Record<string, string> = {
   'Открыть {app}': 'Open {app}',
   'Не открылось?': 'Didn\'t open?',
   'Разрешите открыть приложение, если браузер спросит.': 'If your browser asks, allow it to open the app.',
-  'Ссылка устарела. Откройте бота и возьмите новую.': 'The link has expired. Open the bot and get a new one.',
+  'Ссылка устарела. Получите новую в боте или в кабинете.': 'The link has expired. Get a new one in the bot or your account.',
   'Откройте {app}': 'Open {app}',
   'Добавьте ссылку в {app}': 'Add the link to {app}',
   'Подписка добавится в приложение сама.': 'The subscription is added to the app automatically.',

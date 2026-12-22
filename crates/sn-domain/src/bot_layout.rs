@@ -155,7 +155,7 @@ pub static MENU: [Slot; 18] = [
     ),
 ];
 
-pub static SUBSCRIPTION: [Slot; 9] = [
+pub static SUBSCRIPTION: [Slot; 10] = [
     slot(
         "sub.btn.connect",
         Audience::All,
@@ -165,6 +165,11 @@ pub static SUBSCRIPTION: [Slot; 9] = [
         "sub.btn.copy_link",
         Audience::All,
         "Если у подписки есть ссылка",
+    ),
+    slot(
+        "sub.btn.other_device",
+        Audience::All,
+        "Если включена «Кнопка „Подключить другое устройство“» на экране «Подключение» и подписка действует",
     ),
     slot(
         "sub.btn.devices",
@@ -311,6 +316,7 @@ impl Screen {
             Screen::Subscription => vec![
                 vec!["sub.btn.connect".into()],
                 vec!["sub.btn.copy_link".into()],
+                vec!["sub.btn.other_device".into()],
                 vec!["sub.btn.devices".into()],
                 vec!["sub.btn.locations".into()],
                 vec!["sub.btn.reissue".into()],
@@ -382,6 +388,7 @@ impl MenuFacts {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SubscriptionFacts {
     pub link: bool,
+    pub other_device: bool,
     pub remna: bool,
     pub locations: bool,
     pub reissue: bool,
@@ -393,6 +400,7 @@ impl SubscriptionFacts {
     pub fn shows(&self, key: &str) -> bool {
         match key {
             "sub.btn.connect" | "sub.btn.copy_link" => self.link,
+            "sub.btn.other_device" => self.link && self.other_device,
             "sub.btn.devices" => self.remna,
             "sub.btn.locations" => self.locations,
             "sub.btn.reissue" => self.remna && self.reissue,
@@ -1020,6 +1028,7 @@ mod tests {
         );
         let sub = SubscriptionFacts {
             link: true,
+            other_device: false,
             remna: false,
             locations: false,
             reissue: true,
@@ -1035,6 +1044,17 @@ mod tests {
                 "common.btn.menu"
             ]
         );
+        let other = SubscriptionFacts {
+            other_device: true,
+            ..sub.clone()
+        };
+        assert_eq!(other.keys()[2], "sub.btn.other_device");
+        assert_eq!(other.keys().len(), sub.keys().len() + 1);
+        let no_link = SubscriptionFacts {
+            link: false,
+            ..other
+        };
+        assert!(!no_link.shows("sub.btn.other_device"));
         let many = SubscriptionFacts { many: true, ..sub };
         assert_eq!(
             many.keys(),

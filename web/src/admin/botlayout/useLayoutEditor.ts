@@ -138,7 +138,7 @@ export function useLayoutEditor() {
   const savedLinks = useMemo(() => (view ? linksOf(view) : []), [view]);
   const linksChanged = !sameLinks(links, savedLinks);
 
-  const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, menu: false, picks: null });
+  const connect: ConnectState = wanted ?? (view ? connectState(view.connect) : { on: false, menu: false, other: false, picks: null });
   const connectChanged = view !== null && !sameConnect(connect, connectState(view.connect));
 
   const buyAsk = ask ?? view?.buy.ask ?? false;
@@ -299,7 +299,7 @@ export function useLayoutEditor() {
         ...(modeChanged ? { menu_mode: menuMode } : {}),
         ...(moduleCount ? { module_labels: moduleEdits } : {}),
         ...(linksChanged ? { links } : {}),
-        ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, apps: connect.picks } } : {}),
+        ...(connectChanged ? { connect: { on: connect.on, menu: connect.menu, other_device: connect.other, apps: connect.picks } } : {}),
         ...(askChanged ? { buy_ask: buyAsk } : {}),
         ...(commandsChanged ? { commands } : {}),
         ...(trialChanged ? { trial_always_choose: trialAlwaysChoose } : {}),
@@ -313,7 +313,7 @@ export function useLayoutEditor() {
     } finally {
       setBusy(false);
     }
-  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, trialChanged, trialAlwaysChoose, moduleCount, moduleEdits, apply]);
+  }, [view, drafts, unsaved, busy, changedScreens, hiddenChanges, showChanges, modeChanged, menuMode, links, linksChanged, connect.on, connect.menu, connect.other, connect.picks, connectChanged, buyAsk, askChanged, commands, commandsChanged, withdrawAlways, alwaysChanged, trialChanged, trialAlwaysChoose, moduleCount, moduleEdits, apply]);
 
   return {
     moduleLabels,

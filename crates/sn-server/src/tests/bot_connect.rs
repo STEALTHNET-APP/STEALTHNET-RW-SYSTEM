@@ -201,7 +201,7 @@ async fn страница_перехода_получает_ссылки_по_к
     assert_eq!(refused["error"]["code"], "connect_link.expired");
     assert_eq!(
         refused["error"]["message"],
-        "Ссылка устарела. Откройте бота и возьмите новую"
+        "Ссылка устарела. Получите новую в боте или в кабинете"
     );
     assert!(!refused.to_string().contains("evil"), "{refused}");
     let (status, _, _) = ask(&h, json!({})).await;

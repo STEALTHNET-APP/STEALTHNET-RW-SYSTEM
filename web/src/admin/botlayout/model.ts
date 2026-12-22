@@ -99,8 +99,8 @@ export type ReferralView = {
 export type ConnectApp = { id: string; name: string; auto: boolean; stores: Array<{ ru: string; en: string }> };
 export type ConnectPlatform = { platform: string; title: string; phone: boolean; apps: ConnectApp[] };
 export type ConnectPicks = Record<string, string[]>;
-export type ConnectState = { on: boolean; menu: boolean; picks: ConnectPicks | null };
-export type ConnectView = ConnectState & { off: string | null; platforms: ConnectPlatform[]; picks_max: number };
+export type ConnectState = { on: boolean; menu: boolean; other: boolean; picks: ConnectPicks | null };
+export type ConnectView = Omit<ConnectState, 'other'> & { other_device?: boolean; off: string | null; platforms: ConnectPlatform[]; picks_max: number };
 
 export type Draft = { rows: Rows; custom: boolean };
 
@@ -305,11 +305,11 @@ export function linkChanges(before: LinkButton[], after: LinkButton[]): number {
 }
 
 export function connectState(view: ConnectView): ConnectState {
-  return { on: view.on, menu: view.menu, picks: view.picks };
+  return { on: view.on, menu: view.menu, other: view.other_device === true, picks: view.picks };
 }
 
 export function sameConnect(a: ConnectState, b: ConnectState): boolean {
-  return a.on === b.on && a.menu === b.menu && JSON.stringify(a.picks) === JSON.stringify(b.picks);
+  return a.on === b.on && a.menu === b.menu && a.other === b.other && JSON.stringify(a.picks) === JSON.stringify(b.picks);
 }
 
 export function chosenApps(place: ConnectPlatform, picks: ConnectPicks | null, max: number): ConnectApp[] {
@@ -384,6 +384,10 @@ export const MENU_CONNECT = 'menu.btn.connect';
 
 const MENU_CONNECT_OFF = 'Выключена «Кнопка в главном меню» на экране «Подключение»';
 
+export const OTHER_DEVICE = 'sub.btn.other_device';
+
+const OTHER_DEVICE_OFF = 'Выключена «Кнопка „Подключить другое устройство“» на экране «Подключение»';
+
 const APP_PLACE = /\s*(\(\{app\}\)|\{app\})/g;
 
 export function withConnect(screen: ScreenView, view: ConnectView, state: ConnectState): ScreenView {
@@ -392,6 +396,13 @@ export function withConnect(screen: ScreenView, view: ConnectView, state: Connec
     return {
       ...screen,
       slots: screen.slots.map((slot) => (slot.key === MENU_CONNECT ? { ...slot, off: on ? null : MENU_CONNECT_OFF, shown: on ? screen.states : [] } : slot)),
+    };
+  }
+  if (screen.key === 'subscription' && screen.slots.some((slot) => slot.key === OTHER_DEVICE)) {
+    const on = state.other && view.off === null;
+    return {
+      ...screen,
+      slots: screen.slots.map((slot) => (slot.key === OTHER_DEVICE ? { ...slot, off: on ? null : OTHER_DEVICE_OFF, shown: on ? ['active'] : [] } : slot)),
     };
   }
   if (screen.key !== 'connect') {

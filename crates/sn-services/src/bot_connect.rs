@@ -31,6 +31,7 @@ pub struct ConnectPlatform {
 pub struct ConnectView {
     pub on: bool,
     pub menu: bool,
+    pub other_device: bool,
     pub off: Option<&'static str>,
     pub platforms: Vec<ConnectPlatform>,
     pub picks: Option<Picks>,
@@ -55,7 +56,10 @@ pub struct ConnectPage {
 }
 
 fn expired() -> ServiceError {
-    ServiceError::rejected(EXPIRED, "Ссылка устарела. Откройте бота и возьмите новую")
+    ServiceError::rejected(
+        EXPIRED,
+        "Ссылка устарела. Получите новую в боте или в кабинете",
+    )
 }
 
 pub struct BotConnectOps<'a> {
@@ -98,12 +102,17 @@ impl<'a> BotConnectOps<'a> {
         self.settings().menu && self.active().is_some()
     }
 
+    pub fn other_device(&self) -> bool {
+        self.settings().other_device && self.base().is_some()
+    }
+
     pub fn view(&self) -> ConnectView {
         let settings = self.settings();
         let apps = self.services.connect_apps().current();
         ConnectView {
             on: settings.on,
             menu: settings.menu,
+            other_device: settings.other_device,
             off: self.off(),
             platforms: Platform::ALL
                 .into_iter()

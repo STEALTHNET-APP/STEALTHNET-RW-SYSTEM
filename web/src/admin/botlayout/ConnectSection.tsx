@@ -43,6 +43,21 @@ export function ConnectSection({ view, state, busy, onChange }: Props) {
           </span>
         </div>
       </div>
+      <div className="toggle-row">
+        <Switch
+          on={state.other}
+          onToggle={() => onChange({ ...state, other: !state.other })}
+          label="Кнопка «Подключить другое устройство»"
+          describedBy="kb-connect-o"
+          disabled={busy || (view.off !== null && !state.other)}
+        />
+        <div>
+          <span style={{ fontWeight: 600 }}>Кнопка «Подключить другое устройство»</span>
+          <span id="kb-connect-o" className="cap">
+            На экране подписки появится кнопка: бот пришлёт QR-код и ссылку на страницу с приложением и инструкцией. Ссылка работает 24 часа, входить никуда не нужно. Работает и без подключения прямо в боте.
+          </span>
+        </div>
+      </div>
       <div className="row">
         <span className="rl">Приложения в боте</span>
         <div className="rc">

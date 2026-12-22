@@ -197,6 +197,26 @@ async fn ссылка_ждёт_пока_подписка_готовится() {
 }
 
 #[tokio::test]
+async fn закончившаяся_подписка_не_отдаёт_ссылку_до_продления() {
+    let Some(env) = env().await else { return };
+    let client = telegram_client(&env.services, 5_093_119_009).await;
+    let id = subscription(&env, client, 9009).await;
+    let link = issue(&env, id, LinkSource::Email).await;
+    let mut user = sample_user(9009, "sn_9009");
+    let active = user.clone();
+    user.status = sn_remnawave::UserStatus::Expired;
+    user.expire_at = start() - Duration::days(1);
+    env.remna.insert_user(user);
+    let page = open(&env, &link).await.unwrap();
+    assert_eq!(page.state, PageState::Ended);
+    assert_eq!(page.subscription_url, None);
+    assert_eq!(page.happ_link, None);
+    env.remna.insert_user(active);
+    assert_eq!(open(&env, &link).await.unwrap().state, PageState::Ready);
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn чужую_подписку_не_открыть_и_не_отозвать() {
     let Some(env) = env().await else { return };
     let client = telegram_client(&env.services, 5_093_119_007).await;

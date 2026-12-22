@@ -67,6 +67,7 @@ pub struct Screen {
     pub spare: bool,
     pub app: bool,
     pub picture: Picture,
+    pub photo: Option<Vec<u8>>,
 }
 
 impl Screen {
@@ -79,6 +80,7 @@ impl Screen {
             spare: false,
             app: false,
             picture: Picture::Auto,
+            photo: None,
         }
     }
 
@@ -850,6 +852,14 @@ pub(crate) async fn callback(
         },
         connect::OTHERS => match id_arg(rest) {
             Some(id) => apart(|| connect::others(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
+        },
+        connect::DEVICE => match id_arg(rest) {
+            Some(id) => apart(|| connect::device(turn, client, id)).await?,
+            None => apart(|| main_menu(turn.ctx, client)).await?,
+        },
+        connect::DEVICE_OFF => match id_arg(rest) {
+            Some(id) => apart(|| connect::device_off(turn, client, id)).await?,
             None => apart(|| main_menu(turn.ctx, client)).await?,
         },
         locations::OPEN => match id_arg(rest) {

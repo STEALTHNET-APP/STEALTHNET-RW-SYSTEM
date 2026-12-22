@@ -25,6 +25,7 @@ pub mod notify;
 pub mod pacer;
 mod payment;
 pub mod photos;
+mod qr;
 mod screens;
 pub mod session;
 pub mod stars;

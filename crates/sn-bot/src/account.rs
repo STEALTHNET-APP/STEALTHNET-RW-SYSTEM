@@ -316,6 +316,7 @@ pub async fn subscription(
     };
     let facts = SubscriptionFacts {
         link: connect.is_some(),
+        other_device: services.bot_connect().other_device() && text::usable(sub, services.now()),
         remna: sub.remna.is_some(),
         locations: crate::locations::text_of(&services, sub).await?.is_some(),
         reissue: settings.client_access.self_reissue,
@@ -331,6 +332,9 @@ pub async fn subscription(
                     .as_ref()
                     .and_then(|url| crate::connect::entry(&services, c, id, url)),
                 "sub.btn.copy_link" => connect.as_ref().and_then(|url| ui::copy(c, key, url)),
+                "sub.btn.other_device" => {
+                    ui::button(c, key, &[], format!("{}:{id}", crate::connect::DEVICE))
+                }
                 "sub.btn.devices" => ui::button(c, key, &[], format!("dev:{id}")),
                 "sub.btn.locations" => {
                     ui::button(c, key, &[], format!("{}:{id}", crate::locations::OPEN))

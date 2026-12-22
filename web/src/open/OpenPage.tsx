@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { guessConnectPlatform, local, PLATFORM_NAME, type LinkButton } from '../cabinet/connect';
 import { api, ApiError } from '../lib/api';
 import { appScheme } from '../lib/appScheme';
@@ -8,9 +8,13 @@ import { usePhone } from '../lib/media';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { designOf, readStored, useSurface, useSystemTheme, type Theme } from '../lib/theme';
 import { useThemeStyles } from '../lib/themeStyles';
+import type { DevicePage } from './Guest';
 import { pickApp, type PageApp, type PageApps, type Picked } from './pick';
 import { sameVisit, takeVisit, watchStay, type KeyVisit, type Visit } from './visit';
 import './open.css';
+
+const guestPage = () => import('./Guest');
+const Guest = lazy(guestPage);
 
 type Opened = {
   name: string;
@@ -23,9 +27,9 @@ type Opened = {
 
 type Connected = { locale: Lang; subscription_url: string; apps: PageApps };
 type Chosen = Picked & { url: string };
-type Answer = { kind: 'once'; view: Opened } | { kind: 'lasting'; chosen: Chosen };
+type Answer = { kind: 'once'; view: Opened } | { kind: 'lasting'; chosen: Chosen } | { kind: 'device'; page: DevicePage };
 
-type Failure = { text: string; again: boolean };
+type Failure = { text: string; again: boolean; title?: string; resend?: boolean };
 
 const NO_LINK: Failure = { text: msg('Откройте «Подключение» в мини-приложении и нажмите кнопку ещё раз.'), again: false };
 const EXPIRED: Failure = { text: msg('Ссылка устарела. Вернитесь в Telegram и нажмите кнопку ещё раз.'), again: false };
@@ -33,11 +37,21 @@ const VPN_DOWN = msg('Сервис VPN сейчас недоступен. Поп
 
 const TEXTS: Record<string, string> = {
   'app_link.expired': EXPIRED.text,
-  'connect_link.expired': msg('Ссылка устарела. Откройте бота и возьмите новую.'),
+  'connect_link.expired': msg('Ссылка устарела. Получите новую в боте или в кабинете.'),
   'app_link.taken': msg('Эту ссылку уже открыли в другом окне. Вернитесь в Telegram и нажмите кнопку ещё раз.'),
   'app_link.no_app': msg('Эту кнопку убрали. Вернитесь в Telegram и откройте «Подключение» заново.'),
   'app_link.not_ready': msg('Подписка ещё не готова: ссылка появится, когда она заработает.'),
 };
+
+function deviceFailure(err: unknown): Failure {
+  if (err instanceof ApiError && err.code === 'device_link.expired') {
+    return { title: msg('Ссылка не работает'), text: msg('Попросите новую у того, кто её прислал.'), again: false };
+  }
+  if (err instanceof ApiError && err.code === 'device_link.email_expired') {
+    return { title: msg('Ссылка не работает'), text: msg('Ссылка из письма устарела. Получите ключ ещё раз.'), again: false, resend: true };
+  }
+  return { ...failure(err), title: msg('Страница не открылась') };
+}
 
 function failure(err: unknown): Failure {
   if (!(err instanceof ApiError)) {
@@ -55,6 +69,10 @@ async function ask(visit: Visit): Promise<{ answer: Answer | null; locale: Lang 
   if ('token' in visit) {
     const view = await api<Opened>('/api/public/app-link', { method: 'POST', body: visit });
     return { answer: appScheme(view.link) ? { kind: 'once', view } : null, locale: view.locale };
+  }
+  if ('device' in visit) {
+    const page = await guestPage().then((guest) => guest.askDevice(visit.device));
+    return { answer: { kind: 'device', page }, locale: page.locale };
   }
   const { key, app, platform }: KeyVisit = visit;
   const page = await api<Connected>('/api/public/connect-link', { method: 'POST', body: { key } });
@@ -85,7 +103,7 @@ function useOpened() {
       return;
     }
     let gone = false;
-    setView(null);
+    setView((known) => (known?.kind === 'device' && 'device' in visit ? known : null));
     setFailed(null);
     ask(visit)
       .then(({ answer, locale: own }) => {
@@ -100,7 +118,8 @@ function useOpened() {
       })
       .catch((err) => {
         if (!gone) {
-          setFailed(failure(err));
+          setView(null);
+          setFailed('device' in visit ? deviceFailure(err) : failure(err));
         }
       });
     return () => {
@@ -306,6 +325,13 @@ export function OpenPage() {
   if (!loadedSite || !themed) {
     return <main className="oa" aria-busy="true" />;
   }
+  if (ready && view?.kind === 'device') {
+    return (
+      <Suspense fallback={<main className="oa" aria-busy="true" />}>
+        <Guest page={view.page} site={site} phone={phone} onAgain={again} />
+      </Suspense>
+    );
+  }
   return (
     <main className="oa" aria-busy={!ready}>
       <div className="oa-box">
@@ -317,7 +343,7 @@ export function OpenPage() {
         {ready && view?.kind === 'lasting' ? <Lasting key={`${view.chosen.url} ${view.chosen.app?.link ?? ''}`} chosen={view.chosen} /> : null}
         {ready && failed ? (
           <section className="oa-card">
-            <h1 className="oa-title">{t('Приложение не открылось')}</h1>
+            <h1 className="oa-title">{t(failed.title ?? msg('Приложение не открылось'))}</h1>
             <p className="oa-sub" role="alert">
               {t(failed.text)}
             </p>
@@ -325,7 +351,11 @@ export function OpenPage() {
               <button type="button" className="oa-btn" onClick={again}>
                 {t('Повторить')}
               </button>
-            ) : bot ? (
+            ) : failed.resend ? (
+              <a className="oa-btn" href="/buy/resend">
+                {t('Получить ключ ещё раз')}
+              </a>
+            ) : bot && !failed.title ? (
               <a className="oa-btn" href={bot}>
                 {t('Вернуться в бот')}
               </a>

@@ -195,3 +195,20 @@ test('слежение останавливается вместе со стра
   screen.wait();
   assert.equal(stayed, 0);
 });
+
+test('ссылка для другого устройства отличается от ссылки кнопки и переживает перезагрузку', () => {
+  const device = `d${TOKEN}`;
+  const { page, kept, addresses } = fakePage({ hash: `#${device}` });
+  const visit = takeVisit(page);
+  assert.deepEqual(visit, { device });
+  assert.deepEqual(addresses, [[{ idx: 0 }, '', '/open-app']]);
+  assert.deepEqual(JSON.parse(kept.get('sn.open')), { device });
+  assert.deepEqual(takeVisit(page), visit);
+  assert.equal(sameVisit(visit, { device }), true);
+  assert.equal(sameVisit(visit, { device: `d${OTHER}` }), false);
+  assert.equal(sameVisit(visit, { token: TOKEN, holder: '0'.repeat(32) }), false);
+  assert.equal(sameVisit(visit, { key: 'k', app: null, platform: null }), false);
+  for (const hash of [`#d${TOKEN.toUpperCase()}`, `#d${TOKEN}0`, `#e${TOKEN}`]) {
+    assert.equal(takeVisit(fakePage({ hash }).page), null);
+  }
+});

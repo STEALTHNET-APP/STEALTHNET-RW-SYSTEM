@@ -1,0 +1,68 @@
+.cb-other p {
+  margin: 0;
+}
+
+.cb-other-row {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+
+.cb-other-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cb-other .cb-other-link {
+  flex: 0 0 auto;
+  display: block;
+  line-height: 42px;
+  user-select: all;
+}
+
+.cb-other-url {
+  color: var(--ink-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.cb-other-qr {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.cb-other-qr .qr {
+  display: block;
+  max-width: 100%;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.cb-other-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.cb-other-foot .cb-text {
+  align-self: center;
+  margin: 0;
+}
+
+.cb-phone .cb-other-foot {
+  flex-direction: column;
+  align-items: stretch;
+  padding-top: 12px;
+}

@@ -1,6 +1,7 @@
 export type TokenVisit = { token: string; holder: string };
 export type KeyVisit = { key: string; app: string | null; platform: string | null };
-export type Visit = TokenVisit | KeyVisit;
+export type DeviceVisit = { device: string };
+export type Visit = TokenVisit | KeyVisit | DeviceVisit;
 
 export type VisitPage = {
   location: { hash: string; pathname: string };
@@ -17,6 +18,7 @@ export type StayPage = {
 export const STAY_MS = 2000;
 const SAVED = 'sn.open';
 const TOKEN = /^[0-9a-f]{64}$/;
+const DEVICE = /^d[0-9a-f]{64}$/;
 const HOLDER = /^[0-9a-f]{32}$/;
 const KEY_MAX = 2048;
 const NAME_MAX = 80;
@@ -34,9 +36,12 @@ function keyVisit(key: unknown, app: unknown, platform: unknown): KeyVisit | nul
 
 function saved(page: VisitPage): Visit | null {
   try {
-    const visit = JSON.parse(page.sessionStorage.getItem(SAVED) ?? 'null') as Partial<TokenVisit & KeyVisit> | null;
+    const visit = JSON.parse(page.sessionStorage.getItem(SAVED) ?? 'null') as Partial<TokenVisit & KeyVisit & DeviceVisit> | null;
     if (visit && TOKEN.test(visit.token ?? '') && HOLDER.test(visit.holder ?? '')) {
       return { token: visit.token as string, holder: visit.holder as string };
+    }
+    if (visit && DEVICE.test(visit.device ?? '')) {
+      return { device: visit.device as string };
     }
     return keyVisit(visit?.key, visit?.app, visit?.platform);
   } catch {
@@ -64,12 +69,18 @@ export function sameVisit(a: Visit | null, b: Visit | null): boolean {
   if ('token' in a || 'token' in b) {
     return 'token' in a && 'token' in b && a.token === b.token;
   }
+  if ('device' in a || 'device' in b) {
+    return 'device' in a && 'device' in b && a.device === b.device;
+  }
   return a.key === b.key && a.app === b.app && a.platform === b.platform;
 }
 
 function fromAddress(raw: string, before: Visit | null): Visit | null {
   if (TOKEN.test(raw)) {
     return before && 'token' in before && before.token === raw ? before : { token: raw, holder: newHolder() };
+  }
+  if (DEVICE.test(raw)) {
+    return { device: raw };
   }
   const params = new URLSearchParams(raw);
   return keyVisit(params.get('k') ?? params.get('key'), params.get('a') ?? params.get('client'), params.get('p'));

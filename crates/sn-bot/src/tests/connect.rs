@@ -80,7 +80,7 @@ async fn in_menu(bench: &Bench, menu: bool) {
                 connect: Some(BotConnect {
                     on: true,
                     menu,
-                    apps: None,
+                    ..BotConnect::default()
                 }),
                 ..LayoutUpdate::default()
             },
@@ -1048,5 +1048,91 @@ async fn экран_подключения_влезает_в_пределы_tele
         assert_eq!(shown.target("Скопировать ключ"), None);
         assert!(shown.flat().iter().any(|(_, target)| *target == "m"));
     }
+    bench.db.cleanup().await;
+}
+
+async fn other_device(bench: &Bench, on: bool) {
+    bench
+        .services
+        .bot_layout()
+        .update(
+            &LayoutUpdate {
+                connect: Some(BotConnect {
+                    other_device: on,
+                    ..BotConnect::default()
+                }),
+                ..LayoutUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+}
+
+async fn active_links(bench: &Bench) -> i64 {
+    let mut conn = bench.services.store().conn().await.unwrap();
+    sqlx::query_scalar("SELECT count(*) FROM device_links WHERE source = 'bot'")
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn другое_устройство_получает_картинку_с_кодом_и_ссылку() {
+    let Some(bench) = bench().await else { return };
+    public_site(&bench.services).await;
+    let remna = Arc::new(FakeRemnawave::new());
+    let person = client(&bench, &remna, 4121, "ru", 1).await;
+    let id = person.ids[0];
+    let open = format!("cond:{id}");
+    let card = tap(&bench, &person, &format!("sub:{id}")).await;
+    assert_eq!(card.target("Подключить другое устройство"), None);
+    let old = tap(&bench, &person, &open).await;
+    assert_eq!(old.flat(), card.flat());
+    assert_eq!(active_links(&bench).await, 0);
+
+    other_device(&bench, true).await;
+    let shown = tap(&bench, &person, &format!("sub:{id}")).await;
+    assert_eq!(
+        shown.target("Подключить другое устройство"),
+        Some(open.as_str())
+    );
+    let seen = bench.server.received_requests().await.unwrap().len();
+    handle_update(&bench.ctx, press(9_001, &person.from, &open)).await;
+    let calls = bench.server.received_requests().await.unwrap();
+    let sent = calls
+        .iter()
+        .skip(seen)
+        .find(|r| {
+            let path = r.url.path();
+            path.ends_with("/sendPhoto") || path.ends_with("/editMessageMedia")
+        })
+        .expect("картинка с QR-кодом не отправлена");
+    let body = String::from_utf8_lossy(&sent.body).into_owned();
+    assert!(body.contains("PNG"));
+    assert!(body.contains(&format!("{SITE}/open-app#d")), "{body}");
+    assert!(body.contains("Скопировать ссылку"));
+    assert!(body.contains(&format!("condx:{id}")));
+    assert!(!body.contains("sub.example.com"));
+    assert_eq!(active_links(&bench).await, 1);
+
+    let off = tap(&bench, &person, &format!("condx:{id}")).await;
+    assert!(off.text.contains("Ссылка отключена"));
+    assert_eq!(off.target("Получить новую ссылку"), Some(open.as_str()));
+    assert_eq!(active_links(&bench).await, 0);
+
+    let stranger = client(&bench, &remna, 4122, "ru", 1).await;
+    tap(&bench, &stranger, &open).await;
+    assert_eq!(active_links(&bench).await, 0);
+
+    expire(&bench, id).await;
+    let mut user = sample_user(41210, "reference_41210");
+    user.expire_at = now() - chrono::Duration::days(1);
+    user.status = sn_remnawave::UserStatus::Expired;
+    remna.insert_user(user);
+    let ended = tap(&bench, &person, &format!("sub:{id}")).await;
+    assert_eq!(ended.target("Подключить другое устройство"), None);
+    tap(&bench, &person, &open).await;
+    assert_eq!(active_links(&bench).await, 0);
     bench.db.cleanup().await;
 }

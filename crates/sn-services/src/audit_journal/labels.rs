@@ -2333,6 +2333,10 @@ const FIELDS: &[(&str, &str)] = &[
     ("show_unsubscribed", "Видны только клиентам без подписки"),
     ("bot_connect", "Подключение в боте"),
     ("bot_connect_menu", "Кнопка подключения в главном меню бота"),
+    (
+        "bot_connect_other_device",
+        "Кнопка «Подключить другое устройство» в боте",
+    ),
     ("bot_connect_apps", "Приложения в боте"),
     ("bot_buy_ask", "Вопрос «Продлить или новая» в боте"),
     ("bot_commands", "Команды /subscriptions и /referral в боте"),

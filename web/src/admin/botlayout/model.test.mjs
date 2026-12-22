@@ -368,7 +368,7 @@ const connectScreen = () => ({
 });
 
 test('экран подключения в просмотре собирается из списка приложений', () => {
-  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, picks: null });
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, other: false, picks: null });
   const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
   assert.equal(by['connect.btn.auto'].text, 'Автоподключение Happ');
   assert.equal(by['connect.btn.auto'].parts.length, 1);
@@ -389,7 +389,7 @@ test('экран подключения в просмотре собираетс
     [['connect.btn.ios', 0], ['connect.btn.ios', 1], ['connect.btn.android', null]],
   ]);
   const other = { ...connectScreen(), key: 'menu' };
-  assert.equal(withConnect(other, CONNECT, { on: true, menu: false, picks: null }), other);
+  assert.equal(withConnect(other, CONNECT, { on: true, menu: false, other: false, picks: null }), other);
 });
 
 test('отметки оператора меняют состав, а удалённые приложения не мешают', () => {
@@ -406,15 +406,15 @@ test('отметки оператора меняют состав, а удалё
   assert.deepEqual(both, { ios: ['happ', 'beta'], android: ['happ'] });
   assert.deepEqual(togglePick(CONNECT, both, 'android', 'happ'), { ios: ['happ', 'beta'] });
 
-  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, picks: { ios: ['beta'] } });
+  const screen = withConnect(connectScreen(), CONNECT, { on: true, menu: false, other: false, picks: { ios: ['beta'] } });
   const by = Object.fromEntries(screen.slots.map((item) => [item.key, item]));
   assert.deepEqual(by['connect.btn.auto'].shown, []);
   assert.equal(by['connect.btn.auto'].text, 'Автоподключение');
   assert.equal(by['connect.btn.ios'].text, 'Скачать на iPhone (Beta)');
   assert.deepEqual(by['connect.btn.android'].shown, []);
-  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: false, picks: null }), true);
-  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: false, picks: {} }), false);
-  assert.equal(sameConnect({ on: true, menu: false, picks: null }, { on: true, menu: true, picks: null }), false);
+  assert.equal(sameConnect({ on: true, menu: false, other: false, picks: null }, { on: true, menu: false, other: false, picks: null }), true);
+  assert.equal(sameConnect({ on: true, menu: false, other: false, picks: null }, { on: true, menu: false, other: false, picks: {} }), false);
+  assert.equal(sameConnect({ on: true, menu: false, other: false, picks: null }, { on: true, menu: true, other: false, picks: null }), false);
 });
 
 test('кнопка подключения в главном меню видна, только пока её включили', () => {
@@ -431,19 +431,19 @@ test('кнопка подключения в главном меню видна,
     links: [],
   };
   const seen = (view, state) => withConnect(menu, view, state).slots[1];
-  const on = seen(CONNECT, { on: true, menu: true, picks: null });
+  const on = seen(CONNECT, { on: true, menu: true, other: false, picks: null });
   assert.deepEqual(on.shown, states);
   assert.equal(on.off, null);
   for (const [view, state] of [
-    [CONNECT, { on: true, menu: false, picks: null }],
-    [CONNECT, { on: false, menu: true, picks: null }],
-    [{ ...CONNECT, off: 'Не задан адрес сервиса' }, { on: true, menu: true, picks: null }],
+    [CONNECT, { on: true, menu: false, other: false, picks: null }],
+    [CONNECT, { on: false, menu: true, other: false, picks: null }],
+    [{ ...CONNECT, off: 'Не задан адрес сервиса' }, { on: true, menu: true, other: false, picks: null }],
   ]) {
     const off = seen(view, state);
     assert.deepEqual(off.shown, []);
     assert.match(off.off, /Кнопка в главном меню/);
   }
-  assert.equal(withConnect(menu, CONNECT, { on: true, menu: true, picks: null }).slots[0], menu.slots[0]);
+  assert.equal(withConnect(menu, CONNECT, { on: true, menu: true, other: false, picks: null }).slots[0], menu.slots[0]);
 });
 
 test('номер и ник клиента видны в просмотре меню, подписки и подключения', () => {
@@ -584,4 +584,15 @@ test('кнопка на свой экран работает только в г�
   assert.ok(linkProblem({ ...link, open_screen: '' }, 64));
   assert.ok(linkProblem({ ...link, screen: 'subscription' }, 64));
   assert.ok(linkProblem({ ...link, url: 'https://example.org/' }, 64));
+});
+
+test('кнопка другого устройства видна только после включения и не зависит от подключения в боте', () => {
+  const slot = { key: 'sub.btn.other_device', off: 'x', shown: [] };
+  const screen = { key: 'subscription', states: ['active', 'ended'], slots: [slot] };
+  const state = { on: false, menu: false, other: true, picks: null };
+  assert.deepEqual(withConnect(screen, CONNECT, state).slots[0].shown, ['active']);
+  assert.equal(withConnect(screen, CONNECT, state).slots[0].off, null);
+  assert.deepEqual(withConnect(screen, CONNECT, { ...state, other: false }).slots[0].shown, []);
+  assert.deepEqual(withConnect(screen, { ...CONNECT, off: 'Не задан адрес сервиса' }, state).slots[0].shown, []);
+  assert.equal(sameConnect(state, { ...state, other: false }), false);
 });

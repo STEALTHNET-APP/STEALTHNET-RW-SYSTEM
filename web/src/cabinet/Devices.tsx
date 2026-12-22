@@ -53,6 +53,11 @@ export function DevicesPage() {
           <h2 className="cb-h2">{t('Новое устройство')}</h2>
           <p className="cb-ink2">{t('Установите приложение и добавьте в него подписку: ссылка, QR-код и шаги — на главной странице кабинета. Устройство появится в списке после первого подключения.')}</p>
           <div className="cb-btns">
+            {ended ? null : (
+              <Link to={subs.link('/cabinet#other')} className="cb-main">
+                {t('Подключить другое устройство')}
+              </Link>
+            )}
             <Link to={subs.link('/cabinet#connect')} className="cb-second">
               {t('Как подключить')}
             </Link>

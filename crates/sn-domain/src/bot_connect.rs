@@ -22,6 +22,8 @@ pub struct BotConnect {
     pub on: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub menu: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other_device: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<Picks>,
 }
@@ -56,6 +58,7 @@ impl BotConnect {
         Ok(BotConnect {
             on: self.on,
             menu: self.menu,
+            other_device: self.other_device,
             apps: Some(out).filter(|picks| !picks.is_empty()),
         })
     }
@@ -375,6 +378,24 @@ mod tests {
             ..on
         };
         assert!(picked.clean(&apps).unwrap().menu);
+    }
+
+    #[test]
+    fn кнопка_другого_устройства_по_умолчанию_выключена_и_не_пишется_в_настройку() {
+        let old: BotConnect = serde_json::from_value(serde_json::json!({ "on": true })).unwrap();
+        assert!(!old.other_device);
+        let on = BotConnect {
+            other_device: true,
+            apps: Some(Picks::new()),
+            ..BotConnect::default()
+        };
+        assert!(!on.is_default());
+        let clean = on.clean(&list(vec![])).unwrap();
+        assert!(clean.other_device);
+        assert_eq!(
+            serde_json::to_value(&clean).unwrap(),
+            serde_json::json!({ "on": false, "other_device": true })
+        );
     }
 
     #[test]

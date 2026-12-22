@@ -13,12 +13,15 @@ use sn_domain::connect::{LINK_MAX, Platform};
 use sn_domain::ids::SubscriptionId;
 use sn_domain::lang;
 use sn_services::bot_content::BotContent;
+use sn_services::device_links::LinkSource;
 use sn_services::{Actor, Services};
 use sn_store::Db;
 
 pub const OPEN: &str = "con";
 pub const OTHERS: &str = "cono";
 pub const MENU: &str = "conm";
+pub const DEVICE: &str = "cond";
+pub const DEVICE_OFF: &str = "condx";
 const OTHERS_MAX: usize = 90;
 
 struct Target {
@@ -294,6 +297,108 @@ pub async fn others(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Scr
                 .rows(rows)
                 .push(ui::back(c, format!("{OPEN}:{id}")))
                 .push(ui::menu(c)),
+        )
+        .section(Section::Connect))
+}
+
+pub async fn device(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
+    if !services.bot_connect().other_device() {
+        return account::subscription(turn, client, id).await;
+    }
+    let sid = SubscriptionId(id);
+    let view = match services
+        .subscriptions()
+        .view(sid, Actor::Client(client.id), true)
+        .await
+    {
+        Ok(view) if text::usable(&view.subscription, services.now()) => view,
+        Ok(_) => return account::subscription(turn, client, id).await,
+        Err(err) => return Ok(Screen::notice(text::user_error(&err))),
+    };
+    let content = services.bot_content_in(lang::current());
+    let c = &*content;
+    let back = Keyboard::new().pair(ui::back(c, format!("sub:{id}")), ui::menu(c));
+    let mirror = &view.subscription.mirror;
+    if let (Some(count), Some(limit)) = (
+        mirror.devices_count,
+        mirror.hwid_limit.filter(|limit| *limit > 0),
+    ) && count >= limit
+    {
+        let devices = ui::button(c, "sub.btn.devices", &[], format!("dev:{id}"));
+        return Ok(Screen::new(ui::text(
+            c,
+            "other.full",
+            &[
+                ("count", Text(&count.to_string())),
+                ("limit", Text(&limit.to_string())),
+            ],
+        ))
+        .keyboard(
+            Keyboard::new()
+                .push(devices)
+                .pair(ui::back(c, format!("sub:{id}")), ui::menu(c)),
+        )
+        .section(Section::Connect));
+    }
+    let link = match services
+        .device_links()
+        .issue_own(sid, client.id, LinkSource::Bot)
+        .await
+    {
+        Ok(link) => link,
+        Err(err) => return Ok(Screen::notice(text::user_error(&err)).keyboard(back)),
+    };
+    let Some(url) = link.url else {
+        return account::subscription(turn, client, id).await;
+    };
+    let until = sn_services::renewal_rules::moment(
+        link.expires_at,
+        services.settings().remna_offset(),
+        lang::current(),
+    );
+    let mut screen = Screen::new(ui::text(
+        c,
+        "other.title",
+        &[("url", Text(&url)), ("date", Text(&until))],
+    ))
+    .keyboard(
+        Keyboard::new()
+            .push(ui::copy(c, "other.btn.copy", &url))
+            .push(ui::button(
+                c,
+                "other.btn.revoke",
+                &[],
+                format!("{DEVICE_OFF}:{id}"),
+            ))
+            .pair(ui::back(c, format!("sub:{id}")), ui::menu(c)),
+    )
+    .section(Section::Connect);
+    screen.photo = crate::qr::png(&url);
+    Ok(screen)
+}
+
+pub async fn device_off(turn: &mut Turn<'_>, client: &Client, id: i64) -> Result<Screen, BotError> {
+    let services = turn.services().clone();
+    if let Err(err) = services
+        .device_links()
+        .revoke_own(SubscriptionId(id), client.id)
+        .await
+    {
+        return Ok(Screen::notice(text::user_error(&err)));
+    }
+    let content = services.bot_content_in(lang::current());
+    let c = &*content;
+    let again = services
+        .bot_connect()
+        .other_device()
+        .then(|| ui::button(c, "other.btn.new", &[], format!("{DEVICE}:{id}")))
+        .flatten();
+    Ok(Screen::new(ui::text(c, "other.revoked", &[]))
+        .keyboard(
+            Keyboard::new()
+                .push(again)
+                .pair(ui::back(c, format!("sub:{id}")), ui::menu(c)),
         )
         .section(Section::Connect))
 }

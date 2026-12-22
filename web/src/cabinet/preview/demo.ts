@@ -396,11 +396,15 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState, asks = false
     { id: 1, at: ago(6 * DAY), text: names.offer, image: null, buttons: [{ text: names.offerButton, path: '/cabinet/pay' }], unread: false },
   ];
 
-  const answers: Array<[RegExp, (body: unknown, path: string) => unknown]> = [
+  const answers: Array<[RegExp, (body: unknown, path: string, method: string) => unknown]> = [
     [/^\/api\/client\/me$/, () => me],
     [/^\/api\/client\/subscriptions$/, () => subs],
     [/^\/api\/client\/subscriptions\/\d+$/, () => subs[0] ?? null],
     [/^\/api\/client\/subscriptions\/\d+\/devices$/, () => devices],
+    [
+      /^\/api\/client\/subscriptions\/\d+\/device-link$/,
+      (_body, _path, method) => (method === 'POST' ? { path: `/open-app#d${'0'.repeat(64)}`, expires_at: ago(-DAY) } : method === 'DELETE' ? { removed: 1 } : { until: null }),
+    ],
     [/^\/api\/client\/catalog(\?.*)?$/, () => catalog],
     [/^\/api\/client\/quote$/, (body) => quote((body ?? {}) as Parameters<typeof quote>[0])],
     [/^\/api\/client\/items\/quote$/, (body) => itemQuote((body ?? {}) as Parameters<typeof itemQuote>[0])],
@@ -447,7 +451,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState, asks = false
     news,
     answer: (path, options) => {
       const found = answers.find(([pattern]) => pattern.test(path));
-      return found ? Promise.resolve(found[1](options.body, path)) : Promise.reject(new ApiError(404, 'preview', ''));
+      return found ? Promise.resolve(found[1](options.body, path, options.method ?? 'GET')) : Promise.reject(new ApiError(404, 'preview', ''));
     },
   };
 }

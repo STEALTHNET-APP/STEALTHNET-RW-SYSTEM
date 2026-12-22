@@ -37,6 +37,31 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
     if screen.menu {
         keyboard = keyboard.push(ui::menu(&content));
     }
+    if let Some(bytes) = screen
+        .photo
+        .as_deref()
+        .filter(|_| visible_len(&screen.text) <= CAPTION_MAX)
+    {
+        let photo = PhotoInput::Upload {
+            bytes,
+            content_type: "image/png",
+        };
+        match send_picture(
+            ctx,
+            target,
+            photo,
+            &strip_custom_emoji(&screen.text),
+            &keyboard.plain(),
+        )
+        .await
+        {
+            Ok(_) => return Ok(()),
+            Err(err) if err.is_forbidden() => return Err(err.into()),
+            Err(err) => {
+                tracing::warn!(error = %err, "QR-код не отправлен, экран уйдёт текстом")
+            }
+        }
+    }
     let image = picture(&content, screen);
     let custom = screen.text.contains("<tg-emoji") || keyboard.has_custom_emoji();
     let sent = match deliver(ctx, target, &screen.text, &keyboard, image.as_ref()).await {

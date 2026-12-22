@@ -51,6 +51,7 @@ pub struct Install {
     pub module_buttons: Vec<crate::ext_modules::bot::ModuleButton>,
     pub connect: bool,
     pub connect_menu: bool,
+    pub other_device: bool,
     pub locations: bool,
     pub payouts: bool,
     pub payout_min: Option<Money>,
@@ -144,6 +145,7 @@ impl Install {
             module_buttons,
             connect: services.bot_connect().active().is_some(),
             connect_menu: services.bot_connect().in_menu(),
+            other_device: services.bot_connect().other_device(),
             ..links
         }
     }
@@ -222,6 +224,7 @@ impl Install {
     pub fn subscription(&self, link: bool, remna: bool) -> SubscriptionFacts {
         SubscriptionFacts {
             link,
+            other_device: self.other_device,
             remna,
             locations: self.locations,
             reissue: self.reissue,
@@ -275,6 +278,9 @@ impl Install {
                 })
                 .or_else(|| (!self.site).then(|| "Не задан адрес сервиса".to_string())),
             "menu.btn.language" => (!self.english).then(|| "Английский выключен в «Языки»".to_string()),
+            "sub.btn.other_device" => (!self.other_device).then(|| {
+                "Выключена «Кнопка „Подключить другое устройство“» на экране «Подключение»".to_string()
+            }),
             "sub.btn.reissue" => (!self.reissue).then(|| {
                 "Выключено «Выпускать новую ссылку подписки» в «Кабинет и мини-приложение»".to_string()
             }),
@@ -503,6 +509,10 @@ fn shown_in(screen: Screen, install: &Install, key: &str) -> Vec<ClientState> {
                     .menu(*state != ClientState::New, trial_left, false)
                     .shows(key)
             })
+            .collect(),
+        Screen::Subscription if key == "sub.btn.other_device" => Some(ClientState::Active)
+            .into_iter()
+            .filter(|_| install.other_device)
             .collect(),
         Screen::Subscription => [ClientState::Active, ClientState::Ended]
             .into_iter()
@@ -854,6 +864,14 @@ impl<'a> BotLayoutOps<'a> {
                     "Подключение в боте не включить. {off}. Адрес меняется в «Настройки → Общие → Адрес сервиса»"
                 )));
             }
+            if connect.other_device
+                && !current.connect.other_device
+                && let Some(off) = self.services.bot_connect().off()
+            {
+                return Err(invalid(format!(
+                    "Кнопку «Подключить другое устройство» не включить. {off}. Адрес меняется в «Настройки → Общие → Адрес сервиса»"
+                )));
+            }
             next.connect = connect;
         }
         if let Some(on) = update.trial_always_choose {
@@ -888,6 +906,9 @@ impl<'a> BotLayoutOps<'a> {
         }
         if next.connect.menu != current.connect.menu {
             details["bot_connect_menu"] = json!(next.connect.menu);
+        }
+        if next.connect.other_device != current.connect.other_device {
+            details["bot_connect_other_device"] = json!(next.connect.other_device);
         }
         if next.connect.apps != current.connect.apps {
             details["bot_connect_apps"] = json!(next.connect.apps);

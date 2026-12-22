@@ -97,6 +97,48 @@ async fn без_своей_раскладки_меню_идёт_стандарт
 }
 
 #[tokio::test]
+async fn кнопка_другого_устройства_включается_отдельно_и_только_при_адресе_с_https() {
+    let Some((db, services, admin)) = setup().await else {
+        return;
+    };
+    let ops = services.bot_layout();
+    let slot = |view: &LayoutView| {
+        screen(view, Screen::Subscription)
+            .slots
+            .iter()
+            .find(|s| s.key == "sub.btn.other_device")
+            .unwrap()
+            .clone()
+    };
+    let wanted = |on: bool| LayoutUpdate {
+        connect: Some(BotConnect {
+            other_device: on,
+            ..BotConnect::default()
+        }),
+        ..LayoutUpdate::default()
+    };
+    let refused = ops.update(&wanted(true), admin).await.unwrap_err();
+    assert!(refused.to_string().contains("Не задан адрес сервиса"));
+    public_url(&services, "https://vpn.example.com").await;
+    let standard = slot(&ops.view().await.unwrap());
+    assert!(standard.off.is_some());
+    assert!(standard.shown.is_empty());
+
+    let view = ops.update(&wanted(true), admin).await.unwrap();
+    assert!(view.connect.other_device);
+    assert!(!view.connect.on);
+    assert_eq!(slot(&view).off, None);
+    assert_eq!(slot(&view).shown, vec![ClientState::Active]);
+    let (_, details) = last_audit(&services).await;
+    assert_eq!(details["bot_connect_other_device"], serde_json::json!(true));
+    assert!(crate::audit_journal::labels::field_label("bot_connect_other_device").is_some());
+
+    let view = ops.update(&wanted(false), admin).await.unwrap();
+    assert!(slot(&view).shown.is_empty());
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn кнопка_подключения_в_меню_включается_отдельно() {
     let Some((db, services, admin)) = setup().await else {
         return;
@@ -115,7 +157,7 @@ async fn кнопка_подключения_в_меню_включается_о
         connect: Some(BotConnect {
             on,
             menu,
-            apps: None,
+            ..BotConnect::default()
         }),
         ..LayoutUpdate::default()
     };

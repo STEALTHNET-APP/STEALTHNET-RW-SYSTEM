@@ -8,6 +8,7 @@ import { QrCode } from '../lib/qr';
 import { renewPath } from '../cabinet/buyAsk';
 import { appName, deviceIcon, type Device } from '../cabinet/model';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
+import { MiniOther } from './MiniOther';
 import { MiniSteps } from './MiniSteps';
 import { openExternal } from './telegram';
 
@@ -165,7 +166,18 @@ export function MiniConnect() {
         />
       )}
       {error ? <p className="mn-error">{error}</p> : null}
-      <section aria-label={t('Устройства')} className="mn-devsec">
+      {view.status === 'blocked' || me.client.status === 'blocked' || (!url && ready) ? null : (
+        <MiniOther
+          view={view}
+          devices={devices}
+          limit={limit}
+          brand={site.brand_name}
+          renew={renewPath('/app/plans', me, view)}
+          mayBuy={sold}
+          mayDrop={site.client_access?.devices !== false}
+        />
+      )}
+      <section id="devices" aria-label={t('Устройства')} className="mn-devsec">
         <div className="mn-devsec-head">
           <h2>
             {limit ? t('Устройства {count} из {limit}', { count: devCount, limit }) : t('Устройства {count}', { count: devCount })}

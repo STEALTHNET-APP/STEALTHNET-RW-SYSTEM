@@ -85,6 +85,17 @@ pub fn default(key: &str) -> Option<&'static str> {
         "sub.link_error" => "\nCan't get the link right now. {error}",
         "sub.btn.connect" => "Setup instructions",
         "sub.btn.copy_link" => "Copy link",
+        "sub.btn.other_device" => "Connect another device",
+        "other.title" => {
+            "<b>Connect another device</b>\n\nPoint the other device's camera at the QR code or forward this message to it. The link opens a page with the app and instructions.\n\n{url}\n\nThe link works until {date}. Only send it to people you trust."
+        }
+        "other.full" => {
+            "All device slots are in use: {count} of {limit}. To connect a new device, disconnect an old one."
+        }
+        "other.revoked" => "The link is turned off. Connected devices keep working.",
+        "other.btn.copy" => "Copy link",
+        "other.btn.revoke" => "Turn off the link",
+        "other.btn.new" => "Get a new link",
         "connect.title" => {
             "<b>Connect</b>\n\nIf the app is already installed, tap “Auto-connect”.\n\nIf you don't have the app yet, download it first, then come back here and tap “Auto-connect”."
         }
