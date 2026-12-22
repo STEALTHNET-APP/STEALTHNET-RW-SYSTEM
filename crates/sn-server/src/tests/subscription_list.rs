@@ -6,7 +6,7 @@ const LIST: &str = "/api/admin/subscriptions";
 const PREVIEW: &str = "/api/admin/subscriptions/bulk-delete/preview";
 const DELETE: &str = "/api/admin/subscriptions/bulk-delete";
 
-async fn staff(h: &Http, email: &str, permissions: &[Permission]) -> String {
+pub(super) async fn staff(h: &Http, email: &str, permissions: &[Permission]) -> String {
     let hash = sn_services::auth::hash_password(PASSWORD).unwrap();
     {
         let mut conn = h.services().store().conn().await.unwrap();

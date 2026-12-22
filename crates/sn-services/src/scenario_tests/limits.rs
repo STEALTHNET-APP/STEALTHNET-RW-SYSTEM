@@ -738,3 +738,39 @@ async fn превышение_без_ограничения_после_пере�
     assert_eq!(kit.remna.user(user).unwrap().status, UserStatus::Disabled);
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn расход_пишется_и_при_сверке_и_при_общем_чтении() {
+    let Some(kit) = limits_kit().await else {
+        return;
+    };
+    let services = &kit.services;
+    let (client_id, subscription) = trial_subscription(&kit, 7_091).await;
+    let user = user_of(&subscription);
+    set_lifetime(&kit, user, 100 * GIB);
+    services
+        .remna_sync()
+        .refresh_subscription(subscription.id)
+        .await
+        .unwrap();
+    set_lifetime(&kit, user, 130 * GIB);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let readings = services.subscriptions().traffic_readings().await.unwrap();
+    assert_eq!(readings[0].lifetime_bytes, 130 * GIB);
+    let mut conn = services.store().conn().await.unwrap();
+    let page = conn
+        .subscription_traffic()
+        .page(
+            &sn_store::TrafficQuery {
+                limit: 10,
+                ..Default::default()
+            },
+            services.now(),
+        )
+        .await
+        .unwrap();
+    let row = &page.items[0];
+    assert_eq!(row.client_id, client_id);
+    assert_eq!(row.period_bytes, i64::try_from(30 * GIB).unwrap());
+    assert_eq!(row.total_bytes, i64::try_from(130 * GIB).unwrap());
+}

@@ -412,6 +412,10 @@ pub trait Db: Send {
         BotImagesRepo::new(self.conn())
     }
 
+    fn subscription_traffic(&mut self) -> SubscriptionTrafficRepo<'_> {
+        SubscriptionTrafficRepo::new(self.conn())
+    }
+
     fn multi_bots(&mut self) -> MultiBotsRepo<'_> {
         MultiBotsRepo::new(self.conn())
     }

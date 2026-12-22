@@ -16,5 +16,6 @@ mod fixtures;
 mod photos;
 mod races;
 mod sessions;
+mod subscription_traffic;
 mod tariffs;
 mod tickets;

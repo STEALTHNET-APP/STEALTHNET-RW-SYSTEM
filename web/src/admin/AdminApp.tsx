@@ -16,6 +16,7 @@ import { SessionContext, useSession, type Session } from './session';
 import { Shell } from './Shell';
 const Network = lazy(() => import('./network/Network').then((m) => ({ default: m.Network })));
 const Clients = lazy(() => import('./clients/Clients').then((m) => ({ default: m.Clients })));
+const Traffic = lazy(() => import('./clients/Traffic').then((m) => ({ default: m.Traffic })));
 const Subscriptions = lazy(() => import('./clients/Subscriptions').then((m) => ({ default: m.Subscriptions })));
 const ClientPage = lazy(() => import('./client/Client').then((m) => ({ default: m.ClientPage })));
 const Tariffs = lazy(() => import('./tariffs/Tariffs').then((m) => ({ default: m.Tariffs })));
@@ -286,6 +287,7 @@ export function AdminApp() {
           <Route index element={<Start />} />
           <Route path="clients" element={<Clients />} />
           <Route path="clients/subscriptions" element={<Subscriptions />} />
+          <Route path="clients/traffic" element={<Traffic />} />
           <Route path="clients/antibot" element={<Antibot />} />
           <Route path="clients/limits" element={<Limits />} />
           <Route path="clients/torrents" element={<Torrents />} />

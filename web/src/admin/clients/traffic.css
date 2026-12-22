@@ -1,0 +1,103 @@
+.tr-note {
+  max-width: 900px;
+  margin: 0;
+  line-height: 1.45;
+}
+
+.tr-table {
+  min-width: 860px;
+}
+
+.tr-table .cl-row {
+  grid-template-columns: 44px minmax(190px, 1.5fr) minmax(120px, 1fr) minmax(220px, 2fr) 140px 110px;
+}
+
+.tr-table.all .cl-row {
+  grid-template-columns: 44px minmax(190px, 1.5fr) minmax(120px, 1fr) minmax(220px, 2fr) 140px;
+}
+
+.tr-table .cl-row > [role='cell'] {
+  min-width: 0;
+}
+
+.tr-table .cl-row > .right {
+  text-align: right;
+}
+
+.tr-cut {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tr-bar {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.tr-bar b {
+  text-align: right;
+}
+
+.tr-fill {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tr-fill .sub,
+.tr-card .sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tr-line {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.tr-line > span {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.tr-list {
+  display: grid;
+  gap: 10px;
+}
+
+.tr-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tr-card > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tr-name {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tr-total {
+  flex: none;
+}

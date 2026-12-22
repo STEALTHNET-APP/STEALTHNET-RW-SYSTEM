@@ -3,7 +3,7 @@ use super::{
     with_subscription_lock,
 };
 use crate::error::{ServiceError, ServiceResult};
-use crate::remna_sync::store_user;
+use crate::remna_sync::{store_user, traffic_read};
 use serde_json::json;
 use sn_domain::ids::{ClientId, RemnaUserId, SubscriptionId};
 use sn_modules::{Lifted, Restricted, SuspendCause, Suspended, TrafficReading, TrafficRestriction};
@@ -59,18 +59,25 @@ impl SubscriptionOps<'_> {
                 })
                 .await?;
             let got = page.users.len();
+            let mut reads = Vec::with_capacity(got);
             for user in &page.users {
                 if let Some(id) = links.get(&user.id.0) {
+                    let read = traffic_read(SubscriptionId(*id), user);
                     out.push(TrafficReading {
-                        subscription_id: SubscriptionId(*id),
-                        lifetime_bytes: u64::try_from(
-                            user.user_traffic.lifetime_used_traffic_bytes,
-                        )
-                        .unwrap_or(0),
+                        subscription_id: read.subscription_id,
+                        lifetime_bytes: read.lifetime_bytes,
                         status: user.status.into(),
                     });
+                    reads.push(read);
                 }
             }
+            self.services
+                .store()
+                .conn()
+                .await?
+                .subscription_traffic()
+                .record(&reads, self.services.now())
+                .await?;
             match page.next_cursor {
                 Some(next) if page.has_more && got > 0 && Some(&next) != cursor.as_ref() => {
                     cursor = Some(next);

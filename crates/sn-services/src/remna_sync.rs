@@ -17,7 +17,7 @@ use sn_remnawave::webhook::{
     ParsedWebhook, RemnaEvent, WebhookError, events, scopes, verify_and_parse,
 };
 use sn_remnawave::{RemnaError, RemnaUser};
-use sn_store::{Db, NewRemnaEvent, RemnaEventRecord, Tx};
+use sn_store::{Db, NewRemnaEvent, RemnaEventRecord, TrafficRead, Tx};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -108,6 +108,14 @@ pub(crate) fn same_user(link: &RemnaLink, user: &RemnaUser) -> bool {
             .is_some_and(|short| !short.is_empty() && short == user.short_uuid)
 }
 
+pub(crate) fn traffic_read(subscription_id: SubscriptionId, user: &RemnaUser) -> TrafficRead {
+    TrafficRead {
+        subscription_id,
+        remna_user_id: user.id,
+        lifetime_bytes: u64::try_from(user.user_traffic.lifetime_used_traffic_bytes).unwrap_or(0),
+    }
+}
+
 pub(crate) async fn store_user(
     tx: &mut Tx,
     subscription_id: SubscriptionId,
@@ -134,6 +142,9 @@ pub(crate) async fn store_user(
     if !applied {
         return Ok(Stored::default());
     }
+    tx.subscription_traffic()
+        .record(&[traffic_read(subscription_id, user)], now)
+        .await?;
     if let (Some(from), Some(to)) = (current.mirror.status, mirror.status)
         && from != to
     {

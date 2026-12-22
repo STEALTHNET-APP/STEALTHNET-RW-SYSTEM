@@ -16,11 +16,9 @@ export function ClientsTabs() {
   const { pathname } = useLocation();
   const extra = Object.values(available).filter(Boolean).length + (available.antishare ? 1 : 0);
   const { phone, row } = usePhoneTabs(`${pathname} ${extra}`);
-  if (extra === 0) {
-    return null;
-  }
   const tabs: Array<[boolean, string, string]> = [
     [true, '/admin/clients', 'Все клиенты'],
+    [true, '/admin/clients/traffic', 'Трафик'],
     [available.antibot, '/admin/clients/antibot', 'Антибот'],
     [available.limits, '/admin/clients/limits', 'Лимиты трафика'],
     [available.torrents, '/admin/clients/torrents', 'Торренты'],
@@ -28,7 +26,7 @@ export function ClientsTabs() {
     [available.antishare, GEOGRAPHY_PAGE, 'География'],
     [available.blocks, '/admin/clients/blocks', 'Блокировки'],
   ];
-  const rows = extra === 3 ? ' pt-tabs-two' : extra > 3 ? ' pt-tabs-wrap' : '';
+  const rows = extra === 2 ? ' pt-tabs-two' : extra > 2 ? ' pt-tabs-wrap' : '';
   return (
     <nav ref={row} aria-label="Разделы клиентов" className={phone ? 'chips flt-scroll ph-tabs' : `bt-tabs pt-tabs${rows}`}>
       {tabs

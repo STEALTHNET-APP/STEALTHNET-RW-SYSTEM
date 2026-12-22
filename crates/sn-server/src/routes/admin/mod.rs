@@ -44,6 +44,7 @@ mod review_tests;
 mod settings;
 mod stars;
 mod subscription_list;
+mod subscription_traffic;
 mod support;
 mod system;
 
@@ -69,6 +70,7 @@ pub fn routes() -> Router<AppState> {
         .merge(overview::routes())
         .merge(clients::routes())
         .merge(subscription_list::routes())
+        .merge(subscription_traffic::routes())
         .merge(bulk_balance::routes())
         .merge(client_links::routes())
         .merge(referral_network::routes())
