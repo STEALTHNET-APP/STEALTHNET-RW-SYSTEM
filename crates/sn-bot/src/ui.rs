@@ -7,6 +7,7 @@ use sn_services::bot_layout::Install;
 use sn_domain::bot_content::ButtonText;
 pub use sn_domain::bot_content::Value;
 pub use sn_domain::bot_content::Value::{Html, Text};
+use std::collections::HashSet;
 
 pub type Vars<'a, 'b> = &'a [(&'a str, Value<'b>)];
 
@@ -131,6 +132,10 @@ fn opened_in_app(links: &Install, button: Button) -> Button {
         .as_deref()
         .and_then(section_key)
         .and_then(|key| links.section_url(key));
+    at(button, url)
+}
+
+fn at(button: Button, url: Option<String>) -> Button {
     match url {
         Some(url) => Button {
             callback_data: None,
@@ -139,6 +144,53 @@ fn opened_in_app(links: &Install, button: Button) -> Button {
         },
         None => button,
     }
+}
+
+pub fn app_only(links: &Install) -> Option<&str> {
+    links.miniapp.as_deref().filter(|_| links.web)
+}
+
+fn notice_path(links: &Install, data: &str) -> Option<String> {
+    if data == "m" {
+        return Some(String::new());
+    }
+    match data.split_once(':')? {
+        ("sup", id) if id.parse::<u64>().is_ok_and(|id| id > 0) => links
+            .app_section("menu.btn.support")
+            .map(|section| format!("{}/{id}", section.path)),
+        ("opt", rest) if links.options && rest.ends_with(":t") => links
+            .app_section("menu.btn.options")
+            .map(|section| format!("{}?kind=traffic", section.path)),
+        _ => None,
+    }
+}
+
+pub fn notice_in_app(links: &Install, keyboard: Keyboard) -> Keyboard {
+    let Some(app) = app_only(links) else {
+        return keyboard;
+    };
+    let mut seen = HashSet::new();
+    keyboard
+        .inline_keyboard
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|button| {
+                    let path = button
+                        .callback_data
+                        .as_deref()
+                        .and_then(|data| notice_path(links, data));
+                    at(button, path.map(|path| format!("{app}{path}")))
+                })
+                .filter(|button| {
+                    button
+                        .web_app
+                        .as_ref()
+                        .is_none_or(|opened| seen.insert(opened.url.clone()))
+                })
+                .collect()
+        })
+        .fold(Keyboard::new(), Keyboard::row)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

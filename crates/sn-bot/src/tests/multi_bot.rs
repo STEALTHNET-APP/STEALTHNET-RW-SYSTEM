@@ -1099,3 +1099,42 @@ async fn дополнительный_бот_без_видео_шлёт_в_ав�
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn дополнительный_бот_в_веб_режиме_шлёт_те_же_кнопки_мини_приложения() {
+    let Some((db, services, server, _)) = multi_setup().await else {
+        return;
+    };
+    super::notify_web::menu_mode(&services, sn_domain::bot_layout::MenuMode::Web).await;
+    let extra = extra_of(&services);
+    let client = enter(&extra, 8_801).await;
+    let handler = NotifyHandler::new(&BotConfig {
+        api_base: server.uri(),
+        ..BotConfig::default()
+    });
+    let cases = [
+        (
+            "support_reply",
+            serde_json::json!({"body": "Проверили", "ticket_id": 7}),
+            "/support/7",
+        ),
+        (
+            sn_modules::catalog::carryover::TEMPLATE_APPROVED,
+            serde_json::json!({"service": "Другой сервис", "days": 30}),
+            "",
+        ),
+    ];
+    for (template, params, path) in cases {
+        let done = notify(&services, &handler, client, template, params).await;
+        assert_eq!(done, JobResult::Done, "{template}");
+        let last = calls(&server, "sendMessage").await.pop().unwrap();
+        assert!(through_extra(&last), "{template}");
+        let shown = super::notify_web::shown_to(&server, 8_801).await;
+        assert_eq!(
+            super::notify_web::targets(&shown),
+            [super::notify_web::app(path)],
+            "{template}"
+        );
+    }
+    db.cleanup().await;
+}

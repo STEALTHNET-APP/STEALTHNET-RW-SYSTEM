@@ -1357,10 +1357,13 @@ impl NotifyHandler {
             let params = named.as_ref().unwrap_or(params);
             let offset = settings.remna_offset();
             let activated = canonical(template, params) == templates::SUBSCRIPTION_READY;
+            let links = Install::app_links(services);
+            let app = crate::ui::app_only(&links).filter(|_| !client.is_blocked());
             let ready = if activated {
                 let key = ready_key(notice_date(params, offset).as_deref());
                 let url_in_text = content.content.template(key).contains("{url}");
-                crate::connect::ready(services, &content.content, client, params, url_in_text).await
+                crate::connect::ready(services, &content.content, client, params, url_in_text, app)
+                    .await
             } else {
                 Default::default()
             };
@@ -1373,7 +1376,15 @@ impl NotifyHandler {
             ) else {
                 return JobResult::Fail(format!("уведомление «{template}» без нужных параметров"));
             };
-            rendered.keyboard = crate::ui::in_app(&Install::app_links(services), rendered.keyboard);
+            if template == carryover::TEMPLATE_APPROVED && app.is_some() {
+                rendered.keyboard = rendered.keyboard.push(crate::ui::button(
+                    &content,
+                    "notify.btn.subscription",
+                    &[],
+                    "subs",
+                ));
+            }
+            rendered.keyboard = crate::ui::in_app(&links, rendered.keyboard);
             if template == templates::SUPPORT_REPLY
                 && !client.is_blocked()
                 && let Some(button) = ticket_button(&content.content, &settings, params)
@@ -1394,6 +1405,9 @@ impl NotifyHandler {
                     &[],
                     "m",
                 ));
+            }
+            if app.is_some() {
+                rendered.keyboard = crate::ui::notice_in_app(&links, rendered.keyboard);
             }
             let files = if template == templates::SUPPORT_REPLY {
                 crate::support_files::reply_files(params)

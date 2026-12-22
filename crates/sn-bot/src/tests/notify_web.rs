@@ -609,7 +609,7 @@ async fn кнопка_уведомления_остаётся_в_чате_ког
 }
 
 #[tokio::test]
-async fn ответ_поддержки_открывает_переписку_в_мини_приложении_а_ответить_можно_в_чате() {
+async fn ответ_поддержки_в_веб_режиме_открывает_только_переписку_в_мини_приложении() {
     let Some((db, services, server, _ctx)) = setup().await else {
         return;
     };
@@ -620,11 +620,160 @@ async fn ответ_поддержки_открывает_переписку_в_
     assert_eq!(targets(&shown), ticket);
     menu_mode(&services, MenuMode::Web).await;
     let shown = delivered(&services, &server, templates::SUPPORT_REPLY, &reply).await;
-    assert_eq!(targets(&shown), ticket);
-    assert_eq!(labels(&shown), ["Открыть переписку", "Ответить"]);
+    assert_eq!(targets(&shown), [app("/support/7")]);
+    assert_eq!(labels(&shown), ["Открыть переписку"]);
+
+    hide(&services, admin, "notify.btn.ticket", true).await;
+    let shown = delivered(&services, &server, templates::SUPPORT_REPLY, &reply).await;
+    assert_eq!(targets(&shown), [app("/support/7")]);
+    assert_eq!(labels(&shown), ["Ответить"]);
+    hide(&services, admin, "notify.btn.ticket", false).await;
+
+    let chat = "https://t.me/help_chat";
+    support(&services, admin, SupportMode::Link, Some(chat)).await;
+    let shown = delivered(&services, &server, templates::SUPPORT_REPLY, &reply).await;
+    assert_eq!(targets(&shown), [cb("sup:7")]);
+    support(&services, admin, SupportMode::Tickets, None).await;
+
     miniapp_off(&services, admin).await;
     let shown = delivered(&services, &server, templates::SUPPORT_REPLY, &reply).await;
     assert_eq!(targets(&shown), [cb("sup:7")]);
+    db.cleanup().await;
+}
+
+async fn hide(services: &Services, admin: AdminId, key: &str, hidden: bool) {
+    let button = sn_domain::bot_content::ButtonOverride {
+        hidden,
+        ..Default::default()
+    };
+    services
+        .bot_content_ops()
+        .update_content(
+            &sn_services::bot_content::ContentUpdate {
+                buttons: std::collections::BTreeMap::from([(key.to_string(), Some(button))]),
+                ..Default::default()
+            },
+            admin,
+        )
+        .await
+        .unwrap();
+}
+
+async fn address(services: &Services, url: &str) {
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.settings()
+            .set(keys::PUBLIC_URL, &json!(url), None)
+            .await
+            .unwrap();
+    }
+    services.reload().await.unwrap();
+}
+
+#[tokio::test]
+async fn одобренный_перенос_в_веб_режиме_открывает_подписку_в_мини_приложении() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    let approved = templates::CARRYOVER_APPROVED;
+    let params = json!({"service": "Другой сервис", "days": 30, "answer": "Добро пожаловать"});
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let shown = delivered(&services, &server, approved, &params).await;
+    assert_eq!(shown, []);
+    menu_mode(&services, MenuMode::Web).await;
+    let shown = delivered(&services, &server, approved, &params).await;
+    assert_eq!(targets(&shown), [app("")]);
+    assert_eq!(labels(&shown), ["Подписка"]);
+    let reply = json!({"body": "Проверили, всё работает", "ticket_id": 7});
+    for url in ["", "http://vpn.example.com"] {
+        address(&services, url).await;
+        let shown = delivered(&services, &server, approved, &params).await;
+        assert_eq!(shown, [], "{url}");
+        let shown = delivered(&services, &server, templates::SUPPORT_REPLY, &reply).await;
+        assert_eq!(targets(&shown), [cb("sup:7")], "{url}");
+    }
+    address(&services, "https://vpn.example.com").await;
+    miniapp_off(&services, admin).await;
+    let shown = delivered(&services, &server, approved, &params).await;
+    assert_eq!(shown, []);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn докупка_трафика_и_меню_в_веб_режиме_не_возвращают_в_чат() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    switch(&services, &[ModuleId::Options], true).await;
+    let admin = menu_mode(&services, MenuMode::Classic).await;
+    let quota = json!({
+        "title": "Германия", "used": "9 ГБ", "limit": "10 ГБ", "left": "1 ГБ",
+        "per": "в месяц", "until": "завтра в 00:00", "buy": 5
+    });
+    let early = sn_modules::catalog::limits::quotas::TEMPLATE_EARLY;
+    let ready = templates::SUBSCRIPTION_READY;
+    hide(&services, admin, "notify.btn.ready_menu", false).await;
+    hide(&services, admin, "notify.btn.connect", false).await;
+    let bought = json!({"subscription_id": 5});
+    let shown = delivered(&services, &server, early, &quota).await;
+    assert_eq!(targets(&shown), [cb("opt:5:t")]);
+    let shown = delivered(&services, &server, ready, &bought).await;
+    assert_eq!(targets(&shown), [cb("subs"), cb("m")]);
+
+    menu_mode(&services, MenuMode::Web).await;
+    let shown = delivered(&services, &server, early, &quota).await;
+    assert_eq!(targets(&shown), [app("/addons?kind=traffic")]);
+    let shown = delivered(&services, &server, ready, &bought).await;
+    assert_eq!(targets(&shown), [app("/connect"), app("")]);
+    assert_eq!(labels(&shown), ["Подключить", "Подписка"]);
+    hide(&services, admin, "notify.btn.subscription", true).await;
+    let shown = delivered(&services, &server, ready, &bought).await;
+    assert_eq!(targets(&shown), [app("/connect"), app("")]);
+    assert_eq!(labels(&shown), ["Подключить", "Главное меню"]);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn заблокированный_клиент_отвечает_поддержке_в_чате_и_в_веб_режиме() {
+    let Some((db, services, server, _ctx)) = setup().await else {
+        return;
+    };
+    menu_mode(&services, MenuMode::Web).await;
+    const CHAT: i64 = 9488;
+    let (client, _) = services
+        .clients()
+        .ensure_telegram(
+            &TelegramProfile {
+                id: CHAT,
+                username: None,
+                first_name: Some("Алексей".into()),
+                last_name: None,
+                language_code: Some("ru".into()),
+                is_premium: false,
+            },
+            RegistrationSource::Bot,
+            None,
+        )
+        .await
+        .unwrap();
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        conn.clients()
+            .set_status(client.id, sn_domain::client::ClientStatus::Blocked, None)
+            .await
+            .unwrap();
+    }
+    let reply = json!({"body": "Проверили", "ticket_id": 7});
+    let done = notify(
+        &services,
+        &handler(&server),
+        client.id,
+        templates::SUPPORT_REPLY,
+        reply,
+    )
+    .await;
+    assert_eq!(done, JobResult::Done);
+    assert_eq!(targets(&shown_to(&server, CHAT).await), [cb("sup:7")]);
     db.cleanup().await;
 }
 

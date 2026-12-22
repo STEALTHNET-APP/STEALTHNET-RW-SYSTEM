@@ -49,6 +49,7 @@ pub(crate) async fn ready(
     client: &Client,
     params: &serde_json::Value,
     url_in_text: bool,
+    app: Option<&str>,
 ) -> Ready {
     let Some(id) = params["subscription_id"].as_i64() else {
         return Ready::default();
@@ -58,7 +59,7 @@ pub(crate) async fn ready(
     }
     let label = c.button("notify.btn.connect", &[]);
     let internal = services.bot_connect().active().is_some();
-    let url = if url_in_text || (label.is_some() && !internal) {
+    let url = if url_in_text || (label.is_some() && !internal && app.is_none()) {
         match services
             .subscriptions()
             .view(SubscriptionId(id), Actor::Client(client.id), true)
@@ -81,7 +82,9 @@ pub(crate) async fn ready(
         None
     };
     let button = label.and_then(|label| {
-        let button = if internal {
+        let button = if let Some(app) = app {
+            Button::web_app(label.text.clone(), format!("{app}/connect"))
+        } else if internal {
             Button::callback(label.text.clone(), format!("{OPEN}:{id}"))
         } else {
             Button::url(label.text.clone(), url.clone()?)
