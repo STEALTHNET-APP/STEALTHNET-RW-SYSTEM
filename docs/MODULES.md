@@ -185,6 +185,7 @@ def check(secret: str, headers, body: bytes) -> bool:
 | Право | Что даёт |
 |---|---|
 | `clients_read` | Видеть клиентов, их подписки и историю |
+| `clients_finance` | Видеть в карточке клиента балансы, платежи и начисления, вместе с `clients_read`. Только чтение: менять баланс, возвращать платежи и открывать общие «Деньги» с ним нельзя |
 | `clients_write` | Менять подписки клиентов, писать им и блокировать |
 | `clients_delete` | Удалять клиентов и их подписки, вместе с `clients_write` |
 | `discounts` | Выдавать и отзывать личные скидки клиентов. Входит в `money`, отдельно нужно, если оплаты модулю не открыты |
@@ -199,7 +200,9 @@ def check(secret: str, headers, body: bytes) -> bool:
 | `modules` | Включать и настраивать встроенные модули |
 | `settings` | Менять настройки панели, в том числе ключи платёжных систем и бота |
 
-Права `admins` и `clients_login` (выдать клиенту пароль для сайта и снять ему вход по коду из приложения) модулю дать нельзя. Ключ модуля не может выпускать ключи, ставить и удалять модули, смотреть журнал доставки.
+Если модулю нужно только показать баланс и платежи клиента, просите `clients_finance`, а не `money`. С ним `GET /api/admin/clients/{id}` отдаёт `balance`, `balance_held`, `referral_balance`, `stats.paid_total` и `stats.payments_count`, `GET /api/admin/clients/{id}/history` — платежи и начисления, `GET /api/admin/clients/{id}/referrals` — суммы. Подарки клиента (`…/gifts`), список всех оплат, фильтры по деньгам и события `payment_paid`, `payment_refunded`, `balance_changed` этим правом не открываются. Уже установленный модуль получит его только после обновления: новая версия просит право в описании, а оператор подтверждает. Панели, выпущенные до появления этого права у модулей, такое описание не примут и назовут причину в строке `permissions`.
+
+Права `admins`, `clients_login` (выдать клиенту пароль для сайта и снять ему вход по коду из приложения) и `clients_disconnect` (отключение отдельных устройств) модулю дать нельзя. Ключ модуля не может выпускать ключи, ставить и удалять модули, смотреть журнал доставки.
 
 ## API
 
@@ -236,7 +239,8 @@ Authorization: Bearer snk_…
 |---|---|---|
 | `GET /api/admin/clients?limit=50` | `clients_read` | Список клиентов; условия — те же параметры, что в адресе страницы «Клиенты»: `tariff`, `category` (номера через запятую), `extra_from`, `extra_to` (доп. устройства, 0–1000), `status`, `ends`, `ended`, `autorenew`, `connected` (`never`/`online`), `connected_days`, `idle_days`, `source`, `lang`, `from`, `to` (RFC 3339), `paid`, `paid_from`, `paid_to`, `balance`, `telegram`, `email`, `bot_stopped`, `tariff_blocked`, `invited`, `invites` (`yes`/`no`), `utm`, `q`; условия про деньги — с правом `money` |
 | `GET /api/admin/clients/segments` | `clients_read` | Сколько клиентов в каждом состоянии; с теми же условиями — внутри отбора |
-| `GET /api/admin/clients/{id}` | `clients_read` | Карточка клиента |
+| `GET /api/admin/clients/{id}` | `clients_read` | Карточка клиента; балансы и сумма оплат — с правом `clients_finance` или `money` |
+| `GET /api/admin/clients/{id}/history?limit=50` | `clients_read` | История клиента; платежи и начисления — с правом `clients_finance` или `money` |
 | `GET /api/admin/subscriptions/{id}` | `clients_read` | Подписка |
 | `POST /api/admin/clients/{id}/message` с `{"text": "…"}` | `clients_write` | Сообщение клиенту в бот |
 | `POST /api/admin/ext-modules/me/alerts` | `clients_read` | [Сообщить менеджерам о призе](#приз-который-выдаёт-администратор) |

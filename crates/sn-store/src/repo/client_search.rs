@@ -123,6 +123,26 @@ pub(super) fn needle(raw: &str) -> Option<Needle> {
     })
 }
 
+fn number_matches(id: i64, telegram: &str, args: &mut SqlArgs) -> String {
+    let n = args.push(SqlArg::Int(id));
+    let t = args.push(SqlArg::Text(telegram.to_string()));
+    format!(
+        "SELECT {n}::bigint UNION ALL SELECT q.client_id FROM client_identities q \
+         WHERE q.kind = 'telegram' AND q.value = {t} \
+         UNION ALL SELECT q.client_id FROM client_identities q WHERE q.kind IN {LOGIN_KINDS} \
+         AND {t} IN (lower(split_part({email}, '@', 1)), lower(q.meta ->> 'login')) \
+         UNION ALL SELECT q.client_id FROM subscriptions q WHERE q.remna_username = {t}",
+        email = crate::open_login_email!("q"),
+    )
+}
+
+fn own_number_matches(filter: &ClientFilter, args: &mut SqlArgs) -> Option<String> {
+    match filter.query.as_deref().and_then(needle)? {
+        Needle::Number { id, telegram } => Some(number_matches(id, &telegram, args)),
+        _ => None,
+    }
+}
+
 pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
     match needle {
         Needle::ShortUuid(value) => {
@@ -137,16 +157,7 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
             )
         }
         Needle::Number { id, telegram } => {
-            let n = args.push(SqlArg::Int(*id));
-            let t = args.push(SqlArg::Text(telegram.clone()));
-            format!(
-                "c.id IN (SELECT {n}::bigint UNION ALL SELECT q.client_id FROM client_identities q \
-                 WHERE q.kind = 'telegram' AND q.value = {t} \
-                 UNION ALL SELECT q.client_id FROM client_identities q WHERE q.kind IN {LOGIN_KINDS} \
-                 AND {t} IN (lower(split_part({email}, '@', 1)), lower(q.meta ->> 'login')) \
-                 UNION ALL SELECT q.client_id FROM subscriptions q WHERE q.remna_username = {t})",
-                email = crate::open_login_email!("q"),
-            )
+            format!("c.id IN ({})", number_matches(*id, telegram, args))
         }
         Needle::Username(value) => {
             let v = args.push(SqlArg::Text(format!("{}%", escape_like(value))));
@@ -192,7 +203,17 @@ fn filter_conditions(
     let mut conditions = vec!["c.deleted_at IS NULL".to_string()];
     conditions.extend(filter.conditions.conditions(args, now, currency)?);
     if let Some(needle) = filter.query.as_deref().and_then(needle) {
-        conditions.push(needle_condition(&needle, args));
+        conditions.push(match &needle {
+            Needle::Number { id, telegram } => {
+                let own = number_matches(*id, telegram, args);
+                let remna = args.push(SqlArg::Int(*id));
+                format!(
+                    "c.id IN ({own} UNION ALL SELECT q.client_id FROM subscriptions q \
+                     WHERE q.remna_user_id = {remna})"
+                )
+            }
+            _ => needle_condition(&needle, args),
+        });
     }
     Ok(conditions)
 }
@@ -329,12 +350,25 @@ impl<'c> ClientsRepo<'c> {
                     SortDirection::Desc => ("<", "DESC"),
                     SortDirection::Asc => (">", "ASC"),
                 };
+                let next = format!(
+                    "(c.created_at, c.id) {cmp} \
+                     (SELECT k.created_at, k.id FROM clients k WHERE k.id = {after})"
+                );
+                let (next, first) = match own_number_matches(filter, &mut args) {
+                    None => (next, String::new()),
+                    Some(own) => (
+                        format!(
+                            "(c.id IN ({own})) < ({after} IN ({own})) \
+                             OR ((c.id IN ({own})) = ({after} IN ({own})) AND {next})"
+                        ),
+                        format!("(c.id IN ({own})) DESC, "),
+                    ),
+                };
                 format!(
                     "SELECT {COLUMNS}, s.id AS subscription_id, {NAME_COLUMNS}, {money} \
                      FROM clients c {primary} {ROW_JOINS} \
-                     WHERE {conditions} AND ({after} = 0 OR (c.created_at, c.id) {cmp} \
-                         (SELECT k.created_at, k.id FROM clients k WHERE k.id = {after})) \
-                     ORDER BY c.created_at {dir}, c.id {dir} LIMIT {limit}",
+                     WHERE {conditions} AND ({after} = 0 OR {next}) \
+                     ORDER BY {first}c.created_at {dir}, c.id {dir} LIMIT {limit}",
                     money = money_columns(),
                     primary = primary_join(),
                     conditions = conditions.join(" AND "),
@@ -343,13 +377,22 @@ impl<'c> ClientsRepo<'c> {
             Some(key) => {
                 let limit = args.push(SqlArg::Int(page.fetch_limit()));
                 let conditions = filter_conditions(filter, &mut args, now, currency)?;
+                let own = own_number_matches(filter, &mut args);
+                let (column, first) = match &own {
+                    None => (String::new(), ""),
+                    Some(own) => (format!(", c.id IN ({own}) AS own"), "own DESC, "),
+                };
                 let cursor = match (page.after, after_key) {
                     (None, _) => String::new(),
                     (Some(after), Some(value)) => {
                         let value = args.push(SqlArg::Int(value));
                         let after = args.push(SqlArg::Int(after));
+                        let (own_key, own_after) = match &own {
+                            None => ("", String::new()),
+                            Some(own) => ("k.own, ", format!("{after} IN ({own}), ")),
+                        };
                         format!(
-                            " AND (k.sort_key, c.created_at, c.id) < ({value}, \
+                            " AND ({own_key}k.sort_key, c.created_at, c.id) < ({own_after}{value}, \
                              (SELECT a.created_at FROM clients a WHERE a.id = {after}), {after})"
                         )
                     }
@@ -361,16 +404,16 @@ impl<'c> ClientsRepo<'c> {
                 };
                 format!(
                     "SELECT {COLUMNS}, s.id AS subscription_id, {NAME_COLUMNS}, {money}, page.sort_key \
-                     FROM (SELECT c.id, k.sort_key FROM clients c \
+                     FROM (SELECT c.id, k.* FROM clients c \
                          LEFT JOIN (SELECT DISTINCT ON (x.client_id) x.* FROM subscriptions x \
                              WHERE x.ended_at IS NULL AND x.remna_missing_at IS NULL \
                              ORDER BY x.client_id, {order}) s ON s.client_id = c.id \
                          {joins} \
-                         CROSS JOIN LATERAL (SELECT {key} AS sort_key) k \
+                         CROSS JOIN LATERAL (SELECT {key} AS sort_key{column}) k \
                          WHERE {conditions}{cursor} \
-                         ORDER BY k.sort_key DESC, c.created_at DESC, c.id DESC LIMIT {limit}) page \
+                         ORDER BY {first}k.sort_key DESC, c.created_at DESC, c.id DESC LIMIT {limit}) page \
                      JOIN clients c ON c.id = page.id {primary} {ROW_JOINS} \
-                     ORDER BY page.sort_key DESC, c.created_at DESC, c.id DESC",
+                     ORDER BY {first}page.sort_key DESC, c.created_at DESC, c.id DESC",
                     money = money_columns(),
                     order = priority("x"),
                     joins = sort_joins(sort),

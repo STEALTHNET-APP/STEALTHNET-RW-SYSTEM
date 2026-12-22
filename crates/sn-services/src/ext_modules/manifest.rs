@@ -267,7 +267,9 @@ pub const fn permission_about(permission: Permission) -> &'static str {
         Permission::ClientsDelete => "удалять клиентов и их подписки",
         Permission::Discounts => "выдавать клиентам личные скидки и отзывать их",
         Permission::Balance => "пополнять и списывать основной и реферальный баланс клиентов",
-        Permission::ClientsFinance => "смотреть финансы и подарки в карточке клиента",
+        Permission::ClientsFinance => {
+            "видеть баланс, платежи и начисления в карточке клиента, без права их менять"
+        }
         Permission::ClientsDisconnect => "отключать отдельные устройства клиента",
         Permission::Withdrawals => "подтверждать и отклонять заявки на вывод реферальных денег",
     }
@@ -277,6 +279,7 @@ pub const fn sensitive(permission: Permission) -> bool {
     !matches!(
         permission,
         Permission::ClientsRead
+            | Permission::ClientsFinance
             | Permission::Support
             | Permission::Marketing
             | Permission::Broadcast
@@ -586,7 +589,7 @@ fn permission(raw: &str) -> Result<Permission, String> {
             Err("право «Дополнительные боты» модулю дать нельзя".into())
         }
         Ok(Permission::ClientsExport) => Err("право «Клиенты: выгрузка» модулю дать нельзя".into()),
-        Ok(Permission::ClientsFinance | Permission::ClientsDisconnect) => {
+        Ok(Permission::ClientsDisconnect) => {
             Err("это право доступно только сотрудникам в панели".into())
         }
         Ok(permission) => Ok(permission),
@@ -604,7 +607,6 @@ fn permission(raw: &str) -> Result<Permission, String> {
                             | Permission::AuditLog
                             | Permission::BotManagement
                             | Permission::ClientsExport
-                            | Permission::ClientsFinance
                             | Permission::ClientsDisconnect
                     )
                 })

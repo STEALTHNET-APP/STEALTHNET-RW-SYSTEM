@@ -1,5 +1,5 @@
 use super::delivery::{MAX_ATTEMPTS, Sent, outcome, retry_delay};
-use super::manifest::{FieldKind, parse};
+use super::manifest::{FieldKind, parse, sensitive};
 use super::*;
 use chrono::TimeZone;
 
@@ -544,4 +544,33 @@ fn свежая_проверка_помощника_считается_отве�
         overall(true, Some(&rolled(None)), Some(&container), None, now),
         "starting"
     );
+}
+
+#[test]
+fn финансы_клиента_модулю_разрешены_а_отключение_устройств_нет() {
+    let source = |rights: &str| {
+        format!(
+            r#"{{"format": 1, "id": "hello", "name": "Привет", "version": "1.0.0", "author": "Студия Пример",
+                "webhook": "https://hello.example.com/events", "permissions": {rights}}}"#
+        )
+    };
+    let manifest = parse(&source(r#"["clients_read", "clients_finance"]"#)).unwrap();
+    assert_eq!(
+        manifest.permissions,
+        [Permission::ClientsRead, Permission::ClientsFinance]
+    );
+    assert_eq!(
+        permission_title(Permission::ClientsFinance),
+        "Просмотр финансов клиента"
+    );
+    assert!(permission_about(Permission::ClientsFinance).contains("без права их менять"));
+    assert!(!sensitive(Permission::ClientsFinance));
+    let problems = messages(&source(r#"["clients_disconnect", "superuser"]"#));
+    assert!(has(
+        &problems,
+        "permissions[0]",
+        "доступно только сотрудникам"
+    ));
+    assert!(has(&problems, "permissions[1]", "clients_finance"));
+    assert!(!has(&problems, "permissions[1]", "clients_disconnect"));
 }

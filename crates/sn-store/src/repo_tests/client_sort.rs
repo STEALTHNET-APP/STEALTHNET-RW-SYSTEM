@@ -419,3 +419,106 @@ async fn порядок_сочетается_с_условиями_и_требу
         .unwrap_err();
     assert!(matches!(err, StoreError::Invalid(_)), "{err:?}");
 }
+
+#[tokio::test]
+async fn номер_пользователя_remnawave_находит_клиента_и_не_теснит_прежние_совпадения() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let now = Utc::now();
+    let own = client(&mut conn, &Person::NOBODY).await;
+    let number = own.0;
+    let telegram = client(
+        &mut conn,
+        &Person {
+            telegram: Some(number),
+            ..Person::NOBODY
+        },
+    )
+    .await;
+    let named = client(&mut conn, &Person::NOBODY).await;
+    let named_sub = subscription(
+        &mut conn,
+        named,
+        sub(SubscriptionKind::Paid, SubscriptionStatus::Expired, -4),
+    )
+    .await;
+    let linked = client(&mut conn, &Person::NOBODY).await;
+    let linked_sub = subscription(
+        &mut conn,
+        linked,
+        sub(SubscriptionKind::Paid, SubscriptionStatus::Active, 30),
+    )
+    .await;
+    exec(
+        &mut conn,
+        "UPDATE subscriptions SET remna_username = $2::bigint::text WHERE id = $1",
+        &[named_sub.0, number],
+    )
+    .await;
+    exec(
+        &mut conn,
+        "UPDATE subscriptions SET remna_user_id = $2, ended_at = now() WHERE id = $1",
+        &[linked_sub.0, 7_001_002],
+    )
+    .await;
+    let find = |query: String| ClientFilter {
+        query: Some(query),
+        ..ClientFilter::default()
+    };
+    for query in ["7001002", " № 7001002 "] {
+        assert_eq!(
+            walk(
+                &mut conn,
+                &find(query.into()),
+                ClientSort::default(),
+                20,
+                now
+            )
+            .await,
+            [linked],
+            "{query}"
+        );
+    }
+
+    exec(
+        &mut conn,
+        "UPDATE subscriptions SET remna_user_id = $2, ended_at = NULL WHERE id = $1",
+        &[linked_sub.0, number],
+    )
+    .await;
+    balance(&mut conn, linked, 9_000).await;
+    paid(&mut conn, linked, "test", usd(9_000)).await;
+    let before: HashSet<ClientId> = HashSet::from([own, telegram, named]);
+    let filter = find(number.to_string());
+    assert_eq!(
+        walk(&mut conn, &filter, ClientSort::default(), 20, now).await,
+        [named, telegram, own, linked]
+    );
+    for key in ClientSortKey::ALL {
+        for direction in DIRECTIONS {
+            let sort = ClientSort { key, direction };
+            let whole = walk(&mut conn, &filter, sort, 20, now).await;
+            assert_eq!(whole.len(), 4, "{sort:?}");
+            assert_eq!(whole.last(), Some(&linked), "{sort:?}");
+            assert_eq!(
+                whole[..3].iter().copied().collect::<HashSet<_>>(),
+                before,
+                "{sort:?}"
+            );
+            for limit in [1, 2, 3] {
+                assert_eq!(
+                    walk(&mut conn, &filter, sort, limit, now).await,
+                    whole,
+                    "{sort:?} по {limit}"
+                );
+            }
+        }
+    }
+    let counts = conn
+        .clients()
+        .segment_counts_where(&filter, now, Currency::Usd)
+        .await
+        .unwrap();
+    assert_eq!((counts.total, counts.active), (4, 1));
+    db.cleanup().await;
+}

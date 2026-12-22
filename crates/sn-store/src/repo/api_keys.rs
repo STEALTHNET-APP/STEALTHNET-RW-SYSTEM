@@ -31,6 +31,7 @@ pub struct NewApiKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyOwner {
     pub key_id: i64,
+    pub module: bool,
     pub permissions: Vec<Permission>,
     pub admin_id: AdminId,
     pub role: AdminRole,
@@ -58,6 +59,7 @@ struct ApiKeyRow {
 #[derive(sqlx::FromRow)]
 struct OwnerRow {
     key_id: i64,
+    module: bool,
     key_permissions: Vec<String>,
     admin_id: i64,
     role: String,
@@ -150,7 +152,8 @@ impl<'c> ApiKeysRepo<'c> {
     ) -> StoreResult<Option<ApiKeyOwner>> {
         let row: Option<OwnerRow> = sqlx::query_as(
             "SELECT k.id AS key_id, k.permissions AS key_permissions, a.id AS admin_id, a.role, \
-             a.permissions AS admin_permissions, k.last_used_at, a.utm_links, a.utm_sums, a.utm_sources \
+             a.permissions AS admin_permissions, k.last_used_at, a.utm_links, a.utm_sums, a.utm_sources, \
+             EXISTS (SELECT 1 FROM ext_modules m WHERE m.api_key_id = k.id) AS module \
              FROM api_keys k JOIN admins a ON a.id = k.created_by \
              WHERE k.token_hash = $1 AND k.revoked_at IS NULL \
              AND (k.expires_at IS NULL OR k.expires_at > $2) AND a.disabled_at IS NULL \
@@ -166,6 +169,7 @@ impl<'c> ApiKeysRepo<'c> {
         let role = AdminRole::parse(&row.role)?;
         Ok(Some(ApiKeyOwner {
             key_id: row.key_id,
+            module: row.module,
             permissions: permissions(&row.key_permissions)?,
             admin_id: AdminId(row.admin_id),
             role,

@@ -310,9 +310,9 @@ impl<'a> ApiKeysOps<'a> {
                         | Permission::RemnaSync
                         | Permission::BotManagement
                         | Permission::ClientsExport
-                        | Permission::ClientsFinance
                         | Permission::ClientsDisconnect
-                ) && is_allowed(owner.role, &owner.admin_permissions, *p)
+                ) && (owner.module || *p != Permission::ClientsFinance)
+                    && is_allowed(owner.role, &owner.admin_permissions, *p)
             })
             .collect();
         Ok(AdminPrincipal {

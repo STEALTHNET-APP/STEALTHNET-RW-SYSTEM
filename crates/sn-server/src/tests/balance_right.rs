@@ -1,6 +1,7 @@
 use super::admin_access::{access_http, admin_id, custom, enable, key};
 use super::support_balance::{assert_balances, assert_no_payments, rich_client, row};
 use super::*;
+use sn_domain::access::Permission;
 
 const REASON: &str = "Компенсация за простой";
 
@@ -557,5 +558,173 @@ async fn финансы_в_карточке_без_доступа_к_деньг�
         h.get(&format!("{card}/gifts"), &token).await.0,
         StatusCode::FORBIDDEN
     );
+    h.db.cleanup().await;
+}
+
+fn reader_manifest(version: &str, rights: &[&str]) -> String {
+    json!({
+        "format": 1,
+        "id": "reader",
+        "name": "Справка",
+        "version": version,
+        "author": "Студия Пример",
+        "permissions": rights
+    })
+    .to_string()
+}
+
+async fn put_module(
+    h: &Http,
+    owner: &str,
+    version: &str,
+    rights: &[&str],
+    confirmed: &[&str],
+    update: Option<&str>,
+) -> (StatusCode, Value) {
+    h.write(
+        Method::POST,
+        "/api/admin/ext-modules",
+        owner,
+        json!({
+            "manifest": reader_manifest(version, rights),
+            "permissions": confirmed,
+            "events": [],
+            "update": update
+        }),
+    )
+    .await
+}
+
+fn kinds(history: &Value) -> Vec<String> {
+    history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let field = if item["type"] == "event" {
+                "kind"
+            } else {
+                "type"
+            };
+            item[field].as_str().unwrap_or_default().to_string()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn модуль_с_финансами_клиента_только_смотрит_и_получает_право_после_подтверждения() {
+    let Some(h) = access_http().await else { return };
+    let owner = h.owner().await;
+    enable(&h, &owner, &["analytics", "referral", "gifts"]).await;
+    let client = rich_client(&h, &owner, 5_093_118_777).await;
+    let card = format!("/api/admin/clients/{}", client.0);
+    let feed = format!("{card}/history?limit=50");
+    let old = ["clients_read"];
+    let new = ["clients_read", "clients_finance"];
+
+    let (status, body) = put_module(&h, &owner, "1.0.0", &old, &old, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["credentials"]["api_key"].as_str().unwrap().to_string();
+    let (status, body) = h.get(&card, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_no_payments(&body);
+    assert!(body.get("balance").is_none(), "{body}");
+
+    let (status, preview) = h
+        .write(
+            Method::POST,
+            "/api/admin/ext-modules/preview",
+            &owner,
+            json!({ "manifest": reader_manifest("1.1.0", &new), "update": "reader" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let asked = preview["preview"]["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == "clients_finance")
+        .unwrap();
+    assert_eq!(asked["title"], "Просмотр финансов клиента");
+    assert_eq!(asked["change"], "added");
+    assert_eq!(asked["sensitive"], false);
+    assert_eq!(preview["preview"]["sensitive"], false);
+    let (status, body) = put_module(&h, &owner, "1.1.0", &new, &old, Some("reader")).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert_no_payments(&h.get(&card, &token).await.1);
+
+    let (status, body) = put_module(&h, &owner, "1.1.0", &new, &new, Some("reader")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, me) = h.get("/api/admin/ext-modules/me", &token).await;
+    assert_eq!(me["permissions"], json!(new));
+    let (status, body) = h.get(&card, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_balances(&body);
+    assert_eq!(body["stats"]["paid_total"]["minor"], 300, "{body}");
+    let (_, history) = h.get(&feed, &token).await;
+    let seen = kinds(&history);
+    for kind in ["payment", "balance_changed"] {
+        assert!(seen.iter().any(|k| k == kind), "{kind}: {history}");
+    }
+
+    closed_money(&h, &token, client, "модуль с clients_finance").await;
+    let payment = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "payment")
+        .unwrap()["payment"]["number"]
+        .as_i64()
+        .unwrap();
+    let refund = format!("/api/admin/payments/{payment}/refund");
+    for path in [
+        refund.as_str(),
+        "/api/admin/webhooks",
+        "/api/admin/m/gifts/gifts",
+    ] {
+        let (status, body) = h.get(path, &token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, body) = h
+        .write(
+            Method::POST,
+            &refund,
+            &token,
+            json!({ "method": "balance", "subscription_action": "keep" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, home) = h.get("/api/admin/dashboard", &token).await;
+    assert_eq!(status, StatusCode::OK, "{home}");
+    assert!(
+        home["revenue"].is_null() && home["today"]["payments"].is_null(),
+        "{home}"
+    );
+    for delta in [100, -100] {
+        let (status, body) = main_balance(&h, &token, client, delta, "module").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = referral_balance(&h, &token, client, delta).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (status, body) = from_main(&h, &token, client, 100).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_balances(&h.get(&card, &owner).await.1);
+
+    let (status, created) = key(&h, &owner, json!(["clients_read"])).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let plain = created["token"].as_str().unwrap().to_string();
+    let mut conn = h.services().store().conn().await.unwrap();
+    conn.api_keys()
+        .set_permissions(
+            created["key"]["id"].as_i64().unwrap(),
+            &[Permission::ClientsRead, Permission::ClientsFinance],
+        )
+        .await
+        .unwrap();
+    drop(conn);
+    let (status, body) = h.get(&card, &plain).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_no_payments(&body);
+    assert!(body.get("balance").is_none(), "{body}");
     h.db.cleanup().await;
 }
