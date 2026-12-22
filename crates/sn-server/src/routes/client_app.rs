@@ -37,6 +37,10 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/guest/login", post(guest_login))
         .route("/key/login", post(key_login))
+        .route("/key/plans", post(page_plans))
+        .route("/key/payments", post(page_pay))
+        .route("/key/payments/status", post(page_payment))
+        .route("/key/payment-return", get(page_return))
         .route("/status", get(status))
         .route("/subscription/status", get(status))
         .route("/plans", get(plans))
@@ -473,6 +477,89 @@ async fn payment_return(
         .await?;
     let brand = state.services.settings().brand_name.clone();
     Ok(client_app_page::response(&brand, &back))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PageBody {
+    #[serde(
+        alias = "token",
+        alias = "url",
+        alias = "subscription_key",
+        alias = "subscription_url",
+        deserialize_with = "text"
+    )]
+    key: Option<String>,
+    #[serde(alias = "paymentId", deserialize_with = "text")]
+    payment_id: Option<String>,
+    #[serde(flatten)]
+    order: PayBody,
+}
+
+async fn page_plans(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[("key", &body.key)])?;
+    let plans = state
+        .services
+        .app_api()
+        .page_plans(body.key.as_deref().unwrap_or_default(), &meta)
+        .await?;
+    Ok(answer(StatusCode::OK, fields(&plans)))
+}
+
+async fn page_pay(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[("key", &body.key)])?;
+    let request = PaymentRequest {
+        tariff_id: body.order.tariff_id.unwrap_or_default(),
+        price_option_id: body.order.price_option_id.unwrap_or_default(),
+        method: body.order.method.unwrap_or_default(),
+        email: None,
+    };
+    let created = state
+        .services
+        .app_api()
+        .page_pay(body.key.as_deref().unwrap_or_default(), &request, &meta)
+        .await?;
+    Ok(answer(StatusCode::CREATED, fields(&created)))
+}
+
+async fn page_payment(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[("key", &body.key), ("payment_id", &body.payment_id)])?;
+    let payment = state
+        .services
+        .app_api()
+        .page_payment(
+            body.key.as_deref().unwrap_or_default(),
+            body.payment_id.as_deref().unwrap_or_default(),
+            &meta,
+        )
+        .await?;
+    Ok(answer(StatusCode::OK, fields(&payment)))
+}
+
+async fn page_return(
+    State(state): State<AppState>,
+    query: Result<Query<ReturnQuery>, QueryRejection>,
+) -> Answer {
+    let order_id = query.ok().and_then(|Query(query)| query.order_id);
+    let back = state
+        .services
+        .app_api()
+        .page_return(order_id.as_deref())
+        .await?;
+    let brand = state.services.settings().brand_name.clone();
+    Ok(client_app_page::from_page(&brand, &back))
 }
 
 fn code_sent(sent: &CodeSent, status: &str, message: &str) -> Response {

@@ -1027,6 +1027,7 @@ pub enum ReceiptStep {
 pub struct Checkout<'a> {
     services: &'a Services,
     no_receipt: bool,
+    forget_card: bool,
 }
 
 impl<'a> Checkout<'a> {
@@ -1034,11 +1035,17 @@ impl<'a> Checkout<'a> {
         Checkout {
             services,
             no_receipt: false,
+            forget_card: false,
         }
     }
 
     pub fn no_receipt(mut self, declined: bool) -> Self {
         self.no_receipt = declined;
+        self
+    }
+
+    pub fn forget_card(mut self, forget: bool) -> Self {
+        self.forget_card = forget;
         self
     }
 
@@ -2349,6 +2356,7 @@ impl<'a> Checkout<'a> {
             client_ref.email = Some(sn_payments::stand_in::email(payment.public_id));
         }
         let save_payment_method = provider.supports_recurring()
+            && !self.forget_card
             && settings.autorenew.use_saved_card
             && matches!(
                 created.kind,

@@ -1247,7 +1247,7 @@ impl<'a> Auth<'a> {
             created: false,
         };
         let access = KeyAccess {
-            session_id,
+            session_id: Some(session_id),
             subscription_id: key.subscription_id,
         };
         Ok((login, access))
@@ -1272,7 +1272,7 @@ impl<'a> Auth<'a> {
                     .await?
                     .ok_or(ServiceError::Unauthorized)?;
                 Some(KeyAccess {
-                    session_id: session.id,
+                    session_id: Some(session.id),
                     subscription_id: held.subscription_id,
                 })
             }

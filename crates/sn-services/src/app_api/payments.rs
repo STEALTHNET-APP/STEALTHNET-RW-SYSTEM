@@ -2,7 +2,8 @@ use super::status::{AppSubscription, UserType, VpnProfile, limit_of, live};
 use super::{AppApi, AppError, AppResult, RETURN_PATH, Refusal, Viewer, stamp};
 use crate::Actor;
 use crate::checkout::{
-    CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, held_subscriptions,
+    CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, TariffOffer,
+    held_subscriptions,
 };
 use crate::error::ServiceError;
 use crate::limits::rules;
@@ -20,6 +21,7 @@ use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
 use sn_domain::payment::{Payment, PaymentStatus, RECURRING_METHOD};
 use sn_domain::plan::{HeldSubscription, single_target};
 use sn_domain::subscription::{Subscription, SubscriptionKind};
+use sn_domain::tariff::PeriodOffer;
 use sn_payments::{CheckoutMethod, MethodsContext, PaymentError, ProviderKind};
 use sn_store::{Conn, Db, StoreError};
 use std::net::IpAddr;
@@ -132,6 +134,21 @@ pub struct PaymentReturn {
     pub status: ReturnStatus,
     pub link: Option<String>,
     pub locale: Locale,
+}
+
+pub(super) struct Picked {
+    pub(super) offer: TariffOffer,
+    period: PeriodOffer,
+    provider: String,
+    method: Option<String>,
+}
+
+pub(super) struct Basket {
+    pub(super) subscription_id: Option<SubscriptionId>,
+    pub(super) extra_devices: u32,
+    pub(super) devices: u32,
+    pub(super) return_path: &'static str,
+    pub(super) forget_card: bool,
 }
 
 pub fn units(amount: Amount) -> Number {
@@ -269,6 +286,39 @@ const fn order_word(status: OrderStatus) -> &'static str {
     }
 }
 
+pub(super) fn totals(prices: impl IntoIterator<Item = Money>) -> Vec<Money> {
+    let mut totals: Vec<Money> = prices.into_iter().filter(|price| price.minor > 0).collect();
+    totals.sort_by_key(|total| total.minor);
+    totals.dedup();
+    totals
+}
+
+pub(super) fn shown(order: &Order, payment: Option<&Payment>) -> AppPayment {
+    let amount = payment.map_or_else(|| order.quote.total.into(), |payment| payment.amount);
+    let (tariff_id, price_option_id) = match &order.intent {
+        PurchaseIntent::Subscription {
+            tariff_id,
+            period_id,
+            ..
+        } => (Some(tariff_id.to_string()), Some(period_id.to_string())),
+        _ => (None, None),
+    };
+    AppPayment {
+        payment_id: payment.map(|p| p.public_id),
+        order_id: order.public_id,
+        status: payment.map_or(order_word(order.status), |p| payment_word(p.status)),
+        delivered: order.status == OrderStatus::Fulfilled,
+        amount: units(amount),
+        currency: amount.currency.code(),
+        tariff_id,
+        price_option_id,
+        created_at: payment.map_or(order.created_at, |p| p.created_at),
+        paid_at: payment.map_or(order.paid_at, |p| p.paid_at),
+        subscription: None,
+        vpn_profile: None,
+    }
+}
+
 async fn find(conn: &mut Conn, id: Uuid) -> AppResult<Option<(Order, Option<Payment>)>> {
     match conn.payments().by_public_id(id).await {
         Ok(payment) => {
@@ -294,13 +344,11 @@ impl AppApi<'_> {
         let client_id = viewer.client_id;
         let guest = self.is_guest(client_id).await?;
         let offers = self.offers(viewer).await?;
-        let mut totals: Vec<Money> = offers
-            .iter()
-            .flat_map(|offer| offer.periods.iter().map(|period| period.price))
-            .filter(|price| price.minor > 0)
-            .collect();
-        totals.sort_by_key(|total| total.minor);
-        totals.dedup();
+        let totals = totals(
+            offers
+                .iter()
+                .flat_map(|offer| offer.periods.iter().map(|period| period.price)),
+        );
         let standing = self.standing(viewer).await?;
         Ok(Plans {
             user_type: match (viewer.key, guest) {
@@ -320,20 +368,25 @@ impl AppApi<'_> {
     }
 
     async fn offers(&self, viewer: Viewer) -> AppResult<Vec<ClientOffer>> {
+        let offers = self.sold(viewer).await?;
+        Ok(offers.into_iter().map(ClientOffer::from).collect())
+    }
+
+    pub(super) async fn sold(&self, viewer: Viewer) -> AppResult<Vec<TariffOffer>> {
         let offers = self
             .services
             .checkout()
             .catalog_in(Some(ClientChannel::Cabinet), Some(viewer.client_id))
             .await?;
-        let offers = match renewal_plans::plans(self.services, viewer.client_id, &offers).await? {
-            Some(plans) => plans.keep(self.main_of(viewer).await?.map(|main| main.id), offers),
-            None => offers,
-        };
-        Ok(offers.into_iter().map(ClientOffer::from).collect())
+        Ok(
+            match renewal_plans::plans(self.services, viewer.client_id, &offers).await? {
+                Some(plans) => plans.keep(self.main_of(viewer).await?.map(|main| main.id), offers),
+                None => offers,
+            },
+        )
     }
 
     async fn standing(&self, viewer: Viewer) -> AppResult<Standing> {
-        let now = self.services.now();
         let kept: Vec<Subscription> = match self.services.settings().multi_subscriptions {
             true => self.main_of(viewer).await?.into_iter().collect(),
             false => {
@@ -342,9 +395,14 @@ impl AppApi<'_> {
                 all.into_iter().filter(|s| s.ended_at.is_none()).collect()
             }
         };
+        self.standing_of(&kept).await
+    }
+
+    pub(super) async fn standing_of(&self, kept: &[Subscription]) -> AppResult<Standing> {
+        let now = self.services.now();
         let mut conn = self.services.store().conn().await?;
         Ok(Standing {
-            held: held_subscriptions(&mut conn, &kept).await?,
+            held: held_subscriptions(&mut conn, kept).await?,
             paid: kept
                 .iter()
                 .filter(|s| s.kind != SubscriptionKind::Trial && live(s, now))
@@ -368,7 +426,11 @@ impl AppApi<'_> {
             .collect()
     }
 
-    async fn methods(&self, viewer: Viewer, totals: &[Money]) -> AppResult<Vec<AppMethod>> {
+    pub(super) async fn methods(
+        &self,
+        viewer: Viewer,
+        totals: &[Money],
+    ) -> AppResult<Vec<AppMethod>> {
         let mut listed: Vec<(CheckoutMethod, Option<Money>)> = Vec::new();
         for (step, total) in totals.iter().enumerate() {
             for method in self.methods_for(*total) {
@@ -408,6 +470,22 @@ impl AppApi<'_> {
         address: Option<IpAddr>,
     ) -> AppResult<PaymentCreated> {
         let viewer = viewer.into();
+        let picked = self.pick(viewer, request).await?;
+        let subscription_id = match self.services.settings().multi_subscriptions {
+            true => self.main_of(viewer).await?.map(|main| main.id),
+            false => None,
+        };
+        let basket = Basket {
+            subscription_id,
+            extra_devices: 0,
+            devices: picked.offer.tariff.devices.included,
+            return_path: RETURN_PATH,
+            forget_card: false,
+        };
+        self.charge(viewer, &picked, basket, address).await
+    }
+
+    pub(super) async fn pick(&self, viewer: Viewer, request: &PaymentRequest) -> AppResult<Picked> {
         let client_id = viewer.client_id;
         let missing: Vec<&str> = [
             ("tariff_id", &request.tariff_id),
@@ -426,10 +504,10 @@ impl AppApi<'_> {
         let offers = self
             .services
             .checkout()
-            .client_catalog(client_id, ClientChannel::Cabinet)
+            .catalog_in(Some(ClientChannel::Cabinet), Some(client_id))
             .await?;
         let offer = offers
-            .iter()
+            .into_iter()
             .find(|offer| offer.tariff.id.to_string() == request.tariff_id.trim())
             .ok_or_else(plan_not_found)?;
         if offer.tariff.devices.included != 1 && self.is_guest(client_id).await? {
@@ -439,6 +517,7 @@ impl AppApi<'_> {
             .periods
             .iter()
             .find(|period| period.period_id.to_string() == request.price_option_id.trim())
+            .cloned()
             .ok_or_else(option_not_found)?;
         let (provider, method) = split_method(&request.method);
         let external = self
@@ -451,27 +530,40 @@ impl AppApi<'_> {
         }
         self.receipt_email(viewer, provider, method, request.email.as_deref())
             .await?;
-        let subscription_id = match self.services.settings().multi_subscriptions {
-            true => self.main_of(viewer).await?.map(|main| main.id),
-            false => None,
-        };
+        Ok(Picked {
+            offer,
+            period,
+            provider: provider.to_string(),
+            method: method.map(str::to_string),
+        })
+    }
+
+    pub(super) async fn charge(
+        &self,
+        viewer: Viewer,
+        picked: &Picked,
+        basket: Basket,
+        address: Option<IpAddr>,
+    ) -> AppResult<PaymentCreated> {
+        let Picked { offer, period, .. } = picked;
         let checkout = CheckoutRequest {
             cart: CartRequest {
                 tariff_id: offer.tariff.id,
                 period_id: period.period_id,
-                extra_devices: 0,
-                subscription_id,
+                extra_devices: basket.extra_devices,
+                subscription_id: basket.subscription_id,
                 promo_code: None,
             },
-            provider: provider.to_string(),
-            method: method.map(str::to_string),
+            provider: picked.provider.clone(),
+            method: picked.method.clone(),
             channel: Channel::Cabinet,
-            return_url: self.return_url(),
+            return_url: self.return_url(basket.return_path),
         };
         let started = Box::pin(
             self.services
                 .checkout()
-                .start_from(client_id, &checkout, address),
+                .forget_card(basket.forget_card)
+                .start_from(viewer.client_id, &checkout, address),
         )
         .await
         .map_err(explain)?;
@@ -505,7 +597,7 @@ impl AppApi<'_> {
             tariff_id: offer.tariff.id.to_string(),
             price_option_id: period.period_id.to_string(),
             duration_days: period.days,
-            device_limit: limit_of(offer.tariff.devices.included),
+            device_limit: limit_of(basket.devices),
         })
     }
 
@@ -538,12 +630,12 @@ impl AppApi<'_> {
         Ok(())
     }
 
-    fn return_url(&self) -> Option<String> {
+    fn return_url(&self, path: &str) -> Option<String> {
         let settings = self.services.settings();
         let base = settings.public_url.as_deref()?.trim().trim_end_matches('/');
         (!base.is_empty()).then(|| {
             format!(
-                "{base}{RETURN_PATH}?order_id={}",
+                "{base}{path}?order_id={}",
                 crate::checkout::ORDER_PLACEHOLDER
             )
         })
@@ -551,52 +643,38 @@ impl AppApi<'_> {
 
     pub async fn payment(&self, viewer: impl Into<Viewer>, id: &str) -> AppResult<AppPayment> {
         let viewer = viewer.into();
+        let (order, payment) = self.own_payment(viewer, id).await?;
+        let mut shown = shown(&order, payment.as_ref());
+        if shown.status == "paid" {
+            let state = self.status(viewer, None).await?;
+            shown.subscription = Some(state.subscription);
+            shown.vpn_profile = Some(state.vpn_profile);
+        }
+        Ok(shown)
+    }
+
+    pub(super) async fn own_payment(
+        &self,
+        viewer: Viewer,
+        id: &str,
+    ) -> AppResult<(Order, Option<Payment>)> {
         let id: Uuid = id.trim().parse().map_err(|_| Refusal::not_found())?;
-        let found = {
-            let mut conn = self.services.store().conn().await?;
-            find(&mut conn, id).await?
-        };
-        let (order, payment) = found
+        let mut conn = self.services.store().conn().await?;
+        find(&mut conn, id)
+            .await?
             .filter(|(order, _)| order.client_id == viewer.client_id)
-            .ok_or_else(Refusal::not_found)?;
-        let status = payment
-            .as_ref()
-            .map_or(order_word(order.status), |p| payment_word(p.status));
-        let amount = payment
-            .as_ref()
-            .map_or_else(|| order.quote.total.into(), |payment| payment.amount);
-        let (tariff_id, price_option_id) = match &order.intent {
-            PurchaseIntent::Subscription {
-                tariff_id,
-                period_id,
-                ..
-            } => (Some(tariff_id.to_string()), Some(period_id.to_string())),
-            _ => (None, None),
-        };
-        let state = match status {
-            "paid" => Some(self.status(viewer, None).await?),
-            _ => None,
-        };
-        let (subscription, vpn_profile) = state.map_or((None, None), |s| {
-            (Some(s.subscription), Some(s.vpn_profile))
-        });
-        Ok(AppPayment {
-            payment_id: payment.as_ref().map(|p| p.public_id),
-            order_id: order.public_id,
-            status,
-            delivered: order.status == OrderStatus::Fulfilled,
-            amount: units(amount),
-            currency: amount.currency.code(),
-            tariff_id,
-            price_option_id,
-            created_at: payment.as_ref().map_or(order.created_at, |p| p.created_at),
-            paid_at: payment.as_ref().map_or(order.paid_at, |p| p.paid_at),
-            subscription,
-            vpn_profile,
-        })
+            .ok_or_else(|| Refusal::not_found().into())
     }
 
     pub async fn payment_return(&self, order_id: Option<&str>) -> AppResult<PaymentReturn> {
+        self.returned(order_id, self.settings().return_link).await
+    }
+
+    pub(super) async fn returned(
+        &self,
+        order_id: Option<&str>,
+        back: Option<String>,
+    ) -> AppResult<PaymentReturn> {
         let wanted: Option<Uuid> = order_id.and_then(|id| id.trim().parse().ok());
         let mut locale = lang::current();
         let found = match wanted {
@@ -623,7 +701,7 @@ impl AppApi<'_> {
             }
             None => ReturnStatus::Pending,
         };
-        let link = self.settings().return_link.map(|link| {
+        let link = back.map(|link| {
             let joint = if link.contains('?') { '&' } else { '?' };
             let mut link = format!("{link}{joint}status={}", status.as_str());
             if let Some((order, _)) = &found {
@@ -639,13 +717,13 @@ impl AppApi<'_> {
     }
 }
 
-struct Standing {
+pub(super) struct Standing {
     held: Vec<HeldSubscription>,
     paid: Vec<SubscriptionId>,
 }
 
 impl Standing {
-    fn replaced_by(&self, category: CategoryId) -> bool {
+    pub(super) fn replaced_by(&self, category: CategoryId) -> bool {
         let Some(id) = single_target(&self.held, category) else {
             return false;
         };
@@ -657,7 +735,7 @@ impl Standing {
     }
 }
 
-fn plan(offer: ClientOffer, guest: bool, replaces: bool) -> AppPlan {
+pub(super) fn plan(offer: ClientOffer, guest: bool, replaces: bool) -> AppPlan {
     let devices = offer.tariff.devices.included;
     let currency = offer
         .periods

@@ -48,11 +48,13 @@ impl FreeTerms {
 pub struct Settings {
     pub guest: bool,
     pub key_login: bool,
+    pub key_page: bool,
     pub trial_days: u32,
     pub trial_traffic_gb: Option<u32>,
     pub trials_per_ip: u32,
     pub free: Option<FreeTerms>,
     pub return_link: Option<String>,
+    pub page_link: Option<String>,
 }
 
 impl Default for Settings {
@@ -60,11 +62,13 @@ impl Default for Settings {
         Settings {
             guest: true,
             key_login: false,
+            key_page: false,
             trial_days: TRIAL_DAYS_DEFAULT,
             trial_traffic_gb: None,
             trials_per_ip: TRIALS_PER_IP_DEFAULT,
             free: None,
             return_link: None,
+            page_link: None,
         }
     }
 }
@@ -162,12 +166,32 @@ pub fn return_link(raw: &str) -> Result<String, String> {
     Ok(link.to_string())
 }
 
+pub fn page_link(raw: &str) -> Result<String, String> {
+    let link = raw.trim();
+    if link.len() > RETURN_LINK_MAX {
+        return Err(format!(
+            "Страница после оплаты: адрес не длиннее {RETURN_LINK_MAX} символов"
+        ));
+    }
+    let plain = |c: char| c.is_ascii_graphic() && !"\"'<>`\\{}|^#@".contains(c);
+    let fits = link.strip_prefix("https://").is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && rest.chars().all(plain)
+    });
+    if !fits {
+        return Err(
+            "Страница после оплаты: нужен адрес вида https://sub.example.com/paid.html".into(),
+        );
+    }
+    Ok(link.to_string())
+}
+
 impl Settings {
     pub fn parse(config: &ModuleConfig) -> Result<Settings, String> {
         let base = Settings::default();
         Ok(Settings {
             guest: config_flag(config, "guest").unwrap_or(base.guest),
             key_login: config_flag(config, "key_login").unwrap_or(base.key_login),
+            key_page: config_flag(config, "key_page").unwrap_or(base.key_page),
             trial_days: number(
                 config,
                 "trial_days",
@@ -193,6 +217,7 @@ impl Settings {
             )?,
             free: free_terms(config)?,
             return_link: config.text("return_link").map(return_link).transpose()?,
+            page_link: config.text("page_link").map(page_link).transpose()?,
         })
     }
 
@@ -222,6 +247,17 @@ impl Module for AppApiModule {
                 "Вход по ключу подписки",
                 "Клиент вставляет в приложение ссылку подписки из бота или кабинета. По ключу видны только сама подписка и оплата, почта и устройства закрыты",
             ),
+            SettingField::flag(
+                "key_page",
+                "Оплата на своей странице подписки",
+                "Своя страница подписки по её ссылке показывает тарифы и выставляет счёт на продление. Бесплатный доступ и устройства не трогает. Работает и без входа по ключу",
+            ),
+            SettingField::text(
+                "page_link",
+                "Страница после оплаты",
+                "Вид https://sub.example.com/paid.html. Туда клиент вернётся после оплаты на странице подписки. Пусто — увидит страницу панели со статусом платежа",
+            )
+            .optional(),
             SettingField::number(
                 "trial_days",
                 "Пробный период, дней",
@@ -331,6 +367,27 @@ mod tests {
     }
 
     #[test]
+    fn оплата_на_странице_подписки_включается_отдельно_от_входа_по_ключу() {
+        for old in [
+            json!({}),
+            json!({ "key_login": true }),
+            json!({ "guest": true, "key_login": "true", "trial_days": "5" }),
+        ] {
+            assert!(!parse(old.clone()).unwrap().key_page, "{old}");
+        }
+        let page = parse(json!({ "key_page": true })).unwrap();
+        assert!(page.key_page);
+        assert!(!page.key_login);
+        assert_eq!(
+            Settings {
+                key_page: false,
+                ..page
+            },
+            Settings::default()
+        );
+    }
+
+    #[test]
     fn трафик_пробного_периода_отличает_пусто_от_нуля() {
         assert_eq!(parse(json!({})).unwrap().trial_traffic_gb, None);
         assert_eq!(
@@ -408,6 +465,43 @@ mod tests {
             assert!(return_link(bad).is_err(), "{bad}");
         }
         assert!(return_link(&format!("myapp://{}", "a".repeat(RETURN_LINK_MAX))).is_err());
+    }
+
+    #[test]
+    fn страница_после_оплаты_принимает_только_обычный_адрес_https() {
+        for good in [
+            "https://sub.example.com/paid.html",
+            "https://sub.example.com",
+            "https://sub.example.com:8443/assets/paid?from=sub",
+        ] {
+            assert_eq!(page_link(good).unwrap(), good);
+            let settings = parse(json!({ "page_link": format!(" {good} ") })).unwrap();
+            assert_eq!(settings.page_link.as_deref(), Some(good));
+        }
+        for bad in [
+            "http://sub.example.com",
+            "sub.example.com/paid.html",
+            "myapp://payment",
+            "javascript://alert(1)",
+            "https://",
+            "https:///paid.html",
+            "https://user@sub.example.com/",
+            "https://sub.example.com/#/manage",
+            "https://sub.example.com/a b",
+            "https://sub.example.com/\"><script>",
+            "https://sub.example.com/страница",
+        ] {
+            assert!(page_link(bad).is_err(), "{bad}");
+            assert!(parse(json!({ "page_link": bad })).is_err(), "{bad}");
+        }
+        assert!(
+            page_link(&format!(
+                "https://sub.example.com/{}",
+                "a".repeat(RETURN_LINK_MAX)
+            ))
+            .is_err()
+        );
+        assert_eq!(parse(json!({ "page_link": " " })).unwrap().page_link, None);
     }
 
     #[test]

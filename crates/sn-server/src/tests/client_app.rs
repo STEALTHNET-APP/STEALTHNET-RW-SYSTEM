@@ -837,3 +837,199 @@ async fn гость_создаёт_кабинет_и_входит_по_почт�
     assert_eq!(reply.json()["user_id"], body["user_id"]);
     h.db.cleanup().await;
 }
+
+async fn rows(h: &Http, table: &str) -> i64 {
+    let mut conn = h.services().store().conn().await.unwrap();
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn страница_подписки_получает_тарифы_и_платёж_по_своей_ссылке() {
+    let Some(h) = http().await else { return };
+    let paths = ["/key/plans", "/key/payments", "/key/payments/status"];
+    for path in paths {
+        let reply = call(Method::POST, path)
+            .body(json!({ "key": "AbC123xYz_-9" }))
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (404, "not_found".into()), "{path}");
+    }
+    open(&h).await;
+    let client = h.client(7_800).await;
+    let tariff = h.tariff().await;
+    h.services().reload().await.unwrap();
+    h.services().set_remna(Some(h.remna.clone()));
+    let user = held(&h, client, start() + chrono::Duration::days(9)).await;
+    let link = user.subscription_url.clone();
+    let payment = h.pending_payment(client, &tariff).await;
+    for config in [json!({}), json!({ "key_login": true })] {
+        configure(&h, config).await;
+        for path in paths {
+            let reply = call(Method::POST, path)
+                .body(json!({ "key": link, "payment_id": payment.public_id }))
+                .send(&h)
+                .await;
+            assert_eq!(reply.error(), (403, "key_page_disabled".into()), "{path}");
+        }
+    }
+    configure(&h, json!({ "key_page": true })).await;
+    let reply = call(Method::POST, "/key/login")
+        .body(json!({ "key": link }))
+        .send(&h)
+        .await;
+    assert_eq!(
+        reply.error(),
+        (403, "key_login_disabled".into()),
+        "вход в приложение остаётся закрытым"
+    );
+    for path in paths {
+        let reply = call(Method::POST, path).body(json!({})).send(&h).await;
+        assert_eq!(reply.error(), (400, "invalid_request".into()), "{path}");
+        assert_eq!(reply.json()["fields"][0], "key");
+        let reply = call(Method::GET, path).send(&h).await;
+        assert_eq!(reply.error(), (405, "method_not_allowed".into()), "{path}");
+    }
+
+    let reply = call(Method::POST, "/key/plans")
+        .headers(&[("origin", "https://sub.example.com")])
+        .body(json!({ "key": link }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert!(reply.headers.get(header::SET_COOKIE).is_none());
+    assert!(
+        reply
+            .headers
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none()
+    );
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    let body = reply.json();
+    assert_eq!(body["success"], json!(true));
+    assert_eq!(body["subscription"]["status"], "active");
+    assert_eq!(body["subscription"]["tariff"], Value::Null);
+    let plan = &body["plans"][0];
+    assert_eq!(plan["id"], json!(tariff.id.to_string()));
+    assert_eq!(plan["device_limit"], 3);
+    assert_eq!(plan["current"], json!(false));
+    assert_eq!(plan["extra_devices"], 0);
+    assert_eq!(plan["options"][0]["price"], json!(6.99));
+    let mut fields: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        ["payment_methods", "plans", "subscription", "success"],
+        "ни почты, ни ссылки, ни токена входа"
+    );
+    assert!(!reply.text.contains(&user.short_uuid));
+
+    let reply = call(Method::POST, "/key/payments")
+        .body(json!({
+            "key": link,
+            "tariffId": tariff.id.0,
+            "price_option_id": tariff.periods[0].id.to_string(),
+            "method": "balance"
+        }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (400, "payment_method_unavailable".into()));
+    let reply = call(Method::POST, "/key/payments")
+        .body(json!({ "key": link }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.error(), (400, "invalid_request".into()));
+    assert_eq!(
+        reply.json()["fields"],
+        json!(["tariff_id", "price_option_id", "method"])
+    );
+    let status = |id: String| {
+        call(Method::POST, "/key/payments/status").body(json!({ "key": link, "paymentId": id }))
+    };
+    let reply = status(payment.public_id.to_string()).send(&h).await;
+    assert_eq!(
+        reply.error(),
+        (404, "not_found".into()),
+        "платёж не за эту подписку"
+    );
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE orders SET subscription_id = (SELECT id FROM subscriptions WHERE short_uuid = $1) \
+             WHERE id = $2",
+        )
+        .bind(&user.short_uuid)
+        .bind(payment.order_id.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    let reply = status(payment.public_id.to_string()).send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let seen = reply.json();
+    assert_eq!(seen["status"], "pending");
+    assert_eq!(seen["delivered"], json!(false));
+    assert_eq!(seen["payment_id"], json!(payment.public_id));
+    assert_eq!(seen["subscription"]["status"], "active");
+    assert!(seen.get("vpn_profile").is_none());
+
+    for table in [
+        "client_sessions",
+        "app_key_sessions",
+        "app_devices",
+        "app_free_access",
+    ] {
+        assert_eq!(rows(&h, table).await, 0, "{table}");
+    }
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_оплаты_на_странице_подписки_клиент_возвращается_к_ней() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    configure(
+        &h,
+        json!({ "key_page": true, "return_link": "myapp://payment" }),
+    )
+    .await;
+    let client = h.client(7_801).await;
+    let tariff = h.tariff().await;
+    let payment = h.pending_payment(client, &tariff).await;
+    let path = format!("/key/payment-return?order_id={}", payment.public_id);
+    for path in [path.as_str(), "/key/payment-return"] {
+        let reply = call(Method::GET, path).send(&h).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(reply.text.contains("Платёж обрабатывается"), "{path}");
+        assert!(reply.text.contains("свою страницу подписки"), "{path}");
+        assert!(!reply.text.contains("приложени"), "{path}");
+        assert!(!reply.text.contains("<a "), "{path}");
+        assert_eq!(reply.headers[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(reply.headers["x-robots-tag"], "noindex, nofollow");
+    }
+    configure(
+        &h,
+        json!({ "key_page": true, "page_link": "https://sub.example.com/paid.html" }),
+    )
+    .await;
+    let reply = call(Method::GET, &path).send(&h).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let to = reply.headers[header::LOCATION].to_str().unwrap();
+    assert!(
+        to.starts_with("https://sub.example.com/paid.html?status=pending&order_id="),
+        "{to}"
+    );
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(reply.headers[header::REFERRER_POLICY], "no-referrer");
+    let reply = call(Method::GET, "/payment-return").send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.text.contains("Вернитесь в приложение"));
+    h.db.cleanup().await;
+}

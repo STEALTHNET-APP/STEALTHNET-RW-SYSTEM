@@ -1,5 +1,5 @@
 use axum::http::{HeaderValue, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use sn_domain::bot_content::escape;
 use sn_domain::client::Locale;
 use sn_services::app_api::{PaymentReturn, ReturnStatus};
@@ -36,8 +36,36 @@ fn words(status: ReturnStatus, locale: Locale) -> (&'static str, &'static str) {
     }
 }
 
+fn page_words(status: ReturnStatus, locale: Locale) -> (&'static str, &'static str) {
+    match (status, locale) {
+        (ReturnStatus::Success, Locale::Ru) => (
+            "Оплата принята",
+            "Подписка уже продлевается. Откройте свою страницу подписки: там появится новый срок.",
+        ),
+        (ReturnStatus::Success, Locale::En) => (
+            "Payment received",
+            "Your subscription is being renewed. Open your subscription page to see the new date.",
+        ),
+        (ReturnStatus::Pending, Locale::Ru) => (
+            "Платёж обрабатывается",
+            "Откройте свою страницу подписки: срок обновится, как только придёт подтверждение оплаты.",
+        ),
+        (ReturnStatus::Pending, Locale::En) => (
+            "Payment is being processed",
+            "Open your subscription page: the date will change once the payment is confirmed.",
+        ),
+        (ReturnStatus::Failed, Locale::Ru) => (
+            "Оплата не прошла",
+            "Откройте свою страницу подписки и повторите оплату или выберите другой способ.",
+        ),
+        (ReturnStatus::Failed, Locale::En) => (
+            "Payment failed",
+            "Open your subscription page and try again or choose another payment method.",
+        ),
+    }
+}
+
 pub fn page(brand: &str, back: &PaymentReturn) -> String {
-    let (title, text) = words(back.status, back.locale);
     let label = match back.locale {
         Locale::Ru => "Вернуться в приложение",
         Locale::En => "Back to the app",
@@ -47,6 +75,10 @@ pub fn page(brand: &str, back: &PaymentReturn) -> String {
         .as_deref()
         .map(|link| format!("<a href=\"{}\">{label}</a>", escape(link)))
         .unwrap_or_default();
+    html(brand, back.locale, words(back.status, back.locale), &button)
+}
+
+fn html(brand: &str, locale: Locale, (title, text): (&str, &str), button: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
@@ -63,13 +95,29 @@ pub fn page(brand: &str, back: &PaymentReturn) -> String {
          .brand{{color:var(--ink)}}\
          a{{display:block;margin-top:20px;padding:12px 20px;border-radius:10px;background:var(--btn);color:var(--btn-ink);font-weight:700;text-align:center;text-decoration:none}}\
          </style></head><body><main><p class=\"brand\">{brand}</p><h1>{title}</h1><p>{text}</p>{button}</main></body></html>",
-        lang = back.locale.as_str(),
+        lang = locale.as_str(),
         brand = escape(brand),
     )
 }
 
 pub fn response(brand: &str, back: &PaymentReturn) -> Response {
-    let mut response = Html(page(brand, back)).into_response();
+    sealed(Html(page(brand, back)))
+}
+
+pub fn from_page(brand: &str, back: &PaymentReturn) -> Response {
+    match &back.link {
+        Some(link) => sealed(Redirect::to(link)),
+        None => sealed(Html(html(
+            brand,
+            back.locale,
+            page_words(back.status, back.locale),
+            "",
+        ))),
+    }
+}
+
+fn sealed(answer: impl IntoResponse) -> Response {
+    let mut response = answer.into_response();
     let headers = response.headers_mut();
     for (name, value) in [
         (header::CONTENT_SECURITY_POLICY, POLICY),

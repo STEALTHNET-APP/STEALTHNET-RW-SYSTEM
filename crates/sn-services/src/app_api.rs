@@ -17,6 +17,7 @@ mod devices;
 mod free;
 mod guest;
 mod key;
+mod page;
 mod payments;
 mod status;
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub use free::{AppFreeTraffic, FREE_BATCH, FREE_BUDGET, FreeRun};
 pub(crate) use guest::TrialGate;
 pub use guest::{Entered, GuestRequest};
 pub use key::{AppSession, KeyAccess, KeyRequest, Viewer};
+pub use page::{PAGE_RETURN_PATH, PagePayment, PagePlan, PagePlans, PageSubscription};
 pub use payments::{
     AppMethod, AppOption, AppPayment, AppPlan, PaymentCreated, PaymentRequest, PaymentReturn,
     Plans, ReturnStatus,
@@ -239,6 +241,24 @@ impl Refusal {
             "key_login_disabled",
             "Вход по ключу подписки сейчас выключен. Войдите другим способом.",
             "Signing in with a subscription key is turned off now. Use another way to sign in.",
+        )
+    }
+
+    fn key_page_disabled() -> Self {
+        Refusal::of(
+            403,
+            "key_page_disabled",
+            "Оплата на странице подписки сейчас выключена. Продлите подписку в боте или личном кабинете.",
+            "Payments on the subscription page are turned off now. Renew the subscription in the bot or your account.",
+        )
+    }
+
+    fn subscription_closed() -> Self {
+        Refusal::of(
+            409,
+            "subscription_closed",
+            "Эта подписка закрыта. Оформите новую в боте или личном кабинете.",
+            "This subscription is closed. Get a new one in the bot or your account.",
         )
     }
 

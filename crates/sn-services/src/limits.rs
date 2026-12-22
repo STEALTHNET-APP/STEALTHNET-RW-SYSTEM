@@ -219,6 +219,16 @@ pub mod rules {
         limit: 30,
         window_seconds: 3_600,
     };
+    pub const APP_PAGE_IP: RateRule = RateRule {
+        scope: "app_page_ip",
+        limit: 3_000,
+        window_seconds: 60,
+    };
+    pub const APP_PAGE_SUBSCRIPTION: RateRule = RateRule {
+        scope: "app_page_subscription",
+        limit: 60,
+        window_seconds: 60,
+    };
     pub const PAYMENT_CHECK: RateRule = RateRule {
         scope: "payment_check",
         limit: 10,

@@ -9,7 +9,7 @@ use sn_store::{AppDeviceInfo, AppKeySession, Db};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyAccess {
-    pub session_id: i64,
+    pub session_id: Option<i64>,
     pub subscription_id: SubscriptionId,
 }
 
@@ -58,41 +58,7 @@ impl AppApi<'_> {
         let device = device_of(filled(&request.device_id))?;
         self.pace(rules::APP_LOGIN_IP, &address_key(meta.ip.as_deref()))
             .await?;
-        let shorts = match SubKey::parse(&request.key) {
-            SubKey::Short(shorts) => shorts,
-            SubKey::Server => return Err(Refusal::key_unsupported().into()),
-            SubKey::Unknown => return Err(Refusal::key_not_found().into()),
-        };
-        let (client_id, key) = {
-            let mut conn = self.services.store().conn().await?;
-            let found = conn
-                .subscriptions()
-                .by_link(&shorts)
-                .await?
-                .ok_or_else(Refusal::key_not_found)?;
-            let client = conn.clients().get(found.client_id).await?;
-            if client.is_blocked() {
-                return Err(Refusal::blocked().into());
-            }
-            let short_uuid = found
-                .remna
-                .and_then(|link| link.short_uuid)
-                .ok_or_else(Refusal::key_not_found)?;
-            if found.ended_at.is_some() {
-                let held = conn.subscriptions().by_client(client.id).await?;
-                if held.iter().any(|s| s.ended_at.is_none()) {
-                    return Err(Refusal::key_outdated().into());
-                }
-            }
-            (
-                client.id,
-                AppKeySession {
-                    subscription_id: found.id,
-                    short_uuid,
-                    order_id: None,
-                },
-            )
-        };
+        let (client_id, key) = self.key_holder(&request.key).await?;
         let (login, access) = self
             .services
             .auth()
@@ -114,16 +80,53 @@ impl AppApi<'_> {
         })
     }
 
+    pub(super) async fn key_holder(&self, key: &str) -> AppResult<(ClientId, AppKeySession)> {
+        let shorts = match SubKey::parse(key) {
+            SubKey::Short(shorts) => shorts,
+            SubKey::Server => return Err(Refusal::key_unsupported().into()),
+            SubKey::Unknown => return Err(Refusal::key_not_found().into()),
+        };
+        let mut conn = self.services.store().conn().await?;
+        let found = conn
+            .subscriptions()
+            .by_link(&shorts)
+            .await?
+            .ok_or_else(Refusal::key_not_found)?;
+        let client = conn.clients().get(found.client_id).await?;
+        if client.is_blocked() {
+            return Err(Refusal::blocked().into());
+        }
+        let short_uuid = found
+            .remna
+            .and_then(|link| link.short_uuid)
+            .ok_or_else(Refusal::key_not_found)?;
+        if found.ended_at.is_some() {
+            let held = conn.subscriptions().by_client(client.id).await?;
+            if held.iter().any(|s| s.ended_at.is_none()) {
+                return Err(Refusal::key_outdated().into());
+            }
+        }
+        Ok((
+            client.id,
+            AppKeySession {
+                subscription_id: found.id,
+                short_uuid,
+                order_id: None,
+            },
+        ))
+    }
+
     pub(super) async fn refresh_key(
         &self,
         client_id: ClientId,
         key: KeyAccess,
         meta: &RequestMeta,
     ) -> AppResult<ClientLogin> {
+        let session = key.session_id.ok_or_else(Refusal::token_expired)?;
         let held = {
             let mut conn = self.services.store().conn().await?;
             conn.app_free()
-                .key_session(key.session_id)
+                .key_session(session)
                 .await?
                 .ok_or_else(Refusal::token_expired)?
         };
@@ -136,9 +139,9 @@ impl AppApi<'_> {
     }
 
     pub(super) async fn remember_order(&self, viewer: Viewer, order_id: OrderId) -> AppResult<()> {
-        if let Some(key) = viewer.key {
+        if let Some(session) = viewer.key.and_then(|key| key.session_id) {
             let mut conn = self.services.store().conn().await?;
-            conn.app_free().key_order(key.session_id, order_id).await?;
+            conn.app_free().key_order(session, order_id).await?;
         }
         Ok(())
     }
