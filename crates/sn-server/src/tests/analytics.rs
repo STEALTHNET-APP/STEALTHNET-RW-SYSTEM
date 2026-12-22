@@ -203,6 +203,7 @@ async fn аналитика_видна_с_правом_деньги_и_назы�
         "retention",
         "payments",
         "sources",
+        "bots",
         "tariffs",
         "economy",
         "infra",

@@ -8,6 +8,7 @@ export const TABS: Array<[string, string]> = [
   ['retention', 'Удержание'],
   ['payments', 'Платёжки'],
   ['sources', 'Источники'],
+  ['bots', 'Боты'],
   ['tariffs', 'Тарифы'],
   ['economy', 'Экономика'],
   ['infra', 'Инфраструктура'],

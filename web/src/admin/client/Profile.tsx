@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useSession } from '../session';
 import { registrationText, UtmValue, type ClientUtm } from '../utm/ClientSource';
 import { emailOf, oauthLogins, telegramOf, visitText } from './model';
+import { botTitle, cameFrom } from './bots';
 import { telegramTitle } from './TelegramDialog';
 import type { ClientCard } from './types';
 import './email.css';
@@ -83,6 +84,21 @@ export function ClientProfile({ card, utm, phone = false, onTelegram, onEmail }:
       <Row phone={phone} label="Регистрация">
         <span>{registrationText(card.client.registration_source, card.client.created_at)}</span>
       </Row>
+      {card.bots && cameFrom(card.bots, card.client.registration_source) ? (
+        <Row phone={phone} label="Первый бот">
+          <span>
+            {cameFrom(card.bots, card.client.registration_source)}
+            {card.bots.first && !card.bots.recorded ? (
+              <span className="em-note cc-guess">по косвенным данным, точной записи нет</span>
+            ) : null}
+          </span>
+        </Row>
+      ) : null}
+      {card.bots && card.bots.opened.length > 0 ? (
+        <Row phone={phone} label="Открытые боты">
+          <span>{card.bots.opened.map(botTitle).join(', ')}</span>
+        </Row>
+      ) : null}
       {utm ? (
         <Row phone={phone} label="Метка">
           <UtmValue found={utm} />

@@ -1,4 +1,5 @@
 pub mod ads;
+pub mod bots;
 pub mod broadcasts;
 pub mod campaigns;
 pub mod clients;
@@ -64,7 +65,7 @@ pub const PREPARING: &str = "Аналитика ещё считается в п�
 
 static BUILDING: AtomicBool = AtomicBool::new(false);
 
-pub const TABS: [&str; 11] = [
+pub const TABS: [&str; 12] = [
     "money",
     "days",
     "clients",
@@ -72,6 +73,7 @@ pub const TABS: [&str; 11] = [
     "retention",
     "payments",
     "sources",
+    "bots",
     "tariffs",
     "economy",
     "infra",
@@ -276,6 +278,7 @@ pub async fn report(
         "retention" => retention::build(&c).await?,
         "payments" => payments::build(&c).await?,
         "sources" => sources::build(&c, Parts::of(ctx.core.as_ref())).await?,
+        "bots" => bots::build(&c, ctx.core.primary_bot_id()).await?,
         "tariffs" => tariffs::build(&c).await?,
         "economy" => economy::build(&c, ctx.core.as_ref()).await?,
         "infra" => infra::build(&c, ctx.core.as_ref()).await?,

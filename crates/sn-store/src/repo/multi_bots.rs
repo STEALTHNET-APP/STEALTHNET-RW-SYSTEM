@@ -51,6 +51,23 @@ pub struct ClientBot {
     pub unreachable: bool,
 }
 
+pub const MAIN_BOT: i64 = 0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstBot {
+    pub bot_id: i64,
+    pub recorded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct BotName {
+    pub bot_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BotObligations {
     pub star_events: i64,
@@ -190,6 +207,14 @@ impl<'c> MultiBotsRepo<'c> {
     }
 
     pub async fn delete(&mut self, bot_id: i64) -> StoreResult<bool> {
+        sqlx::query(
+            "INSERT INTO multi_bot_removed (bot_id, name, username) \
+             SELECT bot_id, name, username FROM multi_bots WHERE bot_id = $1 \
+             ON CONFLICT (bot_id) DO UPDATE SET name = EXCLUDED.name, username = EXCLUDED.username, removed_at = now()",
+        )
+        .bind(bot_id)
+        .execute(&mut *self.conn)
+        .await?;
         let done = sqlx::query("DELETE FROM multi_bots WHERE bot_id = $1")
             .bind(bot_id)
             .execute(&mut *self.conn)
@@ -259,6 +284,38 @@ impl<'c> MultiBotsRepo<'c> {
         .execute(&mut *self.conn)
         .await?;
         Ok(())
+    }
+
+    pub async fn record_first(&mut self, client: ClientId, extra: Option<i64>) -> StoreResult<()> {
+        sqlx::query(
+            "INSERT INTO client_first_bots (client_id, bot_id) VALUES ($1, $2) ON CONFLICT (client_id) DO NOTHING",
+        )
+        .bind(client.0)
+        .bind(extra.unwrap_or(MAIN_BOT))
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn first_of(&mut self, client: ClientId) -> StoreResult<Option<FirstBot>> {
+        let row: Option<(i64, bool)> =
+            sqlx::query_as("SELECT bot_id, recorded FROM client_first_bots WHERE client_id = $1")
+                .bind(client.0)
+                .fetch_optional(&mut *self.conn)
+                .await?;
+        Ok(row.map(|(bot_id, recorded)| FirstBot { bot_id, recorded }))
+    }
+
+    pub async fn names(&mut self) -> StoreResult<Vec<BotName>> {
+        Ok(sqlx::query_as(
+            "SELECT b.bot_id, b.name, b.username, b.created_at, NULL::timestamptz AS removed_at FROM multi_bots b \
+             UNION ALL \
+             SELECT r.bot_id, r.name, r.username, r.removed_at, r.removed_at FROM multi_bot_removed r \
+             WHERE NOT EXISTS (SELECT 1 FROM multi_bots b WHERE b.bot_id = r.bot_id) \
+             ORDER BY 5 NULLS FIRST, 4, 1",
+        )
+        .fetch_all(&mut *self.conn)
+        .await?)
     }
 
     pub async fn mark(

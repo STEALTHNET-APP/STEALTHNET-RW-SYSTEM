@@ -543,6 +543,10 @@ impl CoreApi for Services {
         Some(Arc::new(crate::mail::MailBridge::new(self.clone())))
     }
 
+    fn primary_bot_id(&self) -> Option<i64> {
+        Services::primary_bot_id(self)
+    }
+
     fn payment_titles(&self) -> Vec<PaymentTitle> {
         let registry = self.payments();
         let snapshot = registry.snapshot();

@@ -430,3 +430,65 @@ fn токен_доп_бота_проверяется_до_сохранения()
     assert_eq!(valid_token(EXTRA).map(|(id, _)| id), Some(EXTRA_ID));
     assert_eq!(valid_token(OTHER).map(|(id, _)| id), Some(888_002));
 }
+
+#[tokio::test]
+async fn первый_бот_записывается_при_регистрации_и_виден_в_карточке() {
+    let Some(env) = bots_env().await else { return };
+    let services = &env.services;
+    let card = |id: ClientId| async move { services.clients().card(id).await.unwrap().bots };
+    let early = open(&env, 5_100_000_101, PRIMARY)
+        .await
+        .unwrap()
+        .principal
+        .client_id;
+    assert_eq!(card(early).await, None);
+
+    let admin = owner(services).await;
+    services
+        .multi_bots()
+        .add("Резерв", EXTRA, admin)
+        .await
+        .unwrap();
+    let found = card(early).await.unwrap();
+    assert!(found.recorded);
+    assert!(found.first.unwrap().main);
+    let late = open(&env, 5_100_000_102, EXTRA)
+        .await
+        .unwrap()
+        .principal
+        .client_id;
+    open(&env, 5_100_000_102, PRIMARY).await.unwrap();
+    open(&env, 5_100_000_101, EXTRA).await.unwrap();
+    let found = card(late).await.unwrap();
+    assert_eq!(found.first.unwrap().name, "Резерв");
+    assert_eq!(found.opened.len(), 2);
+    assert!(card(early).await.unwrap().first.unwrap().main);
+
+    let profile = sn_domain::client::TelegramProfile {
+        id: 5_100_000_103,
+        username: None,
+        first_name: None,
+        last_name: None,
+        language_code: None,
+        is_premium: false,
+    };
+    let (site, _) = services
+        .clients()
+        .ensure_telegram(&profile, RegistrationSource::Web, None)
+        .await
+        .unwrap();
+    assert_eq!(card(site.id).await.and_then(|bots| bots.first), None);
+
+    services.multi_bots().remove(EXTRA_ID, admin).await.unwrap();
+    let gone = card(late).await.unwrap().first.unwrap();
+    assert_eq!((gone.name.as_str(), gone.removed), ("Резерв", true));
+
+    sqlx::query("DELETE FROM client_first_bots WHERE client_id = $1")
+        .bind(late.0)
+        .execute(services.store().pool())
+        .await
+        .unwrap();
+    let unknown = card(late).await.unwrap();
+    assert_eq!((unknown.first, unknown.recorded), (None, false));
+    env.db.cleanup().await;
+}

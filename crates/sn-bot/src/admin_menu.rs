@@ -825,6 +825,7 @@ mod tests {
             created_at: now,
         };
         let mut card = ClientCard {
+            bots: None,
             client: Client {
                 id: ClientId(47),
                 public_id: uuid::Uuid::nil(),

@@ -1,6 +1,7 @@
 use crate::Actor;
 use crate::autorenew::AUTORENEW_METHOD;
 use crate::error::{ServiceError, ServiceResult};
+use crate::multi_bots::CardBots;
 use crate::services::Services;
 use crate::site_signup;
 use chrono::{DateTime, Utc};
@@ -427,6 +428,8 @@ pub struct ClientCard {
     pub receipt_email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub free: Option<CardFree>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bots: Option<CardBots>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -636,6 +639,14 @@ impl<'a> ClientOps<'a> {
             })
             .await?;
         tx.clients().add_identity(client.id, &identity).await?;
+        if matches!(
+            source,
+            RegistrationSource::Bot | RegistrationSource::Miniapp
+        ) {
+            tx.multi_bots()
+                .record_first(client.id, self.services.extra_bot_id())
+                .await?;
+        }
         signups::record(&mut tx, admission, client.id, Via::Telegram).await?;
         tx.events()
             .push(&DomainEvent::ClientRegistered {
@@ -684,9 +695,11 @@ impl<'a> ClientOps<'a> {
         let receipt_email = conn.clients().receipt_email(id).await?;
         let access_code = crate::access_code::waiting(&mut conn, id).await?;
         let free = conn.app_free().get(id).await?;
+        let bots = crate::multi_bots::card_bots(self.services, &mut conn, &client).await?;
         Ok(ClientCard {
             receipt_email,
             free: free.as_ref().and_then(CardFree::of),
+            bots,
             client,
             identities,
             login_name,

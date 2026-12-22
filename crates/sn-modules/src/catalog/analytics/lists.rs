@@ -8,7 +8,7 @@ use super::path::{PATH_SET, recorded_since, scope};
 use super::query::{Filters, SourceFilter, Sql, bound_after, midnight, rows};
 use super::retention::{REPEAT_SET, TARIFF_NONE, repeat_base};
 use super::spans::GRACE_DAYS;
-use super::{TabQuery, ads, offset, referrals};
+use super::{TabQuery, ads, bots, offset, referrals};
 use crate::catalog::broadcast::sales::KEPT;
 use crate::catalog::web::WebError;
 use crate::context::{ModuleContext, PaymentTitle};
@@ -114,7 +114,7 @@ fn kind_cond(key: &str) -> Option<String> {
     })
 }
 
-fn payment_slice(sql: &mut Sql, slice: &str) -> Result<String, WebError> {
+fn payment_slice(sql: &mut Sql, slice: &str, primary: Option<i64>) -> Result<String, WebError> {
     let (dim, value) = slice
         .split_once(':')
         .ok_or_else(|| bad("Разрез указан неверно"))?;
@@ -130,6 +130,7 @@ fn payment_slice(sql: &mut Sql, slice: &str) -> Result<String, WebError> {
             let days: i64 = value.parse().map_err(|_| bad("Срок указан неверно"))?;
             format!("f.period_days = {}", sql.int(days))
         }
+        bots::DIM => bots::only(sql, "f.client_id", value, primary),
         "provider" => format!("f.provider = {}", sql.text(value)),
         "method" => {
             let (p, m) = value.split_once('/').unwrap_or((value, ""));
@@ -216,7 +217,7 @@ async fn payments(
         _ => return Err(bad("Такого списка нет")),
     };
     let slice = match q.slice.as_deref() {
-        Some(sl) => payment_slice(&mut sql, sl)?,
+        Some(sl) => payment_slice(&mut sql, sl, ctx.core.primary_bot_id())?,
         None => "true".into(),
     };
     let amount = if q.set == "revenue" {
@@ -443,6 +444,7 @@ fn client_set(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     now: DateTime<Utc>,
+    primary: Option<i64>,
 ) -> Result<String, WebError> {
     let filters = q.filters();
     let fc = |sql: &mut Sql, col: &str| filters.client(sql, col);
@@ -451,6 +453,10 @@ fn client_set(
     let n = sql.time(now);
     let slice = q.slice.clone().unwrap_or_default();
     let (dim, value) = slice.split_once(':').unwrap_or(("", ""));
+    let bot = |sql: &mut Sql, col: &str| match dim {
+        bots::DIM => bots::only(sql, col, value, primary),
+        _ => "true".to_string(),
+    };
     Ok(match q.set.as_str() {
         ads::SUSPICIOUS_SET => {
             let only = Filters {
@@ -488,6 +494,7 @@ fn client_set(
         REPEAT_SET => repeat_set(sql, q, start, end)?,
         "registered" | "source" => {
             let mut cond = filters.source_cond(sql, "ac");
+            cond.push_str(&format!(" AND {}", bot(sql, "ac.client_id")));
             match (q.set.as_str(), dim) {
                 ("registered", "channel") => {
                     cond.push_str(&format!(" AND ac.reg_channel = {}", sql.text(value)))
@@ -518,14 +525,18 @@ fn client_set(
             )
         }
         "first_paid" => {
-            let f = filters.source_cond(sql, "ac");
+            let f = format!(
+                "{} AND {}",
+                filters.source_cond(sql, "ac"),
+                bot(sql, "ac.client_id")
+            );
             format!(
                 "SELECT ac.client_id, ac.first_paid_at AS at, 'Первая оплата' AS what, NULL::bigint AS amount \
                  FROM analytics_clients ac WHERE ac.first_paid_at >= {s} AND ac.first_paid_at < {e} AND {f}"
             )
         }
         "trials" => {
-            let f = fc(sql, "o.client_id");
+            let f = format!("{} AND {}", fc(sql, "o.client_id"), bot(sql, "o.client_id"));
             format!(
                 "SELECT o.client_id, o.paid_at AS at, \
                    CASE WHEN b.first IS NULL THEN 'Пробный период, без покупки' \
@@ -560,6 +571,7 @@ fn client_set(
                     }
                 }
                 _ => match dim {
+                    bots::DIM => cond.push_str(&format!(" AND {}", bot(sql, "sb.client_id"))),
                     "kind" => cond.push_str(&format!(" AND sb.kind = {}", sql.text(value))),
                     "tariff" if value == "none" => cond.push_str(" AND sb.tariff_id IS NULL"),
                     "tariff" => {
@@ -711,7 +723,7 @@ async fn clients(
             now,
         )?
     } else {
-        client_set(&mut sql, q, start, end, now)?
+        client_set(&mut sql, q, start, end, now, ctx.core.primary_bot_id())?
     };
     let limit = sql.int(PAGE);
     let skip = sql.int(page * PAGE);

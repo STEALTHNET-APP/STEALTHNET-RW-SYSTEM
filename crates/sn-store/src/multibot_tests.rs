@@ -350,3 +350,58 @@ async fn миграция_мультибота_на_чистой_базе_и_п�
     assert_eq!(tables, 4);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn первый_бот_старых_клиентов_определяется_только_когда_он_ясен() {
+    let Some(db) = empty_test_store().await else {
+        return;
+    };
+    official_until(&db.store, 1747).await;
+    let pool = db.store.pool();
+    sqlx::raw_sql(
+        "INSERT INTO multi_bots (bot_id, name, created_at) VALUES (777001, 'Резерв', '2026-05-10'); \
+         INSERT INTO audit_log (actor_kind, action, entity_kind, entity_id, details, created_at) VALUES \
+           ('system', 'multi_bot.created', 'multi_bot', 888002, '{\"name\":\"Старый\"}', '2026-05-01'), \
+           ('system', 'multi_bot.deleted', 'multi_bot', 888002, '{\"name\":\"Старый\"}', '2026-06-01'); \
+         INSERT INTO clients (locale, registration_source, note, created_at) VALUES \
+           ('ru', 'bot', 'до доп. ботов', '2026-04-30'), ('ru', 'miniapp', 'один доп.', '2026-05-20'), \
+           ('ru', 'bot', 'один удалённый', '2026-05-20'), ('ru', 'bot', 'два бота', '2026-05-20'), \
+           ('ru', 'bot', 'без следов', '2026-05-20'), ('ru', 'web', 'сайт', '2026-05-20'), \
+           ('ru', 'bot', 'один основной', '2026-05-20'); \
+         INSERT INTO client_bots (client_id, bot_id, seen_at) \
+           SELECT c.id, x.bot_id, '2026-05-21' FROM (VALUES ('до доп. ботов', 777001), ('один доп.', 777001), \
+             ('один удалённый', 888002), ('два бота', 777001), ('два бота', 123456), ('сайт', 777001), \
+             ('один основной', 123456)) x (note, bot_id) JOIN clients c ON c.note = x.note",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    db.store.migrate().await.unwrap();
+    let found: Vec<(String, i64, bool)> = sqlx::query_as(
+        "SELECT c.note, f.bot_id, f.recorded FROM client_first_bots f JOIN clients c ON c.id = f.client_id ORDER BY c.id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        found,
+        vec![
+            ("до доп. ботов".into(), 0, false),
+            ("один доп.".into(), 777_001, false),
+            ("один удалённый".into(), 888_002, false),
+            ("один основной".into(), 123_456, false),
+        ]
+    );
+    let mut conn = db.store.conn().await.unwrap();
+    let names = conn.multi_bots().names().await.unwrap();
+    let names: Vec<(i64, &str, bool)> = names
+        .iter()
+        .map(|bot| (bot.bot_id, bot.name.as_str(), bot.removed_at.is_some()))
+        .collect();
+    assert_eq!(
+        names,
+        [(777_001, "Резерв", false), (888_002, "Старый", true)]
+    );
+    drop(conn);
+    db.cleanup().await;
+}

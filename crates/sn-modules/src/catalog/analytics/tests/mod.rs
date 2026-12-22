@@ -1,4 +1,5 @@
 mod ads;
+mod bots;
 mod broadcasts;
 mod campaigns;
 mod clients;
@@ -333,6 +334,7 @@ async fn ctx_report_full(
         "retention" => super::retention::build(&c).await.unwrap(),
         "payments" => super::payments::build(&c).await.unwrap(),
         "sources" => super::sources::build(&c, parts).await.unwrap(),
+        "bots" => super::bots::build(&c, core.primary_bot_id()).await.unwrap(),
         "tariffs" => super::tariffs::build(&c).await.unwrap(),
         "economy" => super::economy::build(&c, core).await.unwrap(),
         "infra" => super::infra::build(&c, core).await.unwrap(),

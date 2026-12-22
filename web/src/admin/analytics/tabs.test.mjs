@@ -12,7 +12,7 @@ test('вкладка «Инфраструктура» открывается с�
     ['infra'],
   );
   assert.equal(openTabs(only(['money'])).some(([key]) => key === 'infra'), false);
-  assert.equal(openTabs(only(['money', 'infrastructure'])).length, 11);
+  assert.equal(openTabs(only(['money', 'infrastructure'])).length, 12);
 });
 
 test('начальная вкладка — из ссылки, если она доступна, иначе первая доступная', () => {

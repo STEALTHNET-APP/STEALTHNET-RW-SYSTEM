@@ -790,3 +790,8 @@
   font-weight: 700;
   color: var(--ink);
 }
+
+.cc-guess {
+  display: block;
+  font-weight: 400;
+}

@@ -44,6 +44,10 @@ export type CardStats = {
 
 export type CardFree = { traffic_used_bytes: number; traffic_limit_bytes: number; refresh_at: string };
 
+export type CardBot = { name: string; username?: string | null; main: boolean; removed: boolean };
+
+export type CardBots = { first: CardBot | null; recorded: boolean; opened: CardBot[] };
+
 export type ClientCard = {
   client: Client & { locale: 'ru' | 'en' };
   identities: Identity[];
@@ -60,6 +64,7 @@ export type ClientCard = {
   multi_subscriptions?: boolean;
   receipt_email?: string | null;
   free?: CardFree | null;
+  bots?: CardBots | null;
   consents?: ConsentRecord[];
 };
 

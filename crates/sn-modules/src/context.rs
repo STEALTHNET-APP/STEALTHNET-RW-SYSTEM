@@ -789,6 +789,10 @@ pub trait CoreApi: Send + Sync {
         None
     }
 
+    fn primary_bot_id(&self) -> Option<i64> {
+        None
+    }
+
     fn payment_titles(&self) -> Vec<PaymentTitle> {
         Vec::new()
     }

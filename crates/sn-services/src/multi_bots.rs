@@ -6,9 +6,10 @@ use crate::services::{ExtraBot, Services};
 use crate::settings::{read_secret, write_secret};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use sn_domain::client::{Client, RegistrationSource};
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::settings::keys;
-use sn_store::{ClientBot, Db, MultiBotRecord};
+use sn_store::{ClientBot, Db, MAIN_BOT, MultiBotRecord};
 
 const SECRET_PREFIX: &str = "telegram.multi_bot.";
 pub const NAME_MAX: usize = 60;
@@ -49,6 +50,81 @@ impl std::fmt::Debug for BotChoice {
             .field("extra", &self.extra)
             .finish_non_exhaustive()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CardBot {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub main: bool,
+    pub removed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CardBots {
+    pub first: Option<CardBot>,
+    pub recorded: bool,
+    pub opened: Vec<CardBot>,
+}
+
+pub async fn card_bots(
+    services: &Services,
+    db: &mut impl Db,
+    client: &Client,
+) -> ServiceResult<Option<CardBots>> {
+    let names = db.multi_bots().names().await?;
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let primary = services.primary_bot_id();
+    let seen = db.multi_bots().of_client(client.id).await?;
+    let from_bot = matches!(
+        client.registration_source,
+        RegistrationSource::Bot | RegistrationSource::Miniapp
+    );
+    if !from_bot && seen.is_empty() {
+        return Ok(None);
+    }
+    let first = if from_bot {
+        db.multi_bots().first_of(client.id).await?
+    } else {
+        None
+    };
+    let username = db
+        .settings()
+        .get(keys::BOT_USERNAME)
+        .await?
+        .and_then(|value| value.as_str().map(str::to_string));
+    let named = |bot_id: i64| {
+        if bot_id == MAIN_BOT || Some(bot_id) == primary {
+            return CardBot {
+                name: "Основной бот".into(),
+                username: username.clone(),
+                main: true,
+                removed: false,
+            };
+        }
+        match names.iter().find(|bot| bot.bot_id == bot_id) {
+            Some(bot) => CardBot {
+                name: bot.name.clone(),
+                username: bot.username.clone(),
+                main: false,
+                removed: bot.removed_at.is_some(),
+            },
+            None => CardBot {
+                name: format!("Бот {bot_id}"),
+                username: None,
+                main: false,
+                removed: true,
+            },
+        }
+    };
+    Ok(Some(CardBots {
+        recorded: first.is_some_and(|bot| bot.recorded),
+        first: first.map(|bot| named(bot.bot_id)),
+        opened: seen.iter().map(|bot| named(bot.bot_id)).collect(),
+    }))
 }
 
 pub fn secret_key(bot_id: i64) -> String {
