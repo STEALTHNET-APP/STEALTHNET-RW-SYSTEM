@@ -809,3 +809,82 @@ async fn промокод_первой_покупки_просит_войти() 
     assert!(quote.total.minor < quote.price.minor);
     assert!(secret.is_some());
 }
+
+#[tokio::test]
+async fn номер_для_оплаты_спрашивается_до_счёта_и_не_сохраняется() {
+    let Some(shop) = shop().await else { return };
+    crate::checkout::phone_tests::offer_loan(&shop.kit).await;
+    *shop.kit.pay.phone_method.lock().unwrap() = Some("card");
+    let quote = shop
+        .buy()
+        .quote(&shop.cart(90), None, None, &meta())
+        .await
+        .unwrap()
+        .0;
+    let card = quote
+        .methods
+        .iter()
+        .find(|m| m.method.as_deref() == Some("card"))
+        .unwrap();
+    assert!(card.needs_phone);
+    let form = |phone: Option<&str>| GuestCheckout {
+        method: Some("card".into()),
+        phone: phone.map(str::to_string),
+        ..shop.form("phone@example.com")
+    };
+    for (phone, expected) in [
+        (Some("+7999"), "payment.phone_invalid"),
+        (Some(" "), "payment.phone_required"),
+        (None, "payment.phone_required"),
+    ] {
+        let err = shop
+            .buy()
+            .start(&shop.cart(90), &form(phone), None, &meta())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), expected);
+    }
+    assert!(shop.kit.pay.invoices.lock().unwrap().is_empty());
+
+    let first = shop
+        .buy()
+        .start(
+            &shop.cart(90),
+            &form(Some("8 999 123-45-67")),
+            None,
+            &meta(),
+        )
+        .await
+        .unwrap();
+    let second = shop
+        .buy()
+        .start(
+            &shop.cart(90),
+            &form(Some("+79997654321")),
+            Some(&first.secret),
+            &meta(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        first.pay_url, second.pay_url,
+        "с другим номером нужен другой счёт"
+    );
+    let sent: Vec<String> = shop
+        .kit
+        .pay
+        .invoices
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.payer_phone.as_ref().unwrap().expose().to_string())
+        .collect();
+    assert_eq!(sent, ["+79991234567", "+79997654321"]);
+    for national in ["9991234567", "9997654321"] {
+        assert_eq!(
+            crate::checkout::phone_tests::traces(&shop.kit, national).await,
+            Vec::<String>::new()
+        );
+    }
+}

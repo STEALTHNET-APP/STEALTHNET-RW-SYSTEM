@@ -303,6 +303,15 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.email_invalid" => {
             "The email seems to have a typo. Send an address like name@example.com."
         }
+        "buy.phone_ask" => {
+            "Send the phone number linked to SberBank Online, like +7XXXXXXXXXX. It's needed only for this payment and we don't keep it. We'll delete the message with the number."
+        }
+        "buy.phone_invalid" => {
+            "The phone number seems to have a typo. Send a number like +7XXXXXXXXXX."
+        }
+        "buy.phone_left" => {
+            "Your message with the phone number couldn't be deleted. Please delete it yourself."
+        }
         "buy.email_line" => "The receipt will go to {email}",
         "buy.btn.email_change" => "Change email",
         "buy.btn.receipt_no" => "❌ no receipt needed",

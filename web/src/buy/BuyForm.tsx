@@ -8,6 +8,7 @@ import { count, money, periodLabel } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
+import { PHONE_HINT, PHONE_LABEL, usePayerPhone } from '../lib/payerPhone';
 import { storedReferral } from '../lib/referral';
 import type { Site } from '../lib/types';
 import { storedUtm } from '../lib/utm';
@@ -34,6 +35,7 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const consent = usePaymentConsent(site);
+  const payer = usePayerPhone();
   const human = useHuman(site);
 
   useEffect(() => {
@@ -97,6 +99,11 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
       document.getElementById('by-email')?.focus();
       return;
     }
+    const phone = payer.take(chosen);
+    if (phone === false) {
+      document.getElementById('by-phone')?.focus();
+      return;
+    }
     const accepted = consent.take();
     if (accepted === false) {
       return;
@@ -110,6 +117,7 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
           email: email.trim(),
           provider: chosen.provider,
           method: chosen.method ?? undefined,
+          phone: phone ?? undefined,
           accepted,
           consent: site.signup_consent ?? undefined,
           utm: storedUtm() ?? undefined,
@@ -120,7 +128,7 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
       window.location.assign(started.pay_url);
     } catch (err) {
       setBusy(false);
-      if (consent.refused(err)) {
+      if (consent.refused(err) || payer.refused(err)) {
         return;
       }
       if (err instanceof ApiError && err.code === 'guest_buy.email') {
@@ -190,6 +198,28 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
           <p className="by-muted">{t('Здесь пока нет способов оплаты. Напишите в поддержку — подскажем, как оплатить.')}</p>
         )}
       </div>
+      {payer.asks(chosen) ? (
+        <div className="by-field">
+          <label htmlFor="by-phone">{t(PHONE_LABEL)}</label>
+          <input
+            id="by-phone"
+            className="by-input"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            placeholder="+7 900 000-00-00"
+            maxLength={32}
+            value={payer.phone}
+            disabled={busy}
+            aria-invalid={payer.error !== null}
+            aria-describedby="by-phone-hint"
+            onChange={(event) => payer.change(event.target.value)}
+          />
+          <span id="by-phone-hint" className={payer.error ? 'by-error' : 'by-muted'} role={payer.error ? 'alert' : undefined}>
+            {payer.error ?? t(PHONE_HINT)}
+          </span>
+        </div>
+      ) : null}
       {promoOpen ? (
         <div className="by-field">
           <label htmlFor="by-promo">{t('Промокод')}</label>

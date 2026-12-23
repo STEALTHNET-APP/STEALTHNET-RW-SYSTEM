@@ -20,6 +20,7 @@ import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 import { usePlainPay } from '../lib/themeStyles';
@@ -51,6 +52,7 @@ export function MiniPlans() {
   const { me, site, subs, view: shown, choose, payments, followPayment } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
@@ -382,7 +384,8 @@ export function MiniPlans() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const phone = payer.take(chosen);
+    if (email === false || phone === false) {
       return;
     }
     setBusy(true);
@@ -397,6 +400,7 @@ export function MiniPlans() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          phone: phone ?? undefined,
           no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
@@ -421,7 +425,7 @@ export function MiniPlans() {
         setNote(t('Оплата открылась в новом окне. Когда она пройдёт, подписка обновится сама.'));
       }
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -563,6 +567,7 @@ export function MiniPlans() {
           </div>
         ) : null}
         {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
+        {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
         {problem && catalog ? <p className="mn-error">{problem}</p> : null}
         {status ? (
           <p role="status" className="mn-note">

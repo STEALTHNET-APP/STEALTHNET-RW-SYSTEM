@@ -1052,6 +1052,7 @@ impl<'a> AutoRenew<'a> {
             expires_in: Duration::minutes(i64::from(settings.invoice_ttl_minutes)),
             save_payment_method: false,
             method: None,
+            payer_phone: None,
         }
     }
 

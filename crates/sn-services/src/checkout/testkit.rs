@@ -53,6 +53,7 @@ pub(crate) struct TestPay {
     pub canceled: Mutex<Vec<String>>,
     pub wants_email: Mutex<bool>,
     pub receipt_optional: Mutex<bool>,
+    pub phone_method: Mutex<Option<&'static str>>,
 }
 
 #[async_trait]
@@ -106,6 +107,10 @@ impl PaymentProvider for TestPay {
 
     fn receipt_optional(&self, config: &ProviderConfig) -> bool {
         *self.receipt_optional.lock().unwrap() && self.needs_email(config, None)
+    }
+
+    fn needs_phone(&self, method: Option<&str>) -> bool {
+        method.is_some() && method == *self.phone_method.lock().unwrap()
     }
 
     async fn create_invoice(

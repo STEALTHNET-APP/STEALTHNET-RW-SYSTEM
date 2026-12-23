@@ -260,6 +260,7 @@ fn explain(err: ServiceError) -> AppError {
         ) => option_not_found().into(),
         ServiceError::Domain(DomainError::TariffNotOnSale(_)) => plan_not_found().into(),
         ServiceError::Payment(PaymentError::EmailRequired) => email_required().into(),
+        ServiceError::Payment(PaymentError::PhoneRequired) => method_unavailable().into(),
         ServiceError::Payment(reason) => {
             tracing::warn!(error = %reason, "счёт из приложения не выставлен");
             provider_error().into()
@@ -454,7 +455,7 @@ impl AppApi<'_> {
             balance: None,
             channel: Some(ClientChannel::Cabinet),
         }));
-        crate::checkout::reachable(registry, found, false)
+        crate::checkout::without_phone(crate::checkout::reachable(registry, found, false))
             .into_iter()
             .filter(|method| method.kind == ProviderKind::External && method.unavailable.is_none())
             .collect()
@@ -579,11 +580,9 @@ impl AppApi<'_> {
             .cloned()
             .ok_or_else(option_not_found)?;
         let (provider, method) = split_method(&request.method);
-        let external = self
-            .services
-            .payments()
-            .get(provider)
-            .is_some_and(|found| found.kind() == ProviderKind::External);
+        let external = self.services.payments().get(provider).is_some_and(|found| {
+            found.kind() == ProviderKind::External && !found.needs_phone(method)
+        });
         if !external || method == Some(RECURRING_METHOD) {
             return Err(method_unavailable().into());
         }

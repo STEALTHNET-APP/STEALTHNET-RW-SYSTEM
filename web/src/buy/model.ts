@@ -4,7 +4,7 @@ export const ENTERED_KEY = 'sn.guest.entered';
 
 export type BuyPick = { tariff: number; period: number };
 
-export type BuyMethod = { provider: string; method?: string | null; title: string; hint?: string | null };
+export type BuyMethod = { provider: string; method?: string | null; title: string; hint?: string | null; needs_phone?: boolean };
 
 export type BuyQuote = {
   tariff: string;

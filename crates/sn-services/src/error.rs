@@ -69,6 +69,7 @@ impl ServiceError {
             ServiceError::Payment(PaymentError::BadSignature) => "payment.bad_signature",
             ServiceError::Payment(PaymentError::NotImplemented(_)) => "not_implemented",
             ServiceError::Payment(PaymentError::EmailRequired) => "payment.email_required",
+            ServiceError::Payment(PaymentError::PhoneRequired) => "payment.phone_required",
             ServiceError::Payment(_) => "payment.error",
             ServiceError::Module(ModuleError::Disabled(_)) => "module.disabled",
             ServiceError::Module(ModuleError::Unavailable { .. }) => "module.unavailable",

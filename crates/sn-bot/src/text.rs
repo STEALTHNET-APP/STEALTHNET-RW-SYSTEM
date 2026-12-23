@@ -219,6 +219,9 @@ fn russian_error(err: &ServiceError) -> String {
         ServiceError::Payment(sn_payments::PaymentError::EmailRequired) => {
             "Для этого способа оплаты нужна почта. Выберите другой способ оплаты.".into()
         }
+        ServiceError::Payment(sn_payments::PaymentError::PhoneRequired) => {
+            "Для этого способа оплаты нужен номер телефона. Выберите другой способ оплаты.".into()
+        }
         ServiceError::Payment(_) => {
             "Не получилось выставить счёт. Попробуйте другой способ оплаты или повторите позже."
                 .into()

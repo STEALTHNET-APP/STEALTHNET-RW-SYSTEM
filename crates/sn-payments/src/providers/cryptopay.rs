@@ -553,6 +553,7 @@ mod tests {
             expires_in: chrono::Duration::hours(1),
             save_payment_method: false,
             method: None,
+            payer_phone: None,
         }
     }
 

@@ -5,11 +5,11 @@ use sn_store::InboxOutcome;
 use wiremock::matchers::{header, header_exists, method, path, query_param};
 use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
-const KEY: &str = "phk_v2_e2e_panel_tests_key";
-const SECRET: &str = "whsec_v2_e2e_panel_tests_secret";
+pub(super) const KEY: &str = "phk_v2_e2e_panel_tests_key";
+pub(super) const SECRET: &str = "whsec_v2_e2e_panel_tests_secret";
 const HOOK: &str = "https://panel.example.com/api/webhooks/pay/payhot";
 
-struct Echo;
+pub(super) struct Echo;
 
 impl Respond for Echo {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
@@ -33,7 +33,7 @@ impl Respond for Echo {
     }
 }
 
-async fn payhot_http(api: &MockServer) -> Option<Http> {
+pub(super) async fn payhot_http(api: &MockServer) -> Option<Http> {
     let db = test_store().await?;
     let clock = Arc::new(FixedClock::new(start()));
     let services = Services::new(ServiceDeps {
@@ -65,7 +65,7 @@ async fn payhot_http(api: &MockServer) -> Option<Http> {
     })
 }
 
-async fn notify(h: &Http, raw: &str, sent: i64, secret: &str) -> StatusCode {
+pub(super) async fn notify(h: &Http, raw: &str, sent: i64, secret: &str) -> StatusCode {
     let sent = sent.to_string();
     let signature = format!(
         "t={sent},v2={}",
@@ -123,7 +123,7 @@ async fn top_up(h: &Http, token: &str, amount: &str, choice: Option<&str>) -> Uu
     public
 }
 
-async fn balance(h: &Http, token: &str) -> Value {
+pub(super) async fn balance(h: &Http, token: &str) -> Value {
     let (status, options) = h.get("/api/client/topup", token).await;
     assert_eq!(status, StatusCode::OK, "{options}");
     options["balance"].clone()

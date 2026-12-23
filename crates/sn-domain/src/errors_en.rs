@@ -201,6 +201,10 @@ pub fn by_code(code: &str) -> Option<&'static str> {
         "order.awaiting_payment" => "The payment hasn't arrived yet. Please wait a little.",
         "order.delivery_running" => "This order is already being delivered. Please wait.",
         "payment.email_required" => "This payment method needs an email. Choose another one.",
+        "payment.phone_required" => "This payment method needs a phone number. Enter it.",
+        "payment.phone_invalid" => {
+            "The phone number seems to have a typo: use a number like +7XXXXXXXXXX."
+        }
         "payment.cancel_status" => {
             "This invoice is no longer waiting for payment. Refresh the page."
         }

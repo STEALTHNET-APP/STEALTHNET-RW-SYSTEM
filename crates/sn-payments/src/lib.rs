@@ -4,6 +4,7 @@ pub mod error;
 pub mod form;
 mod json;
 mod md5;
+pub mod payer_phone;
 pub mod provider;
 pub mod providers;
 pub mod registry;
@@ -14,5 +15,6 @@ mod util;
 
 pub use api_address::{ApiAddress, api_origin};
 pub use error::{INVOICE_FAILED, PaymentError, PaymentResult};
+pub use payer_phone::PayerPhone;
 pub use provider::*;
 pub use registry::*;

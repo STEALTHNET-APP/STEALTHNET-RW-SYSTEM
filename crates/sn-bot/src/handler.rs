@@ -29,6 +29,7 @@ use sn_modules::catalog::utm::clicks::ClickChannel;
 use sn_modules::catalog::{
     antibot, broadcast, gifts as gift_module, options, promo, promolinks, referral,
 };
+use sn_payments::PayerPhone;
 use sn_payments::providers::{StarsPayment, StarsPaymentEvent, StarsPreCheckout};
 use sn_services::Services;
 use sn_services::bot_content::{BotContent, Document};
@@ -151,6 +152,7 @@ pub struct Turn<'a> {
     pub data: Option<String>,
     pub follow: Option<Screen>,
     pub no_receipt: bool,
+    pub payer_phone: Option<PayerPhone>,
 }
 
 impl Turn<'_> {
@@ -309,7 +311,7 @@ async fn forget(ctx: &BotCtx, chat_id: i64, message_id: i64) -> bool {
     match ctx.api.delete_message(chat_id, message_id).await {
         Ok(_) => true,
         Err(err) => {
-            tracing::warn!(error = %err, "сообщение с паролем или кодом не удалилось из чата");
+            tracing::warn!(error = %err, "сообщение с личными данными не удалилось из чата");
             false
         }
     }
@@ -404,6 +406,7 @@ async fn run_with(
         data: None,
         follow: None,
         no_receipt: false,
+        payer_phone: None,
     };
     let typed = matches!(action, Action::Input(..));
     let screen = lang::scope(locale, process(&mut turn, action)).await?;
@@ -822,6 +825,7 @@ async fn input(
         Awaiting::EmailCode => email::code_entered(turn, client, text).await,
         Awaiting::SitePassword => email::password_entered(turn, client, text).await,
         Awaiting::ReceiptEmail => buy::receipt_email_entered(turn, client, text).await,
+        Awaiting::PayerPhone => buy::payer_phone_entered(turn, client, text).await,
         Awaiting::LeavingWords => leaving::entered(turn, client, text).await,
     }
 }

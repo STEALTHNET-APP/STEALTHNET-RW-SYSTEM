@@ -25,6 +25,7 @@ import { PayIcon } from '../lib/PayIcon';
 import type { PayState } from '../lib/payWatch';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
 import { usePaymentConsent } from './Consent';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 import { usePlainPay } from '../lib/themeStyles';
@@ -93,6 +94,7 @@ export function Pay() {
   const { me, site } = useCabinet();
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -502,8 +504,9 @@ export function Pay() {
       return;
     }
     const email = receipt.take(chosen);
+    const phone = payer.take(chosen);
     const consents = consent.take();
-    if (email === false || consents === false) {
+    if (email === false || phone === false || consents === false) {
       return;
     }
     setBusy(true);
@@ -513,6 +516,7 @@ export function Pay() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          phone: phone ?? undefined,
           payment_consents: consents,
           no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
@@ -533,7 +537,7 @@ export function Pay() {
       leaving.current = true;
       wait.paid(res.payment_id);
     } catch (err) {
-      if (!receipt.refused(err) && !consent.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err) && !consent.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -851,6 +855,7 @@ export function Pay() {
                 </p>
               ) : null}
               {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
+              {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} /> : null}
               {!blocked && consent.tick(busy)}
               {blocked ? (
                 supportTickets(site) ? (

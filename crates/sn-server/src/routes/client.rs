@@ -17,7 +17,7 @@ use sn_modules::catalog::antibot;
 use sn_services::ServiceError;
 use sn_services::checkout::{
     CartRequest, Channel, CheckoutRequest, CheckoutResult, ClientOffer, ItemCheckoutRequest,
-    ItemQuoteView, ItemRequest,
+    ItemQuoteView, ItemRequest, parse_payer_phone,
 };
 use sn_services::device_links::{ActiveLinks, DeviceLink, LinkSource};
 use sn_services::ext_modules::bot::{ScreenFailure, describe};
@@ -766,6 +766,7 @@ async fn quote(
     let mut view = state
         .services
         .checkout()
+        .asks_phone()
         .quote_for(client.0.client_id, &cart, address, Some(client.channel()))
         .await?;
     step.mark(&state, &client, Some(cart.tariff_id));
@@ -787,6 +788,8 @@ struct CheckoutBody {
     email: Option<String>,
     #[serde(default)]
     no_receipt: bool,
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 async fn keep_receipt_email(
@@ -831,6 +834,7 @@ async fn checkout(
         PurchaseStep::Checkout,
         Some(body.cart.tariff_id),
     );
+    let payer_phone = parse_payer_phone(body.phone.as_deref())?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let no_receipt = body.no_receipt;
     let request = CheckoutRequest {
@@ -848,6 +852,7 @@ async fn checkout(
             .await?
             .checkout()
             .no_receipt(no_receipt)
+            .payer_phone(payer_phone)
             .start_from(client.0.client_id, &request, address)
             .await?,
     ))
@@ -861,6 +866,7 @@ async fn item_quote(
     let mut view = state
         .services
         .checkout()
+        .asks_phone()
         .quote_item_in(client.0.client_id, &item, Some(client.channel()))
         .await?;
     view.quote = view.quote.shown();
@@ -881,6 +887,8 @@ struct ItemCheckoutBody {
     email: Option<String>,
     #[serde(default)]
     no_receipt: bool,
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 async fn item_checkout(
@@ -893,6 +901,7 @@ async fn item_checkout(
         .services
         .consents()
         .check_payment(client.channel(), &body.payment_consents)?;
+    let payer_phone = parse_payer_phone(body.phone.as_deref())?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let no_receipt = body.no_receipt;
     let request = ItemCheckoutRequest {
@@ -909,6 +918,7 @@ async fn item_checkout(
             .await?
             .checkout()
             .no_receipt(no_receipt)
+            .payer_phone(payer_phone)
             .start_item(client.0.client_id, &request)
             .await?,
     ))
@@ -928,6 +938,8 @@ struct TopUpBody {
     email: Option<String>,
     #[serde(default)]
     no_receipt: bool,
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 async fn topup_options(
@@ -938,6 +950,7 @@ async fn topup_options(
         state
             .services
             .checkout()
+            .asks_phone()
             .topup_options(client.0.client_id, channel(&client))
             .await?,
     ))
@@ -954,6 +967,7 @@ async fn topup(
         .consents()
         .check_payment(client.channel(), &body.payment_consents)?;
     state.services.checkout().topup_open()?;
+    let payer_phone = parse_payer_phone(body.phone.as_deref())?;
     keep_receipt_email(&state, &client, body.email.as_deref()).await?;
     let currency = state.services.settings().currency;
     let minor = parse_units(body.amount.trim(), currency.into()).ok_or_else(|| {
@@ -980,6 +994,7 @@ async fn topup(
             .await?
             .checkout()
             .no_receipt(body.no_receipt)
+            .payer_phone(payer_phone)
             .topup_from(
                 client.0.client_id,
                 amount,

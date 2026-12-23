@@ -286,7 +286,7 @@ const ACCEPTS: Record<string, string> = {
   paritypay: 'Карты и СБП',
   antilopay: 'Карты, СБП, SberPay, ЕРИП',
   hotpay: 'Любая монета из 30+ сетей, приходит USDC или USDT',
-  payhot: 'СБП, карты, криптовалюта, Apple Pay и Google Pay',
+  payhot: 'СБП, карты, SberPay, криптовалюта, Apple Pay и Google Pay',
   rivarapay: 'СБП, карты, криптовалюта',
   onepayment: 'СБП, карты, SberPay',
   cardlink: 'Карты и СБП',

@@ -35,8 +35,8 @@ use sn_modules::{
     ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin, client_discount,
 };
 use sn_payments::{
-    CheckoutMethod, ClientRef, InvoiceRequest, IssuedInvoice, MethodsContext, PaymentError,
-    PaymentProvider, ProviderKind, ProviderRegistry, Unavailable,
+    CheckoutMethod, ClientRef, InvoiceRequest, IssuedInvoice, MethodsContext, PayerPhone,
+    PaymentError, PaymentProvider, ProviderKind, ProviderRegistry, Unavailable,
 };
 use sn_store::{Db, InvoiceUpdate, LockSpace, StatusChange, StoreError, Tx, audit_entity};
 use std::net::IpAddr;
@@ -59,6 +59,8 @@ mod method_tests;
 mod order_channel_tests;
 #[cfg(test)]
 mod personal_tests;
+#[cfg(test)]
+pub(crate) mod phone_tests;
 #[cfg(test)]
 mod pool_tests;
 #[cfg(test)]
@@ -570,6 +572,24 @@ pub(crate) fn reachable(
         .collect()
 }
 
+pub const PHONE_INVALID: &str = "payment.phone_invalid";
+
+pub fn parse_payer_phone(raw: Option<&str>) -> ServiceResult<Option<PayerPhone>> {
+    let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    PayerPhone::parse(raw).map(Some).ok_or_else(|| {
+        ServiceError::rejected(
+            PHONE_INVALID,
+            "Похоже, в номере опечатка: нужен номер вида +7XXXXXXXXXX",
+        )
+    })
+}
+
+pub(crate) fn without_phone(methods: Vec<CheckoutMethod>) -> Vec<CheckoutMethod> {
+    methods.into_iter().filter(|m| !m.needs_phone).collect()
+}
+
 pub(crate) fn describe(brand: &str, quote: &Quote) -> String {
     match quote.lines.first() {
         Some(line) => format!("{brand}: {}", line.label),
@@ -1028,6 +1048,8 @@ pub struct Checkout<'a> {
     services: &'a Services,
     no_receipt: bool,
     forget_card: bool,
+    asks_phone: bool,
+    payer_phone: Option<PayerPhone>,
 }
 
 impl<'a> Checkout<'a> {
@@ -1036,6 +1058,8 @@ impl<'a> Checkout<'a> {
             services,
             no_receipt: false,
             forget_card: false,
+            asks_phone: false,
+            payer_phone: None,
         }
     }
 
@@ -1047,6 +1071,25 @@ impl<'a> Checkout<'a> {
     pub fn forget_card(mut self, forget: bool) -> Self {
         self.forget_card = forget;
         self
+    }
+
+    pub fn asks_phone(mut self) -> Self {
+        self.asks_phone = true;
+        self
+    }
+
+    pub fn payer_phone(mut self, phone: Option<PayerPhone>) -> Self {
+        self.payer_phone = phone;
+        self.asks_phone()
+    }
+
+    fn reachable(&self, methods: Vec<CheckoutMethod>, telegram: bool) -> Vec<CheckoutMethod> {
+        let methods = reachable(self.services.payments(), methods, telegram);
+        if self.asks_phone {
+            methods
+        } else {
+            without_phone(methods)
+        }
     }
 
     pub async fn catalog(&self) -> ServiceResult<Vec<TariffOffer>> {
@@ -1327,8 +1370,7 @@ impl<'a> Checkout<'a> {
             &quote,
             !adjustments.is_empty(),
         );
-        let methods = reachable(
-            self.services.payments(),
+        let methods = self.reachable(
             self.services.payments().checkout_methods(&MethodsContext {
                 currency,
                 total: quote.total,
@@ -1760,14 +1802,12 @@ impl<'a> Checkout<'a> {
             balance: None,
             channel: channel.client(),
         }));
-        let chosen = reachable(registry, methods, telegram)
-            .into_iter()
-            .find(|m| {
-                m.kind == ProviderKind::External
-                    && m.unavailable.is_none()
-                    && m.provider == provider
-                    && (code.is_none() || m.method.as_deref() == code)
-            });
+        let chosen = self.reachable(methods, telegram).into_iter().find(|m| {
+            m.kind == ProviderKind::External
+                && m.unavailable.is_none()
+                && m.provider == provider
+                && (code.is_none() || m.method.as_deref() == code)
+        });
         let (provider, method, charged) = chosen
             .and_then(|m| {
                 let charged = m
@@ -2101,8 +2141,7 @@ impl<'a> Checkout<'a> {
                 "модуль посчитал цену не в валюте установки",
             ));
         }
-        let methods = reachable(
-            self.services.payments(),
+        let methods = self.reachable(
             sn_payments::plain_methods(self.services.payments().checkout_methods(
                 &MethodsContext {
                     currency,
@@ -2295,6 +2334,15 @@ impl<'a> Checkout<'a> {
                 "Звёздами оплачивается только счёт в Telegram",
             ));
         }
+        let payer_phone = if provider.needs_phone(method.as_deref()) {
+            Some(
+                self.payer_phone
+                    .clone()
+                    .ok_or(PaymentError::PhoneRequired)?,
+            )
+        } else {
+            None
+        };
         let now = self.services.now();
         let ttl = Duration::minutes(settings.invoice_ttl_minutes as i64);
         let ctx = self.services.module_context();
@@ -2399,6 +2447,7 @@ impl<'a> Checkout<'a> {
             expires_in: ttl,
             save_payment_method,
             method,
+            payer_phone,
         };
         let mut config = self.services.payments().config(provider.id());
         let stars_bot = match (

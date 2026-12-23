@@ -242,6 +242,7 @@ async fn quote(
     let c = &*content;
     let view = match services
         .checkout()
+        .asks_phone()
         .quote_item_in(client.id, &item(request), Some(ClientChannel::Bot))
         .await
     {
@@ -358,6 +359,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
+        .payer_phone(turn.payer_phone.clone())
         .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {

@@ -105,6 +105,8 @@ struct StartBody {
     referral: Option<String>,
     #[serde(default)]
     captcha: Option<String>,
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 async fn start(
@@ -122,6 +124,7 @@ async fn start(
         utm: body.utm.as_ref().and_then(site_utm),
         referral: body.referral,
         captcha: body.captcha,
+        phone: body.phone,
     };
     let started = state
         .services

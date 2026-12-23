@@ -1,6 +1,7 @@
 use crate::api_address::{API_URL, ApiAddress};
 use crate::error::{PaymentError, PaymentResult};
 use crate::json::Json;
+use crate::payer_phone::PayerPhone;
 use crate::provider::*;
 use crate::util;
 use async_trait::async_trait;
@@ -39,7 +40,9 @@ const USD_CARD: PayMethod = PayMethod::new("card", "Карта", "Банковс
 const CRYPTO: PayMethod = PayMethod::new(CRYPTO_CODE, "Криптовалюта", "Перевод с криптокошелька");
 const APPLE_PAY: PayMethod = PayMethod::new("applepay", "Apple Pay", "С iPhone, iPad или Mac");
 const GOOGLE_PAY: PayMethod = PayMethod::new("googlepay", "Google Pay", "С телефона на Android");
-const RUB_METHODS: [PayMethod; 5] = [SBP, RUB_CARD, CRYPTO, APPLE_PAY, GOOGLE_PAY];
+const SBERPAY_CODE: &str = "sberpay";
+const SBERPAY: PayMethod = PayMethod::new(SBERPAY_CODE, "SberPay", "Через СберБанк Онлайн");
+const RUB_METHODS: [PayMethod; 6] = [SBP, RUB_CARD, CRYPTO, APPLE_PAY, GOOGLE_PAY, SBERPAY];
 const USD_METHODS: [PayMethod; 3] = [USD_CARD, APPLE_PAY, GOOGLE_PAY];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,6 +443,24 @@ fn failure(reply: &util::Reply, billed: Option<PayCurrency>) -> PaymentError {
     reply.failure(message.as_deref())
 }
 
+fn invoice_refused(
+    reply: &util::Reply,
+    billed: PayCurrency,
+    phone: Option<&PayerPhone>,
+) -> PaymentError {
+    if reply.status == 401 || !phone.is_some_and(|phone| phone.is_in(&reply.body)) {
+        return failure(reply, Some(billed));
+    }
+    let code = api_error(&reply.body)
+        .map(|error| error.code)
+        .filter(|code| !code.is_empty() && !phone.is_some_and(|p| p.is_in(code.as_bytes())))
+        .map(|code| format!(" ({code})"))
+        .unwrap_or_default();
+    reply.failure(Some(&format!(
+        "PayHot отклонил номер телефона клиента{code}"
+    )))
+}
+
 fn checkout_url(parsed: &Json) -> Option<&str> {
     parsed
         .get("checkout")
@@ -655,6 +676,10 @@ impl PaymentProvider for PayHot {
         methods_in(currency).to_vec()
     }
 
+    fn needs_phone(&self, method: Option<&str>) -> bool {
+        method == Some(SBERPAY_CODE)
+    }
+
     fn settings_schema(&self) -> Vec<SettingField> {
         vec![
             SettingField::secret(
@@ -714,6 +739,21 @@ impl PaymentProvider for PayHot {
         if let Some(email) = util::client_email(request) {
             customer.push("email", Json::from(email));
         }
+        let phone = match (
+            self.needs_phone(Some(method.code)),
+            request.payer_phone.as_ref(),
+        ) {
+            (true, Some(phone)) => Some(phone),
+            (true, None) => return Err(PaymentError::PhoneRequired),
+            (false, _) => None,
+        };
+        if let Some(phone) = phone {
+            customer.push("phone", Json::from(phone.expose()));
+            customer.push(
+                "sberpay",
+                Json::object([("front_type", Json::from("back2app"))]),
+            );
+        }
         let mut body = Json::object([
             ("merchant_order_reference", Json::from(order.clone())),
             ("amount_minor", Json::from(request.amount.minor.to_string())),
@@ -737,7 +777,7 @@ impl PaymentProvider for PayHot {
             .await?
             .reply;
         if !reply.is_success() {
-            return Err(failure(&reply, Some(request.amount.currency)));
+            return Err(invoice_refused(&reply, request.amount.currency, phone));
         }
         let parsed = reply.json()?;
         let payment = payment_of(&parsed);

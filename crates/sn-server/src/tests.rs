@@ -114,6 +114,7 @@ mod outgoing_webhooks;
 mod own_site;
 mod password_reset;
 mod payhot;
+mod payhot_sberpay;
 mod payment_journal;
 mod photos;
 mod promo_days;

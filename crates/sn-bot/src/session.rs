@@ -24,12 +24,16 @@ pub enum Awaiting {
     EmailCode,
     SitePassword,
     ReceiptEmail,
+    PayerPhone,
     LeavingWords,
 }
 
 impl Awaiting {
     pub fn secret(self) -> bool {
-        matches!(self, Awaiting::EmailProof | Awaiting::SitePassword)
+        matches!(
+            self,
+            Awaiting::EmailProof | Awaiting::SitePassword | Awaiting::PayerPhone
+        )
     }
 }
 
