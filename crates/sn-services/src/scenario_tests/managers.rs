@@ -1367,3 +1367,118 @@ async fn неверное_сообщение_о_призе_отклоняетс�
     assert_eq!(desk.round().await, 0);
     desk.env.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn реквизиты_вывода_видны_только_в_telegram_команды() {
+    const WALLET: &str = "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC";
+    let Some(desk) = Desk::open().await else {
+        return;
+    };
+    let services = desk.services();
+    let client = telegram_client(services, 7_640).await;
+    let managers = desk.ready(&[AlertKind::Withdrawals]).await;
+    let mut outside = Vec::new();
+    for (kind, name, url, email) in [
+        (
+            ChannelType::Discord,
+            "Discord",
+            Some("https://discord.com/api/webhooks/1/discordtoken"),
+            None,
+        ),
+        (
+            ChannelType::Slack,
+            "Slack",
+            Some("https://hooks.slack.com/services/T1/B2/slacktoken"),
+            None,
+        ),
+        (ChannelType::Email, "Почта", None, Some("ops@example.com")),
+    ] {
+        let channel = desk
+            .create(&ChannelInput {
+                kind: Some(kind),
+                name: name.into(),
+                url: url.map(str::to_string),
+                email: email.map(str::to_string),
+                ..input(&[AlertKind::Withdrawals])
+            })
+            .await
+            .unwrap();
+        outside.push(channel.id);
+    }
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        let webhook: i64 = sqlx::query_scalar(
+            "INSERT INTO alert_channels (kind, name, kinds) \
+             VALUES ('webhook', 'CRM', ARRAY['withdrawals']) RETURNING id",
+        )
+        .fetch_one(conn.conn())
+        .await
+        .unwrap();
+        outside.push(webhook);
+    }
+    set_bot(services).await;
+    let link = services.alerts().link().await.unwrap().link;
+    let code = link
+        .split_once("startgroup=alerts_")
+        .and_then(|(_, rest)| rest.split('&').next())
+        .unwrap();
+    assert!(
+        services
+            .alerts()
+            .bind_group(code, -100_500, Some("Админы".into()), false)
+            .await
+            .unwrap()
+    );
+    assert!(services.alerts().collect().await.unwrap().is_empty());
+    let id: i64 = {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query_scalar(
+            "INSERT INTO referral_withdrawals (client_id, amount_minor, currency, method, details) \
+             VALUES ($1, 1500, 'USD', 'usdt_trc20', $2) RETURNING id",
+        )
+        .bind(client.0)
+        .bind(WALLET)
+        .fetch_one(conn.conn())
+        .await
+        .unwrap()
+    };
+    let short = format!(
+        "<b>Заявка на вывод №{id}</b>\nКлиент: Алексей (@morozov_a)\nСумма: $15.00, USDT (TRC20)"
+    );
+    let full = format!("{short}\nКошелёк: <code>{WALLET}</code>");
+
+    let got = services.alerts().collect().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].html, full);
+
+    let mut conn = services.store().conn().await.unwrap();
+    let queued: Vec<(i64, String)> =
+        sqlx::query_as("SELECT channel_id, html FROM alert_channel_queue ORDER BY channel_id")
+            .fetch_all(conn.conn())
+            .await
+            .unwrap();
+    let mut wanted = vec![(managers.id, full.clone())];
+    wanted.extend(outside.into_iter().map(|id| (id, short.clone())));
+    assert_eq!(queued, wanted);
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM audit_log a WHERE to_jsonb(a)::text LIKE '%' || $1 || '%') \
+              + (SELECT count(*) FROM domain_events e WHERE to_jsonb(e)::text LIKE '%' || $1 || '%') \
+              + (SELECT count(*) FROM notifications_sent n WHERE to_jsonb(n)::text LIKE '%' || $1 || '%')",
+    )
+    .bind(WALLET)
+    .fetch_one(conn.conn())
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0);
+    sqlx::query("DELETE FROM alert_channel_queue WHERE channel_id <> $1")
+        .bind(managers.id)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(desk.round().await, 1);
+    let sent = desk.telegram.sent();
+    assert_eq!(sent[0].text, full);
+    assert!(sent[0].parsed);
+    desk.env.db.cleanup().await;
+}

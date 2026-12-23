@@ -67,6 +67,7 @@ pub struct Place {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Route {
     pub id: i64,
+    pub kind: String,
     pub kinds: Vec<String>,
     pub quiet_from: Option<i16>,
     pub quiet_to: Option<i16>,
@@ -201,7 +202,7 @@ pub async fn skip_pending(db: &mut impl Db, channel: i64, reason: &str) -> Servi
 
 pub async fn routes(db: &mut impl Db) -> ServiceResult<Vec<Route>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT c.id, c.kinds, c.quiet_from, c.quiet_to FROM alert_channels c WHERE {READY} ORDER BY c.id"
+        "SELECT c.id, c.kind, c.kinds, c.quiet_from, c.quiet_to FROM alert_channels c WHERE {READY} ORDER BY c.id"
     ))
     .fetch_all(db.conn())
     .await?)
