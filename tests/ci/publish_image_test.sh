@@ -16,7 +16,15 @@ put() { { grep -v "^$2 " "$s/$1" || true; echo "$2 $3"; } >"$s/$1.new"; mv "$s/$
 case "$1" in
     pull) r=$(rev registry "$2"); [ -n "$r" ] || exit 1; put local "$2" "$r" ;;
     tag) put local "$3" "$(rev local "$2")" ;;
-    push) put registry "$2" "$(rev local "$2")" ;;
+    push)
+        left=$(cat "$s/broken")
+        if [ "$left" -gt 0 ]; then
+            echo "$((left - 1))" >"$s/broken"
+            echo "unknown blob" >&2
+            exit 1
+        fi
+        put registry "$2" "$(rev local "$2")"
+        ;;
     image) rev local "$5" ;;
     *) exit 2 ;;
 esac
@@ -42,8 +50,9 @@ run() {
     mkdir "$WORK/state"
     : >"$WORK/state/local"
     : >"$WORK/state/calls"
+    echo "${BROKEN:-0}" >"$WORK/state/broken"
     printf '%s\n' "$@" >"$WORK/state/registry"
-    (cd "$WORK/repo" && PATH="$WORK/bin:$PATH" FAKE_DOCKER="$WORK/state" IMAGE=img bash "$ROOT/.github/publish_image.sh" "$C") >"$WORK/out" 2>&1
+    (cd "$WORK/repo" && PATH="$WORK/bin:$PATH" FAKE_DOCKER="$WORK/state" PUSH_PAUSE=0 IMAGE=img bash "$ROOT/.github/publish_image.sh" "$C") >"$WORK/out" 2>&1
 }
 
 check() {
@@ -77,6 +86,15 @@ check "$C" "$C" "в main сборка с другой ветки — main пер
 
 run "img:check-$C $C" "img:main $UNKNOWN"
 check "$C" "$C" "в main сборка незнакомого коммита — main переходит на проверенную"
+
+BROKEN=2 run "img:check-$C $C" "img:main $A"
+check "$C" "$C" "две загрузки подряд сорвались — третья попытка выкладывает сборку"
+
+if BROKEN=3 run "img:check-$C $C" "img:main $A"; then
+    echo "НЕ ТАК: три сорванные загрузки не остановили выпуск"
+    failed=1
+fi
+check "$A" "" "три загрузки подряд сорвались — main не меняется"
 
 if run "img:main $A"; then
     echo "НЕ ТАК: без проверенной сборки скрипт не упал"
