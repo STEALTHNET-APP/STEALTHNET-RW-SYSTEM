@@ -45,11 +45,12 @@ const BOT_FIELDS: [&str; 2] = ["button", "path"];
 const CABINET_FIELDS: [&str; 3] = ["button", "path", "icon"];
 pub const CABINET_ICONS: [&str; 6] = ["blocks", "gift", "moon", "star", "trophy", "wheel"];
 pub const BUTTON_MAX: usize = 32;
-const RUN_FIELDS: [&str; 9] = [
+const RUN_FIELDS: [&str; 10] = [
     "port",
     "events_path",
     "health_path",
     "inbound_path",
+    "response_mb",
     "memory_mb",
     "cpus",
     "internet",
@@ -66,6 +67,8 @@ pub const PORT_MIN: u16 = 1024;
 pub const MEMORY_MIN_MB: u32 = 64;
 pub const MEMORY_MAX_MB: u32 = 2048;
 pub const MEMORY_DEFAULT_MB: u32 = 256;
+pub const RESPONSE_DEFAULT_MB: u32 = 1;
+pub const RESPONSE_MAX_MB: u32 = 16;
 pub const CPU_MIN_TENTHS: u32 = 1;
 pub const CPU_MAX_TENTHS: u32 = 20;
 pub const CPU_DEFAULT_TENTHS: u32 = 10;
@@ -106,7 +109,7 @@ const fn event(
     }
 }
 
-pub const EVENTS: [EventInfo; 14] = [
+pub const EVENTS: [EventInfo; 16] = [
     event(
         "client_registered",
         "Клиент зарегистрировался",
@@ -171,6 +174,18 @@ pub const EVENTS: [EventInfo; 14] = [
         "subscription_status_changed",
         "Статус подписки изменился",
         "активна, ограничена, истекла или отключена",
+        Permission::ClientsRead,
+    ),
+    event(
+        "subscription_changed",
+        "Подписка изменилась",
+        "номер подписки и что поменялось: срок, трафик, устройства или ссылка",
+        Permission::ClientsRead,
+    ),
+    event(
+        "subscription_ended",
+        "Подписка удалена или закрыта",
+        "номер подписки и причина",
         Permission::ClientsRead,
     ),
     event(
@@ -344,6 +359,11 @@ pub struct Run {
     pub health_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbound_path: Option<String>,
+    #[serde(
+        default = "response_default",
+        skip_serializing_if = "response_is_default"
+    )]
+    pub response_mb: u32,
     pub memory_mb: u32,
     pub cpu_tenths: u32,
     pub internet: bool,
@@ -351,6 +371,15 @@ pub struct Run {
     pub volumes: Vec<Volume>,
     #[serde(default)]
     pub images: Vec<ImageFile>,
+}
+
+const fn response_default() -> u32 {
+    RESPONSE_DEFAULT_MB
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn response_is_default(value: &u32) -> bool {
+    *value == RESPONSE_DEFAULT_MB
 }
 
 impl Run {
@@ -1238,6 +1267,15 @@ fn run(map: &Map<String, Value>, kind: Kind, problems: &mut Problems) -> Option<
     let events_path = inner_path(run, "events_path", "run.events_path", false, problems);
     let health_path = inner_path(run, "health_path", "run.health_path", true, problems);
     let inbound_path = inner_path(run, "inbound_path", "run.inbound_path", false, problems);
+    let response_mb = whole(
+        run,
+        "response_mb",
+        "run.response_mb",
+        1..=u64::from(RESPONSE_MAX_MB),
+        problems,
+    )
+    .map(|m| m as u32)
+    .unwrap_or(RESPONSE_DEFAULT_MB);
     let memory_mb = whole(
         run,
         "memory_mb",
@@ -1256,6 +1294,7 @@ fn run(map: &Map<String, Value>, kind: Kind, problems: &mut Problems) -> Option<
         events_path,
         health_path: health_path?,
         inbound_path,
+        response_mb,
         memory_mb,
         cpu_tenths,
         internet,

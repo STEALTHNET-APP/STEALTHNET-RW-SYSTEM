@@ -39,6 +39,7 @@ const SOURCE_ORDER: i32 = 4;
 
 const REPEATED_EVENTS: &str = "('payment_paid', 'payment_refunded', 'order_fulfilled', \
      'subscription_created', 'subscription_renewed', 'tariff_changed', \
+     'subscription_changed', 'subscription_ended', \
      'client_blocked', 'client_unblocked', 'client_telegram_linked')";
 
 fn quoted(actions: &[&str]) -> String {

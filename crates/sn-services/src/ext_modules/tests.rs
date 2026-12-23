@@ -306,7 +306,7 @@ fn тело_события_без_служебного_типа_внутри_д�
 #[test]
 fn права_событий_модулей_совпадают_с_правами_событий_панели() {
     use sn_domain::client::RegistrationSource;
-    use sn_domain::events::DomainEvent;
+    use sn_domain::events::{DomainEvent, SubscriptionEndReason, SubscriptionField};
     use sn_domain::ids::{ClientId, OrderId, PaymentId, SubscriptionId, TariffId, TicketId};
     use sn_domain::ledger::{LedgerKind, Wallet};
     use sn_domain::money::{Amount, Currency, Money, PayCurrency};
@@ -374,6 +374,16 @@ fn права_событий_модулей_совпадают_с_правами
             client_id,
             from: None,
             to: SubscriptionStatus::Active,
+        },
+        DomainEvent::SubscriptionChanged {
+            subscription_id,
+            client_id,
+            changed: vec![SubscriptionField::ExpireAt],
+        },
+        DomainEvent::SubscriptionEnded {
+            subscription_id,
+            client_id,
+            reason: SubscriptionEndReason::Expired,
         },
         DomainEvent::BalanceChanged {
             client_id,

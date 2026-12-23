@@ -46,6 +46,7 @@ async fn game_module(
             r#"{"ok":true}"#,
         )
             .into_response(),
+        "/in/big" => (StatusCode::OK, "x".repeat(1536 * 1024)).into_response(),
         "/bot/screen" => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "application/json")],
@@ -174,7 +175,9 @@ async fn inbound(
     let response = router(h.state.clone()).oneshot(request).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();
-    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
     (
         status,
         headers,
@@ -221,6 +224,17 @@ async fn входящий_адрес_пересылает_запрос_моду�
     assert_eq!(seen.0.lock().unwrap().len(), calls);
     let (status, _, _) = inbound(&h, Method::POST, "/api/ext/other/x", "{}").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, body) = inbound(&h, Method::GET, "/api/ext/game/big", "").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body, "Ответ модуля больше 1 МБ");
+    sqlx::query(
+        "UPDATE ext_modules SET manifest = jsonb_set(manifest, '{run,response_mb}', '2') WHERE id = 'game'",
+    )
+    .execute(h.services().store().pool())
+    .await
+    .unwrap();
+    let (status, _, body) = inbound(&h, Method::GET, "/api/ext/game/big", "").await;
+    assert_eq!((status, body.len()), (StatusCode::OK, 1536 * 1024));
     let calls = seen.0.lock().unwrap().len();
     let (status, _, _) = inbound(&h, Method::GET, "/api/ext/game/../healthz", "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

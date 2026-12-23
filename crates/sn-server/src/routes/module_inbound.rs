@@ -97,8 +97,8 @@ async fn serve(state: AppState, id: String, incoming: Incoming) -> Response {
             "Такой запрос модулю не нужен",
         );
     }
-    let base = match state.services.ext_modules().inbound_base(&id).await {
-        Ok(Some(base)) => base,
+    let target = match state.services.ext_modules().inbound_target(&id).await {
+        Ok(Some(target)) => target,
         Ok(None) => {
             return plain(
                 StatusCode::NOT_FOUND,
@@ -139,7 +139,7 @@ async fn serve(state: AppState, id: String, incoming: Incoming) -> Response {
     );
     let public_url = state.services.settings().public_url.clone();
     let result = inbound::forward(
-        &base,
+        &target,
         InboundRequest {
             module: &id,
             method: method.as_str(),
@@ -164,7 +164,7 @@ async fn serve(state: AppState, id: String, incoming: Incoming) -> Response {
                 inbound::InboundError::Timeout => StatusCode::GATEWAY_TIMEOUT,
                 _ => StatusCode::BAD_GATEWAY,
             };
-            return plain(status, err.text());
+            return plain(status, &err.text());
         }
     };
     let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::BAD_GATEWAY);

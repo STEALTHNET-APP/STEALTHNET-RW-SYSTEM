@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sn_domain::DomainError;
+use sn_domain::events::SubscriptionEndReason;
 use sn_domain::ids::{ClientId, PaymentId, PeriodId, RemnaUserId, SubscriptionId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::money::{Currency, Money};
@@ -1303,7 +1304,11 @@ impl<'a> SubscriptionOps<'a> {
             now,
         )
         .await?;
-        if !tx.subscriptions().end_live(id, now).await? {
+        if !tx
+            .subscriptions()
+            .end_live(id, now, SubscriptionEndReason::Deleted)
+            .await?
+        {
             return Err(already_ended());
         }
         tx.audit()

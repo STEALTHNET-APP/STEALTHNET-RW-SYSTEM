@@ -117,14 +117,26 @@ impl<'c> EventsRepo<'c> {
     }
 
     pub async fn push(&mut self, event: &DomainEvent) -> StoreResult<EventId> {
+        self.insert(event, true)
+            .await?
+            .ok_or(StoreError::NotFound("событие"))
+    }
+
+    pub async fn push_wanted(&mut self, event: &DomainEvent) -> StoreResult<Option<EventId>> {
+        self.insert(event, false).await
+    }
+
+    async fn insert(&mut self, event: &DomainEvent, always: bool) -> StoreResult<Option<EventId>> {
         let needs = event.permission();
         let roles: Vec<&str> = AdminRole::ALL
             .into_iter()
             .filter(|role| role.allows(needs))
             .map(AdminRole::as_str)
             .collect();
-        let id: i64 = sqlx::query_scalar(
-            "WITH e AS (INSERT INTO domain_events (kind, client_id, payload) VALUES ($1, $2, $3) \
+        let id: Option<i64> = sqlx::query_scalar(
+            "WITH e AS (INSERT INTO domain_events (kind, client_id, payload) SELECT $1, $2, $3 \
+             WHERE $6 OR EXISTS (SELECT 1 FROM ext_modules m WHERE m.enabled AND $1 = ANY (m.events)) \
+             OR EXISTS (SELECT 1 FROM webhook_endpoints w WHERE w.active AND $1 = ANY (w.events)) \
              RETURNING id, occurred_at), \
              queued AS (INSERT INTO ext_module_deliveries (module_id, event_id, kind, payload, occurred_at) \
              SELECT m.id, e.id, $1, $3, e.occurred_at FROM e CROSS JOIN ext_modules m \
@@ -144,9 +156,10 @@ impl<'c> EventsRepo<'c> {
         .bind(Json(event))
         .bind(needs.as_str())
         .bind(&roles)
-        .fetch_one(&mut *self.conn)
+        .bind(always)
+        .fetch_optional(&mut *self.conn)
         .await?;
-        Ok(EventId(id))
+        Ok(id.map(EventId))
     }
 
     pub async fn claim_pending(&mut self, limit: i64) -> StoreResult<Vec<StoredEvent>> {

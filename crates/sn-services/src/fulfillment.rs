@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sn_domain::client::{ClientStatus, IdentityKind};
 use sn_domain::devices::{CurrentDevices, DeviceChoice};
-use sn_domain::events::DomainEvent;
+use sn_domain::events::{DomainEvent, SubscriptionEndReason};
 use sn_domain::format;
 use sn_domain::ids::{
     CategoryId, ClientId, JobId, OrderId, PeriodId, RemnaUserId, SquadId, SubscriptionId, TariffId,
@@ -1150,7 +1150,12 @@ impl<'a> Fulfillment<'a> {
         if let Some(id) = canceled.subscription_id {
             let unused = tx.subscriptions().get(id).await?.remna.is_none()
                 && !tx.orders().others_for(id, canceled.id).await?;
-            if unused && tx.subscriptions().end_live(id, self.services.now()).await? {
+            if unused
+                && tx
+                    .subscriptions()
+                    .end_live(id, self.services.now(), SubscriptionEndReason::Canceled)
+                    .await?
+            {
                 ended = Some(id);
             }
         }

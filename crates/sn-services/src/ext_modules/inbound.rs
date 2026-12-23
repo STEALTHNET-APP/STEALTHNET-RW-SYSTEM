@@ -1,10 +1,11 @@
+use super::manifest::RESPONSE_MAX_MB;
 use super::{ExtModulesOps, INBOUND_PREFIX, address, runtime, store};
 use crate::error::ServiceResult;
 use bytes::Bytes;
 use std::net::IpAddr;
 
 pub const BODY_MAX: usize = 1024 * 1024;
-pub const RESPONSE_MAX: usize = 1024 * 1024;
+const MB: usize = 1024 * 1024;
 const RESPONSE_HEADERS: [&str; 3] = ["content-type", "retry-after", "cache-control"];
 
 pub fn forwarded_header(name: &str) -> bool {
@@ -15,6 +16,12 @@ pub fn forwarded_header(name: &str) -> bool {
         && !name.starts_with("x-forwarded-")
         && !name.starts_with("x-stealthnet-")
         && name != "x-real-ip")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboundTarget {
+    pub base: String,
+    pub response_max: usize,
 }
 
 pub struct InboundRequest<'a> {
@@ -35,25 +42,25 @@ pub struct InboundReply {
     pub body: Bytes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboundError {
     Unreachable,
     Timeout,
-    TooBig,
+    TooBig(usize),
 }
 
 impl InboundError {
-    pub const fn text(self) -> &'static str {
+    pub fn text(&self) -> String {
         match self {
-            InboundError::Unreachable => "Модуль не отвечает",
-            InboundError::Timeout => "Модуль не ответил вовремя",
-            InboundError::TooBig => "Ответ модуля больше 1 МБ",
+            InboundError::Unreachable => "Модуль не отвечает".into(),
+            InboundError::Timeout => "Модуль не ответил вовремя".into(),
+            InboundError::TooBig(max) => format!("Ответ модуля больше {} МБ", max / MB),
         }
     }
 }
 
 impl ExtModulesOps<'_> {
-    pub async fn inbound_base(&self, module: &str) -> ServiceResult<Option<String>> {
+    pub async fn inbound_target(&self, module: &str) -> ServiceResult<Option<InboundTarget>> {
         if !runtime::valid_module(module) {
             return Ok(None);
         }
@@ -70,19 +77,23 @@ impl ExtModulesOps<'_> {
         let Some(path) = run.inbound_path.as_deref() else {
             return Ok(None);
         };
-        Ok(Some(runtime::url(
-            self.services.update_config().as_deref(),
-            module,
-            run.port,
-            path.trim_end_matches('/'),
-        )))
+        Ok(Some(InboundTarget {
+            base: runtime::url(
+                self.services.update_config().as_deref(),
+                module,
+                run.port,
+                path.trim_end_matches('/'),
+            ),
+            response_max: run.response_mb.clamp(1, RESPONSE_MAX_MB) as usize * MB,
+        }))
     }
 }
 
 pub async fn forward(
-    base: &str,
+    target: &InboundTarget,
     request: InboundRequest<'_>,
 ) -> Result<InboundReply, InboundError> {
+    let base = target.base.as_str();
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|_| InboundError::Unreachable)?;
     let url = match request.query.filter(|q| !q.is_empty()) {
@@ -138,8 +149,8 @@ pub async fn forward(
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
-                if body.len() + chunk.len() > RESPONSE_MAX {
-                    return Err(InboundError::TooBig);
+                if body.len() + chunk.len() > target.response_max {
+                    return Err(InboundError::TooBig(target.response_max));
                 }
                 body.extend_from_slice(&chunk);
             }

@@ -109,11 +109,15 @@
 | `subscription_renewed` | Подписка продлена | `clients_read` | `subscription_id`, `client_id`, `expire_at` |
 | `tariff_changed` | Тариф сменился | `clients_read` | `subscription_id`, `client_id`, `from`, `to` — номера тарифов |
 | `subscription_status_changed` | Статус подписки изменился | `clients_read` | `subscription_id`, `client_id`, `from`, `to` (`active`, `limited`, `expired`, `disabled`) |
+| `subscription_changed` | Поменялись срок, лимит трафика, лимит устройств или ссылка подписки — по любой причине: покупка, правка в админке, правка в Remnawave | `clients_read` | `subscription_id`, `client_id`, `changed` — список из `expire_at`, `traffic_limit`, `device_limit`, `link` |
+| `subscription_ended` | Подписка удалена или закрыта: в списках её больше нет. Когда просто кончился срок, приходит `subscription_status_changed` | `clients_read` | `subscription_id`, `client_id`, `reason` (`deleted` — удалили в админке или клиент удалил сам, `expired` — закрыта через несколько дней после конца срока, `canceled` — выдачу отменили) |
 | `balance_changed` | Баланс изменился | `money` | `client_id`, `wallet` (`main`, `referral`), `kind` — причина, `delta` |
 | `ticket_opened` | Новое обращение в поддержку | `support` | `ticket_id`, `client_id` |
 | `ticket_answered` | Поддержка ответила клиенту | `support` | `ticket_id`, `client_id` |
 
 `order_kind` — `new`, `renewal`, `change`, `top_up`, `trial`, `module`, `admin_grant`, `module_grant`. `module` — отдельный товар модуля: докупка устройств или трафика, подарок. Какой именно, говорит `item` в `payment_paid`: `{"module": "options", "kind": "devices"}` — докупка устройств, `{"module": "options", "kind": "traffic"}` — пакет трафика, `{"module": "gifts", "kind": "gift"}` — подарочная подписка. У остальных заказов поля `item` нет, у старых событий тоже. Суммы — `{"minor": 69900, "currency": "RUB"}`: `minor` в копейках или центах, для `XTR` — в звёздах. Время — ISO 8601 в UTC.
+
+`subscription_changed` приходит вместе с другими событиями, например при продлении — вместе с `subscription_renewed`. Новых значений в нём нет: возьмите их через API. Расход трафика его не вызывает. `subscription_changed` и `subscription_ended` не показываются в ленте событий и истории клиента, а если на них никто не подписан, панель их не записывает. Панель, которая этих событий не знает, модуль с ними не установит: сначала обновите панель.
 
 Ещё два служебных события приходят без подписки:
 
@@ -431,6 +435,7 @@ ZIP до 500 МБ, внутри — только эти файлы, без па�
 | `health_path` | да | Путь проверки работы: ответ `2xx` — модуль работает. После запуска помощник ждёт ответа до 90 секунд, потом панель спрашивает раз в минуту |
 | `events_path` | нет | Куда слать события, например `/events`. Без него события не уходят, даже «Проверка связи» |
 | `inbound_path` | нет | Куда панель пересылает запросы сторонних сервисов, например `/in` — см. «Входящий адрес» |
+| `response_mb` | нет | Предел ответа через входящий адрес, от 1 до 16 МБ, по умолчанию 1. Задавайте, только если ответы правда больше: панель держит их в памяти целиком. Панель, которая этого поля не знает, архив с ним не установит |
 | `memory_mb` | нет | Предел памяти, от 64 до 2048 МБ, по умолчанию 256 |
 | `cpus` | нет | Предел процессора, от 0.1 до 2 ядер с шагом 0.1, по умолчанию 1 |
 | `internet` | нет | `true` — модулю нужен выход в интернет. По умолчанию `false`: модуль видит только панель |
@@ -575,7 +580,7 @@ ZIP до 500 МБ, внутри — только эти файлы, без па�
 https://<панель>/api/ext/<id>/<путь>  →  http://sn-mod-<id>:<port><inbound_path>/<путь>
 ```
 
-- Методы `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, тело до 1 МБ, ответ модуля до 1 МБ, ждём до 10 секунд.
+- Методы `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, тело до 1 МБ, ответ модуля до 1 МБ (другой предел — `run.response_mb`), ждём до 10 секунд.
 - Модулю уходят `Content-Type`, `User-Agent`, `Accept`, `Authorization` и заголовки `X-…`, кроме `X-Forwarded-…`, `X-Real-IP` и `X-StealthNet-…`. Панель добавляет `X-Forwarded-For` с адресом отправителя, `X-Forwarded-Proto`, `X-Forwarded-Host` и `X-Forwarded-Prefix: /api/ext/<id>`. Кук модуль не получает.
 - Из ответа модуля возвращаются код, `Content-Type`, `Retry-After` и `Cache-Control`.
 - Панель запрос не проверяет: подпись и права отправителя проверяет сам модуль.

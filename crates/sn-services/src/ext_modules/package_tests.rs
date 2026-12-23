@@ -133,6 +133,7 @@ fn архив_без_подписи_проходит_проверку() {
     let run = inspected.manifest.run.unwrap();
     assert_eq!(run.cpu_tenths, 5);
     assert_eq!(run.memory_mb, 128);
+    assert_eq!(run.response_mb, 1);
     assert!(run.internet);
     assert_eq!(inspected.manifest.page.unwrap().path.as_deref(), Some("/"));
 }
@@ -501,6 +502,8 @@ fn раздел_run_проверяется_по_полям() {
         ("cpus", serde_json::json!(0.55), "run.cpus"),
         ("cpus", serde_json::json!(3), "run.cpus"),
         ("memory_mb", serde_json::json!(4096), "run.memory_mb"),
+        ("response_mb", serde_json::json!(0), "run.response_mb"),
+        ("response_mb", serde_json::json!(17), "run.response_mb"),
         (
             "health_path",
             serde_json::json!("healthz"),

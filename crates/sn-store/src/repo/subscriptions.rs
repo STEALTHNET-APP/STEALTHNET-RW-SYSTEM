@@ -1,6 +1,8 @@
+use super::events::EventsRepo;
 use super::{non_negative_u32, non_negative_u64, to_i32, to_i64};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Days, Duration, FixedOffset, NaiveDate, NaiveTime, Offset, Utc};
+use sn_domain::events::{DomainEvent, SubscriptionEndReason, SubscriptionField};
 use sn_domain::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::money::{Currency, Money, Stars};
 use sn_domain::subscription::{
@@ -476,15 +478,38 @@ impl<'c> SubscriptionsRepo<'c> {
     }
 
     pub async fn link_remna(&mut self, id: SubscriptionId, link: &RemnaLink) -> StoreResult<()> {
-        sqlx::query(
-            "UPDATE subscriptions SET remna_user_id = $2, remna_username = $3, short_uuid = $4 WHERE id = $1",
+        let reissued: Option<(i64, bool)> = sqlx::query_as(
+            "WITH old AS (SELECT id, short_uuid FROM subscriptions WHERE id = $1 FOR UPDATE) \
+             UPDATE subscriptions s SET remna_user_id = $2, remna_username = $3, short_uuid = $4 \
+             FROM old WHERE s.id = old.id \
+             RETURNING s.client_id, s.ended_at IS NULL AND COALESCE(old.short_uuid <> s.short_uuid, false)",
         )
         .bind(id.0)
         .bind(link.user_id.0)
         .bind(&link.username)
         .bind(&link.short_uuid)
-        .execute(&mut *self.conn)
+        .fetch_optional(&mut *self.conn)
         .await?;
+        if let Some((client_id, true)) = reissued {
+            self.changed(id, ClientId(client_id), vec![SubscriptionField::Link])
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn changed(
+        &mut self,
+        subscription_id: SubscriptionId,
+        client_id: ClientId,
+        changed: Vec<SubscriptionField>,
+    ) -> StoreResult<()> {
+        EventsRepo::new(&mut *self.conn)
+            .push_wanted(&DomainEvent::SubscriptionChanged {
+                subscription_id,
+                client_id,
+                changed,
+            })
+            .await?;
         Ok(())
     }
 
@@ -493,12 +518,20 @@ impl<'c> SubscriptionsRepo<'c> {
         id: SubscriptionId,
         mirror: &RemnaMirror,
     ) -> StoreResult<bool> {
-        let done = sqlx::query(
-            "UPDATE subscriptions SET status = $2, expire_at = $3, traffic_used_bytes = $4, traffic_limit_bytes = $5, \
-             traffic_strategy = $6, hwid_limit = $7, devices_count = COALESCE($8, devices_count), online_at = $9, \
+        let done: Option<(i64, bool, bool, bool, bool)> = sqlx::query_as(
+            "WITH old AS (SELECT id, status, expire_at, traffic_limit_bytes, traffic_strategy, hwid_limit \
+             FROM subscriptions WHERE id = $1 FOR UPDATE) \
+             UPDATE subscriptions s SET status = $2, expire_at = $3, traffic_used_bytes = $4, traffic_limit_bytes = $5, \
+             traffic_strategy = $6, hwid_limit = $7, devices_count = COALESCE($8, s.devices_count), online_at = $9, \
              first_connected_at = $10, last_node_uuid = $11, remna_updated_at = $12, synced_at = COALESCE($13, now()), \
-             archived_at = CASE WHEN $3 > COALESCE($13, now()) THEN NULL ELSE archived_at END \
-             WHERE id = $1 AND ($12::timestamptz IS NULL OR remna_updated_at IS NULL OR remna_updated_at <= $12)",
+             archived_at = CASE WHEN $3 > COALESCE($13, now()) THEN NULL ELSE s.archived_at END \
+             FROM old WHERE s.id = old.id \
+             AND ($12::timestamptz IS NULL OR s.remna_updated_at IS NULL OR s.remna_updated_at <= $12) \
+             RETURNING s.client_id, s.ended_at IS NULL AND old.status IS NOT NULL, \
+             old.expire_at IS DISTINCT FROM s.expire_at, \
+             old.traffic_limit_bytes IS DISTINCT FROM s.traffic_limit_bytes \
+             OR old.traffic_strategy IS DISTINCT FROM s.traffic_strategy, \
+             old.hwid_limit IS DISTINCT FROM s.hwid_limit",
         )
         .bind(id.0)
         .bind(mirror.status.map(|s| s.as_str()))
@@ -513,9 +546,23 @@ impl<'c> SubscriptionsRepo<'c> {
         .bind(mirror.last_node)
         .bind(mirror.remna_updated_at)
         .bind(mirror.synced_at)
-        .execute(&mut *self.conn)
+        .fetch_optional(&mut *self.conn)
         .await?;
-        Ok(done.rows_affected() > 0)
+        let Some((client_id, live, expire_at, traffic, devices)) = done else {
+            return Ok(false);
+        };
+        let changed: Vec<SubscriptionField> = [
+            (expire_at, SubscriptionField::ExpireAt),
+            (traffic, SubscriptionField::TrafficLimit),
+            (devices, SubscriptionField::DeviceLimit),
+        ]
+        .into_iter()
+        .filter_map(|(differs, field)| differs.then_some(field))
+        .collect();
+        if live && !changed.is_empty() {
+            self.changed(id, ClientId(client_id), changed).await?;
+        }
+        Ok(true)
     }
 
     pub async fn mark_missing(&mut self, id: SubscriptionId, missing: bool) -> StoreResult<()> {
@@ -810,6 +857,15 @@ impl<'c> SubscriptionsRepo<'c> {
         .bind(limit)
         .fetch_all(&mut *self.conn)
         .await?;
+        for (id, client_id, _, _) in &rows {
+            EventsRepo::new(&mut *self.conn)
+                .push_wanted(&DomainEvent::SubscriptionEnded {
+                    subscription_id: SubscriptionId(*id),
+                    client_id: ClientId(*client_id),
+                    reason: SubscriptionEndReason::Expired,
+                })
+                .await?;
+        }
         rows.into_iter()
             .map(|(id, client_id, kind, expire_at)| {
                 Ok(EndedSubscription {

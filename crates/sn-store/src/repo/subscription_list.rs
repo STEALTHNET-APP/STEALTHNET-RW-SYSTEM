@@ -1,10 +1,12 @@
 use super::client_filter::{SqlArg, SqlArgs};
 use super::client_name::{NAME_COLUMNS, NameRow};
 use super::client_search::{Needle, needle, needle_condition};
+use super::events::EventsRepo;
 use super::subscriptions::{SubscriptionsRepo, effective_status};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use sn_domain::events::{DomainEvent, SubscriptionEndReason};
 use sn_domain::ids::{ClientId, SubscriptionId, TariffId};
 use sn_domain::subscription::{Subscription, SubscriptionKind};
 use std::collections::HashMap;
@@ -550,16 +552,41 @@ impl SubscriptionsRepo<'_> {
         })
     }
 
-    pub async fn end_live(&mut self, id: SubscriptionId, at: DateTime<Utc>) -> StoreResult<bool> {
-        let done = sqlx::query(
+    pub async fn end_live(
+        &mut self,
+        id: SubscriptionId,
+        at: DateTime<Utc>,
+        reason: SubscriptionEndReason,
+    ) -> StoreResult<bool> {
+        let client: Option<i64> = sqlx::query_scalar(
             "UPDATE subscriptions SET ended_at = $2, autorenew_enabled = false \
-             WHERE id = $1 AND ended_at IS NULL",
+             WHERE id = $1 AND ended_at IS NULL RETURNING client_id",
         )
         .bind(id.0)
         .bind(at)
-        .execute(&mut *self.conn)
+        .fetch_optional(&mut *self.conn)
         .await?;
-        Ok(done.rows_affected() > 0)
+        let Some(client_id) = client else {
+            return Ok(false);
+        };
+        self.ended(id, ClientId(client_id), reason).await?;
+        Ok(true)
+    }
+
+    async fn ended(
+        &mut self,
+        subscription_id: SubscriptionId,
+        client_id: ClientId,
+        reason: SubscriptionEndReason,
+    ) -> StoreResult<()> {
+        EventsRepo::new(&mut *self.conn)
+            .push_wanted(&DomainEvent::SubscriptionEnded {
+                subscription_id,
+                client_id,
+                reason,
+            })
+            .await?;
+        Ok(())
     }
 
     pub async fn end_by_client(
@@ -567,17 +594,18 @@ impl SubscriptionsRepo<'_> {
         id: SubscriptionId,
         at: DateTime<Utc>,
     ) -> StoreResult<bool> {
-        let done = sqlx::query(
+        let client: Option<i64> = sqlx::query_scalar(
             "UPDATE subscriptions SET ended_at = $2, deleted_by_client_at = $2, archived_at = NULL, \
-             autorenew_enabled = false, short_uuid = NULL WHERE id = $1 AND ended_at IS NULL",
+             autorenew_enabled = false, short_uuid = NULL WHERE id = $1 AND ended_at IS NULL \
+             RETURNING client_id",
         )
         .bind(id.0)
         .bind(at)
-        .execute(&mut *self.conn)
+        .fetch_optional(&mut *self.conn)
         .await?;
-        if done.rows_affected() == 0 {
+        let Some(client_id) = client else {
             return Ok(false);
-        }
+        };
         sqlx::query(
             "DELETE FROM client_sessions WHERE id IN \
              (SELECT session_id FROM app_key_sessions WHERE subscription_id = $1)",
@@ -591,6 +619,8 @@ impl SubscriptionsRepo<'_> {
                 .execute(&mut *self.conn)
                 .await?;
         }
+        self.ended(id, ClientId(client_id), SubscriptionEndReason::Deleted)
+            .await?;
         Ok(true)
     }
 

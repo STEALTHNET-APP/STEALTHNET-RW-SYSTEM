@@ -58,6 +58,8 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "subscription_renewed",
             "tariff_changed",
             "subscription_status_changed",
+            "subscription_changed",
+            "subscription_ended",
         ],
     ),
     ("Поддержка", &["ticket_opened", "ticket_answered"]),

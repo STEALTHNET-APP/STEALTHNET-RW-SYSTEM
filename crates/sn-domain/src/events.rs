@@ -77,6 +77,16 @@ pub enum DomainEvent {
         from: Option<SubscriptionStatus>,
         to: SubscriptionStatus,
     },
+    SubscriptionChanged {
+        subscription_id: SubscriptionId,
+        client_id: ClientId,
+        changed: Vec<SubscriptionField>,
+    },
+    SubscriptionEnded {
+        subscription_id: SubscriptionId,
+        client_id: ClientId,
+        reason: SubscriptionEndReason,
+    },
     BalanceChanged {
         client_id: ClientId,
         wallet: Wallet,
@@ -99,6 +109,23 @@ pub struct PaidItem {
     pub kind: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionField {
+    ExpireAt,
+    TrafficLimit,
+    DeviceLimit,
+    Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionEndReason {
+    Deleted,
+    Expired,
+    Canceled,
+}
+
 impl PaidItem {
     pub fn of(order: &Order) -> Option<Self> {
         match &order.intent {
@@ -112,6 +139,8 @@ impl PaidItem {
 }
 
 impl DomainEvent {
+    pub const ON_DEMAND: [&'static str; 2] = ["subscription_changed", "subscription_ended"];
+
     pub fn payment_paid(order: &Order, payment: &Payment) -> Self {
         DomainEvent::PaymentPaid {
             payment_id: payment.id,
@@ -148,6 +177,8 @@ impl DomainEvent {
             DomainEvent::SubscriptionRenewed { .. } => "subscription_renewed",
             DomainEvent::TariffChanged { .. } => "tariff_changed",
             DomainEvent::SubscriptionStatusChanged { .. } => "subscription_status_changed",
+            DomainEvent::SubscriptionChanged { .. } => "subscription_changed",
+            DomainEvent::SubscriptionEnded { .. } => "subscription_ended",
             DomainEvent::BalanceChanged { .. } => "balance_changed",
             DomainEvent::TicketOpened { .. } => "ticket_opened",
             DomainEvent::TicketAnswered { .. } => "ticket_answered",
@@ -170,7 +201,9 @@ impl DomainEvent {
             | DomainEvent::SubscriptionCreated { .. }
             | DomainEvent::SubscriptionRenewed { .. }
             | DomainEvent::TariffChanged { .. }
-            | DomainEvent::SubscriptionStatusChanged { .. } => Permission::ClientsRead,
+            | DomainEvent::SubscriptionStatusChanged { .. }
+            | DomainEvent::SubscriptionChanged { .. }
+            | DomainEvent::SubscriptionEnded { .. } => Permission::ClientsRead,
         }
     }
 
@@ -187,6 +220,8 @@ impl DomainEvent {
             | DomainEvent::SubscriptionRenewed { client_id, .. }
             | DomainEvent::TariffChanged { client_id, .. }
             | DomainEvent::SubscriptionStatusChanged { client_id, .. }
+            | DomainEvent::SubscriptionChanged { client_id, .. }
+            | DomainEvent::SubscriptionEnded { client_id, .. }
             | DomainEvent::BalanceChanged { client_id, .. }
             | DomainEvent::TicketOpened { client_id, .. }
             | DomainEvent::TicketAnswered { client_id, .. } => *client_id,
@@ -223,6 +258,35 @@ mod tests {
         assert_eq!(linked.client_id(), ClientId(3));
         let json = serde_json::to_value(&linked).unwrap();
         assert_eq!(json["telegram_id"], 5_093_118_422_i64);
+    }
+
+    #[test]
+    fn изменение_и_окончание_подписки_несут_поля_и_причину() {
+        let changed = DomainEvent::SubscriptionChanged {
+            subscription_id: SubscriptionId(2),
+            client_id: ClientId(3),
+            changed: vec![SubscriptionField::ExpireAt, SubscriptionField::Link],
+        };
+        let ended = DomainEvent::SubscriptionEnded {
+            subscription_id: SubscriptionId(2),
+            client_id: ClientId(3),
+            reason: SubscriptionEndReason::Deleted,
+        };
+        assert_eq!(
+            serde_json::to_value(&changed).unwrap(),
+            serde_json::json!({
+                "type": "subscription_changed", "subscription_id": 2, "client_id": 3,
+                "changed": ["expire_at", "link"]
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap(),
+            serde_json::json!({
+                "type": "subscription_ended", "subscription_id": 2, "client_id": 3,
+                "reason": "deleted"
+            })
+        );
+        assert_eq!([changed.kind(), ended.kind()], DomainEvent::ON_DEMAND);
     }
 
     #[test]

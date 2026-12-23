@@ -441,6 +441,8 @@ pub fn core_feed_title(event: &DomainEvent) -> String {
         DomainEvent::SubscriptionStatusChanged { to, .. } => {
             format!("Статус подписки: {}", to.as_str())
         }
+        DomainEvent::SubscriptionChanged { .. } => "Подписка изменена".into(),
+        DomainEvent::SubscriptionEnded { .. } => "Подписка закрыта".into(),
         DomainEvent::BalanceChanged { delta, .. } => format!("Баланс {delta}"),
         DomainEvent::TicketOpened { .. } => "Новое обращение в поддержку".into(),
         DomainEvent::TicketAnswered { .. } => "Ответ в поддержке".into(),
@@ -787,11 +789,12 @@ impl<'a> AdminOps<'a> {
             sqlx::query_as(
                 "SELECT id, occurred_at, client_id, payload FROM domain_events \
                  WHERE ($1::bigint IS NULL OR id < $1) AND ($2::text[] IS NULL OR kind = ANY($2)) \
-                 ORDER BY id DESC LIMIT $3",
+                 AND kind <> ALL($4) ORDER BY id DESC LIMIT $3",
             )
             .bind(query.core_before)
             .bind(kinds)
             .bind(fetch)
+            .bind(DomainEvent::ON_DEMAND.as_slice())
             .fetch_all(conn.conn())
             .await?
         };
