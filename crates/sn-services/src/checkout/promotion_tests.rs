@@ -321,6 +321,8 @@ async fn промокод_меньше_акции_не_применяется_и
                 tariff_ids: Vec::new(),
                 note: None,
                 first_tariff_id: None,
+                scope: Default::default(),
+                others_only: false,
             },
             None,
         )

@@ -127,6 +127,7 @@ async fn канал_покупки_сохраняется_у_подписки_п
         }
         .payload(),
         subscription_id: Some(subscription.id),
+        promo_code: None,
     };
     let addon = checkout
         .start_item(

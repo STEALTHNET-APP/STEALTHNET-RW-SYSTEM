@@ -1464,6 +1464,17 @@ button.mn-tab {
   opacity: 0.45;
 }
 
+.mn-gift-sum > * {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mn-gift-sum > * > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .mn-promo-toggle {
   align-self: flex-start;
 }

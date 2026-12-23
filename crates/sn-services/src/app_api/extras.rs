@@ -169,6 +169,7 @@ impl Item {
             kind: kind.into(),
             payload,
             subscription_id: Some(subscription_id),
+            promo_code: None,
         }
     }
 }

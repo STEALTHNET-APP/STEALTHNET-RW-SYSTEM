@@ -181,7 +181,7 @@ function PromoDesk() {
                     </span>
                     <span role="cell" className="pr-cell">
                       <span className="pr-val">
-                        {valueText(p.kind)} <span className="pr-purpose">{purposeText(p.kind)}</span>
+                        {valueText(p.kind)} <span className="pr-purpose">{purposeText(p)}</span>
                       </span>
                       <span className="pr-sub">{limitsText(p, data.tariffs)}</span>
                     </span>

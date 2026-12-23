@@ -49,6 +49,9 @@ pub(crate) mod balance_off_tests;
 mod channel_tests;
 #[cfg(test)]
 mod discount_tests;
+mod gift_promo;
+#[cfg(test)]
+mod gift_promo_tests;
 #[cfg(test)]
 mod gram_tests;
 #[cfg(test)]
@@ -302,6 +305,8 @@ pub struct ItemRequest {
     pub payload: serde_json::Value,
     #[serde(default)]
     pub subscription_id: Option<SubscriptionId>,
+    #[serde(default)]
+    pub promo_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +324,10 @@ pub struct ItemCheckoutRequest {
 pub struct ItemQuoteView {
     pub quote: Quote,
     pub methods: Vec<CheckoutMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotion: Option<crate::promotions::PromotionNote>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub others_only: bool,
 }
 
 struct PayWith {
@@ -2101,7 +2110,8 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         item: &ItemRequest,
         channel: Option<ClientChannel>,
-    ) -> ServiceResult<(Client, Quote, Vec<CheckoutMethod>)> {
+        address: Option<IpAddr>,
+    ) -> ServiceResult<(Client, ItemQuoteView)> {
         let currency = self.services.settings().currency;
         let modules = self.services.modules();
         if !modules.is_enabled(item.module) {
@@ -2146,10 +2156,11 @@ impl<'a> Checkout<'a> {
         if item.module == ModuleId::Gifts {
             crate::client_tariff_blocks::gift_allowed(self.services, &hook).await?;
         }
-        let quote = modules
-            .get(item.module)
-            .quote_item(&self.services.module_context(), &hook)
-            .await?;
+        let gift_promo::PricedItem {
+            quote,
+            promotion,
+            others_only,
+        } = gift_promo::priced(self.services, item, &hook, address).await?;
         if quote.currency != currency || quote.total.is_negative() {
             return Err(ServiceError::rejected(
                 "checkout.item_price",
@@ -2168,7 +2179,15 @@ impl<'a> Checkout<'a> {
             )),
             telegram,
         );
-        Ok((client, quote, methods))
+        Ok((
+            client,
+            ItemQuoteView {
+                quote,
+                methods,
+                promotion,
+                others_only,
+            },
+        ))
     }
 
     pub async fn quote_item(
@@ -2185,8 +2204,20 @@ impl<'a> Checkout<'a> {
         item: &ItemRequest,
         channel: Option<ClientChannel>,
     ) -> ServiceResult<ItemQuoteView> {
-        let (_, quote, methods) = self.prepare_item(client_id, item, channel).await?;
-        Ok(ItemQuoteView { quote, methods })
+        self.quote_item_from(client_id, item, channel, None).await
+    }
+
+    pub async fn quote_item_from(
+        &self,
+        client_id: ClientId,
+        item: &ItemRequest,
+        channel: Option<ClientChannel>,
+        address: Option<IpAddr>,
+    ) -> ServiceResult<ItemQuoteView> {
+        Ok(self
+            .prepare_item(client_id, item, channel, address)
+            .await?
+            .1)
     }
 
     pub async fn start_item(
@@ -2194,7 +2225,16 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         request: &ItemCheckoutRequest,
     ) -> ServiceResult<CheckoutResult> {
-        Ok(self.start_item_with_amount(client_id, request).await?.0)
+        self.start_item_from(client_id, request, None).await
+    }
+
+    pub async fn start_item_from(
+        &self,
+        client_id: ClientId,
+        request: &ItemCheckoutRequest,
+        address: Option<IpAddr>,
+    ) -> ServiceResult<CheckoutResult> {
+        Ok(self.sell_item(client_id, request, address).await?.0)
     }
 
     pub async fn start_item_with_amount(
@@ -2202,8 +2242,17 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         request: &ItemCheckoutRequest,
     ) -> ServiceResult<(CheckoutResult, Amount)> {
-        let (client, quote, methods) = self
-            .prepare_item(client_id, &request.item, request.channel.client())
+        self.sell_item(client_id, request, None).await
+    }
+
+    async fn sell_item(
+        &self,
+        client_id: ClientId,
+        request: &ItemCheckoutRequest,
+        address: Option<IpAddr>,
+    ) -> ServiceResult<(CheckoutResult, Amount)> {
+        let (client, ItemQuoteView { quote, methods, .. }) = self
+            .prepare_item(client_id, &request.item, request.channel.client(), address)
             .await?;
         let (kind, amount, method) = pick_method(
             &methods,

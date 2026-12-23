@@ -1,4 +1,5 @@
 mod routes;
+mod scope;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use std::future::Future;
 use std::net::IpAddr;
 use tracing::Instrument;
 
+pub use scope::{PromoScope, gifts_accept_codes, others_only};
 pub use store::ListFilter;
 
 pub const BOT_ENTRY: &str = "promo";
@@ -66,6 +68,8 @@ pub struct PromoCode {
     pub created_at: DateTime<Utc>,
     pub owner: Option<ClientId>,
     pub first_tariff_id: Option<TariffId>,
+    pub scope: PromoScope,
+    pub others_only: bool,
 }
 
 impl PromoCode {
@@ -161,6 +165,8 @@ pub enum PromoRejection {
     Personal,
     Preparing,
     ChooseSubscription,
+    GiftOnly,
+    NotForGifts,
 }
 
 impl PromoRejection {
@@ -193,6 +199,8 @@ impl PromoRejection {
             PromoRejection::Personal => "promo.personal",
             PromoRejection::Preparing => "promo.preparing",
             PromoRejection::ChooseSubscription => "promo.choose_subscription",
+            PromoRejection::GiftOnly => "promo.gift_only",
+            PromoRejection::NotForGifts => "promo.not_for_gifts",
             PromoRejection::NotFound
             | PromoRejection::Disabled
             | PromoRejection::NotStarted
@@ -250,6 +258,14 @@ impl PromoRejection {
                 "Подписок несколько: выберите, к какой добавить дни",
                 "You have several subscriptions. Choose which one should get the days",
             ),
+            PromoRejection::GiftOnly => lang::pick(
+                "Этот промокод действует только на подписку в подарок",
+                "This promo code only works for a gift subscription",
+            ),
+            PromoRejection::NotForGifts => lang::pick(
+                "Этот промокод не действует на подарки",
+                "This promo code doesn't work for gifts",
+            ),
             PromoRejection::NotFound
             | PromoRejection::Disabled
             | PromoRejection::NotStarted
@@ -292,6 +308,13 @@ pub enum Purpose {
         tariff: Option<TariffId>,
         currency: Currency,
     },
+    Gift {
+        tariff: TariffId,
+        currency: Currency,
+    },
+    Enter {
+        currency: Currency,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -300,6 +323,7 @@ pub struct Usage {
     pub client_active: u32,
     pub client_held: u32,
     pub client_has_purchases: bool,
+    pub client_has_gifts: bool,
 }
 
 pub const CODE_MIN_CHARS: usize = 3;
@@ -357,7 +381,10 @@ fn validity(code: &PromoCode, now: DateTime<Utc>) -> Result<(), PromoRejection> 
 
 fn applicability(code: &PromoCode, purpose: Purpose) -> Result<(), PromoRejection> {
     let (tariff, currency) = match purpose {
-        Purpose::Checkout { tariff, currency } => (Some(tariff), Some(currency)),
+        Purpose::Checkout { tariff, currency } | Purpose::Gift { tariff, currency } => {
+            (Some(tariff), Some(currency))
+        }
+        Purpose::Enter { currency } => (None, Some(currency)),
         Purpose::Check { tariff, currency } => (tariff, Some(currency)),
         Purpose::Activate => (None, None),
     };
@@ -399,7 +426,9 @@ pub fn limits(code: &PromoCode, usage: &Usage) -> Result<(), PromoRejection> {
 
 fn kind_fits(code: &PromoCode, purpose: Purpose) -> Result<(), PromoRejection> {
     match (purpose, code.kind) {
-        (Purpose::Checkout { .. }, PromoKind::Days { .. }) => Err(PromoRejection::DaysCode),
+        (Purpose::Checkout { .. } | Purpose::Gift { .. }, PromoKind::Days { .. }) => {
+            Err(PromoRejection::DaysCode)
+        }
         (Purpose::Activate, PromoKind::Percent { .. } | PromoKind::Fixed { .. }) => {
             Err(PromoRejection::DiscountCode)
         }
@@ -423,8 +452,9 @@ pub fn evaluate(
 ) -> Result<(), PromoRejection> {
     validity(code, now)?;
     applicability(code, purpose)?;
-    limits(code, usage)?;
-    kind_fits(code, purpose)
+    limits(code, &usage.for_purpose(purpose))?;
+    kind_fits(code, purpose)?;
+    scope::fits(code, purpose)
 }
 
 fn attempt_window(now: DateTime<Utc>) -> DateTime<Utc> {
@@ -532,7 +562,7 @@ fn order_tariff(order: &Order) -> Option<TariffId> {
 }
 
 const fn moves_to_new_invoice(purpose: Purpose) -> bool {
-    matches!(purpose, Purpose::Checkout { .. } | Purpose::Check { .. })
+    !matches!(purpose, Purpose::Activate)
 }
 
 async fn lookup(
@@ -724,6 +754,12 @@ pub async fn settle(ctx: &ModuleContext, limit: i64) -> Result<usize, ModuleErro
 }
 
 fn order_purpose(order: &Order) -> Purpose {
+    if let Some(tariff) = scope::gift_tariff(order) {
+        return Purpose::Gift {
+            tariff,
+            currency: order.quote.currency,
+        };
+    }
     match order_tariff(order) {
         Some(tariff) => Purpose::Checkout {
             tariff,
@@ -797,7 +833,7 @@ async fn confirm(tx: &mut Tx, order: &Order, payment: &Payment) -> Result<(), Mo
         "оплата пришла после брони промокода: заказ выдаётся по цене счёта"
     );
     let usage = store::usage(tx, promo.id, order.client_id, now, &[order.id]).await?;
-    if let Err(rejection) = limits(&promo, &usage) {
+    if let Err(rejection) = limits(&promo, &usage.for_purpose(order_purpose(order))) {
         tracing::warn!(order = %order.id, code = %promo.code, "промокод использован сверх лимита поздней оплатой счёта");
         tx.audit()
             .record(&sn_store::AuditEntry {
@@ -1169,6 +1205,10 @@ pub struct NewPromo {
     pub note: Option<String>,
     #[serde(default)]
     pub first_tariff_id: Option<TariffId>,
+    #[serde(default)]
+    pub scope: PromoScope,
+    #[serde(default)]
+    pub others_only: bool,
 }
 
 fn invalid(message: impl Into<String>) -> ModuleError {
@@ -1223,6 +1263,7 @@ pub fn validate_new(
             "тариф для первой подписки задаётся только промокоду на дни",
         ));
     }
+    scope::validate(new, kind)?;
     Ok((code, kind))
 }
 
@@ -1321,6 +1362,8 @@ async fn issue_owned(
             tariff_ids: Vec::new(),
             note: Some(note.chars().take(500).collect()),
             first_tariff_id: None,
+            scope: PromoScope::Own,
+            others_only: false,
         };
         if let Some(created) = store::create_if_free(db, &code, kind, &new, owner).await? {
             return Ok(created);

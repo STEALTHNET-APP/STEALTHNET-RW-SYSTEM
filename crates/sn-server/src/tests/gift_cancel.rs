@@ -36,6 +36,7 @@ async fn gift(h: &Http, giver: ClientId, tariff: &Tariff) {
                     kind: sn_modules::catalog::gifts::ITEM_GIFT.into(),
                     payload: json!({ "tariff_id": tariff.id, "period_id": tariff.periods[0].id }),
                     subscription_id: None,
+                    promo_code: None,
                 },
                 provider: "balance".into(),
                 method: None,

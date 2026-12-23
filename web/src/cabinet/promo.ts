@@ -7,7 +7,7 @@ import { liveSubs } from './subs';
 
 const PROMO = '/api/client/m/promo';
 
-export type PromoFound = { code: string; label: string; discount: boolean; first_subscription?: boolean } & (
+export type PromoFound = { code: string; label: string; discount: boolean; first_subscription?: boolean; scope?: 'own' | 'gift' | 'all'; others_only?: boolean } & (
   | { type: 'percent'; percent: number }
   | { type: 'fixed'; amount: Money }
   | { type: 'days'; days: number }
@@ -22,8 +22,13 @@ export function handedCode(state: unknown): string | null {
   return typeof promo === 'string' && promo.trim() ? promo.trim().toUpperCase() : null;
 }
 
-export function checkPromo(code: string, tariffId?: number | null): Promise<PromoFound> {
-  return api<PromoFound>(`${PROMO}/check`, { method: 'POST', body: tariffId ? { code, tariff_id: tariffId } : { code } });
+export function checkPromo(code: string, tariffId?: number | null, gifts = false): Promise<PromoFound> {
+  return api<PromoFound>(`${PROMO}/check`, { method: 'POST', body: { code, ...(tariffId ? { tariff_id: tariffId } : {}), ...(gifts ? { gifts: true } : {}) } });
+}
+
+export function promoFor(found: PromoFound): { own: boolean; gift: boolean } {
+  const scope = found.scope ?? 'own';
+  return { own: scope !== 'gift', gift: scope !== 'own' };
 }
 
 export function minePromo(tariffId?: number | null): Promise<PromoFound | null> {
@@ -124,6 +129,10 @@ export function promoFailText(err: unknown, checkout = false): string {
       return t('Этот промокод выдан как приз другому аккаунту');
     case 'promo.personal':
       return t('Этот промокод личный: применить его может только тот, кому он пришёл');
+    case 'promo.gift_only':
+      return t('Этот промокод действует только на подписку в подарок');
+    case 'promo.not_for_gifts':
+      return t('Этот промокод не действует на подарки');
     case 'promo.discount_code':
       return t('Это промокод на скидку: он применится при оплате');
     case 'module.disabled':

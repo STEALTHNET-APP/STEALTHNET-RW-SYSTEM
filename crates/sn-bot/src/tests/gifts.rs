@@ -1188,3 +1188,120 @@ async fn пакеты_одинакового_срока_различимы_до_
     }
     db.cleanup().await;
 }
+
+async fn gift_code(services: &Services, code: &str, percent: u8, others_only: bool) {
+    sn_modules::catalog::promo::create(
+        &services.module_context(),
+        &NewPromo {
+            code: code.into(),
+            value: NewPromoValue::Percent { percent },
+            max_uses: None,
+            per_client: 1,
+            valid_from: None,
+            valid_until: None,
+            first_purchase_only: false,
+            tariff_ids: Vec::new(),
+            note: None,
+            first_tariff_id: None,
+            scope: sn_modules::catalog::promo::PromoScope::Gift,
+            others_only,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn промокод_вводится_при_покупке_подарка_и_показывает_цену_до_и_после() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    enable(&services, ModuleId::Promo).await;
+    services.set_remna(Some(remnawave()));
+    let tariff = standard(&db).await;
+    let period = tariff.periods[0].id;
+    let pick = format!("{}:{}", tariff.id, period);
+    handle_update(&ctx, text_update(1, 741, "/start")).await;
+    let giver = client_of(&services, 741).await.unwrap();
+    top_up(&db, giver.id, 1_000).await;
+    handle_update(&ctx, callback_update(2, 741, &format!("gp:{pick}"))).await;
+    let ask = format!("gpc:{pick}");
+    let buttons = last_buttons(&server).await;
+    assert!(
+        !buttons.contains(&ask),
+        "без промокодов на подарки экран прежний: {buttons:?}"
+    );
+
+    gift_code(&services, "FORFRIEND", 50, true).await;
+    handle_update(&ctx, callback_update(3, 741, &format!("gp:{pick}"))).await;
+    assert!(last_buttons(&server).await.contains(&ask));
+    handle_update(&ctx, callback_update(4, 741, &ask)).await;
+    handle_update(&ctx, text_update(5, 741, "nosuch1")).await;
+    assert!(last_buttons(&server).await.contains(&ask));
+    handle_update(&ctx, callback_update(6, 741, &ask)).await;
+    handle_update(&ctx, text_update(7, 741, "forfriend")).await;
+    let quote = last_text(&server).await;
+    for part in [
+        "Без скидки: $2.99",
+        "FORFRIEND",
+        "К оплате: $1.49",
+        "только другой человек",
+    ] {
+        assert!(quote.contains(part), "{part}: {quote}");
+    }
+    let coded = format!("gyp:{pick}:balance");
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&coded), "{buttons:?}");
+    assert!(buttons.contains(&format!("gpx:{pick}")), "{buttons:?}");
+
+    handle_update(&ctx, callback_update(8, 741, &format!("gpx:{pick}"))).await;
+    let plain = last_text(&server).await;
+    assert!(plain.contains("$2.99"), "{plain}");
+    assert!(!plain.contains("Без скидки"), "{plain}");
+    handle_update(&ctx, callback_update(9, 741, &coded)).await;
+    assert!(
+        orders_of(&db, giver.id).await.is_empty(),
+        "старая кнопка со скидкой не списывает полную цену"
+    );
+
+    handle_update(&ctx, callback_update(10, 741, &ask)).await;
+    handle_update(&ctx, text_update(11, 741, "forfriend")).await;
+    handle_update(&ctx, callback_update(12, 741, &coded)).await;
+    let orders = orders_of(&db, giver.id).await;
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].quote.total.minor, 149);
+    handle_update(&ctx, callback_update(13, 741, &coded)).await;
+    assert_eq!(
+        orders_of(&db, giver.id).await.len(),
+        1,
+        "повторное нажатие второй раз не списывает"
+    );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn промокод_на_подарок_из_раздела_промокод_ведёт_к_подарку() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    enable(&services, ModuleId::Promo).await;
+    services.set_remna(Some(remnawave()));
+    let tariff = standard(&db).await;
+    gift_code(&services, "PRESENT", 50, false).await;
+    handle_update(&ctx, text_update(1, 742, "/start")).await;
+    handle_update(&ctx, callback_update(2, 742, "x:promo")).await;
+    handle_update(&ctx, text_update(3, 742, "present")).await;
+    let saved = last_text(&server).await;
+    assert!(saved.contains("PRESENT"), "{saved}");
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&"x:gifts".to_string()), "{buttons:?}");
+    assert!(!buttons.contains(&"buy".to_string()), "{buttons:?}");
+    let pick = format!("{}:{}", tariff.id, tariff.periods[0].id);
+    handle_update(&ctx, callback_update(4, 742, &format!("gp:{pick}"))).await;
+    let quote = last_text(&server).await;
+    assert!(quote.contains("$1.49"), "{quote}");
+    db.cleanup().await;
+}

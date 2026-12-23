@@ -92,6 +92,7 @@ fn devices_item(subscription: &Subscription, count: u32) -> ItemRequest {
         }
         .payload(),
         subscription_id: Some(subscription.id),
+        promo_code: None,
     }
 }
 
@@ -105,6 +106,7 @@ fn traffic_item(subscription: &Subscription, gb: u32) -> ItemRequest {
         }
         .payload(),
         subscription_id: Some(subscription.id),
+        promo_code: None,
     }
 }
 

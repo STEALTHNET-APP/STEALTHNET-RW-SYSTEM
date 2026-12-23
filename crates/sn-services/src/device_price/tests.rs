@@ -260,6 +260,7 @@ async fn докупка_и_отказ_от_устройства_считаютс
         }
         .payload(),
         subscription_id: Some(held.id),
+        promo_code: None,
     };
     let quoted = kit
         .services

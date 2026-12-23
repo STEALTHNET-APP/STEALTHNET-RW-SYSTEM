@@ -1,4 +1,5 @@
 pub mod cancel;
+pub mod promo_price;
 mod routes;
 pub mod store;
 #[cfg(test)]
@@ -189,6 +190,8 @@ pub struct Gift {
     pub created_at: DateTime<Utc>,
     #[serde(skip)]
     pub returned: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub others_only: bool,
 }
 
 impl Gift {
@@ -313,6 +316,7 @@ pub enum GiftRejection {
     AmountChanged,
     SeveralPayments,
     Refund(RefundRefusal),
+    OthersOnly,
 }
 
 impl GiftRejection {
@@ -333,6 +337,7 @@ impl GiftRejection {
             GiftRejection::AmountChanged => "gifts.amount_changed",
             GiftRejection::SeveralPayments => "gifts.several_payments",
             GiftRejection::Refund(refusal) => refusal.code,
+            GiftRejection::OthersOnly => "gifts.others_only",
         }
     }
 
@@ -405,6 +410,11 @@ impl GiftRejection {
                     .into()
             }
             GiftRejection::Refund(refusal) => refusal.message.clone(),
+            GiftRejection::OthersOnly => lang::pick(
+                "Этот подарок куплен со скидкой для друзей: активировать его может только другой человек",
+                "This gift was bought with a discount for friends: only another person can activate it",
+            )
+            .into(),
         }
     }
 }
@@ -625,6 +635,7 @@ pub async fn issue(ctx: &ModuleContext, order: &Order) -> Result<Gift, ModuleErr
         return Ok(existing);
     }
     let settings = settings(&mut conn).await?;
+    let others_only = promo_price::others_only(&mut conn, &order.quote).await?;
     let tariff_name = match conn.tariffs().get(request.tariff_id).await {
         Ok(tariff) => tariff.name,
         Err(StoreError::NotFound(_)) => order
@@ -652,6 +663,7 @@ pub async fn issue(ctx: &ModuleContext, order: &Order) -> Result<Gift, ModuleErr
                 days,
                 tariff_name: &tariff_name,
                 expires_at,
+                others_only,
             },
         )
         .await;
@@ -751,6 +763,9 @@ fn grant_request(gift: &Gift, client_id: ClientId, target: GrantTarget) -> Subsc
 
 fn check_open(gift: &Gift, client_id: ClientId) -> Result<(), GiftError> {
     match gift.status {
+        GiftStatus::Active if gift.others_only && gift.giver_id == client_id => {
+            rejected(GiftRejection::OthersOnly)
+        }
         GiftStatus::Active => Ok(()),
         GiftStatus::Redeemed if gift.redeemed_by == Some(client_id) => {
             rejected(GiftRejection::RedeemedByYou)

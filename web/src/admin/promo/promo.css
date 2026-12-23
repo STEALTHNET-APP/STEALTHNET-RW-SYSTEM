@@ -221,7 +221,8 @@
   letter-spacing: normal;
 }
 
-.pf-kind .segs {
+.pf-kind .segs,
+.pf-scope {
   align-self: flex-start;
 }
 

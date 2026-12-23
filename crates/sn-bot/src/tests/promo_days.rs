@@ -106,6 +106,8 @@ async fn promo(services: &Services, code: &str, value: NewPromoValue) {
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
+            scope: Default::default(),
+            others_only: false,
         },
         None,
     )

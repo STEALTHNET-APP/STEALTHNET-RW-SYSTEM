@@ -21,6 +21,8 @@ fn percent(code: &str, percent: u8, max_uses: Option<u32>) -> NewPromo {
         tariff_ids: Vec::new(),
         note: None,
         first_tariff_id: None,
+        scope: Default::default(),
+        others_only: false,
     }
 }
 

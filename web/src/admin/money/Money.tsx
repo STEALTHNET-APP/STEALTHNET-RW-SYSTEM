@@ -5,7 +5,7 @@ import { dateLong, NBSP } from '../../lib/format';
 import { usePhone } from '../../lib/media';
 import { Avatar } from '../Avatar';
 import { ConfirmDialog } from '../client/dialogs';
-import { amountText, lowerFirst, methodText } from '../client/history';
+import { amountText, lowerFirst, methodText, promoLine } from '../client/history';
 import { RefundDialog } from '../client/RefundDialog';
 import { agoLong, orderLine, personName, type PaymentItem } from '../home/model';
 import { PhoneHeader } from '../phone';
@@ -224,6 +224,7 @@ function Payments() {
                   <span className="muted">
                     {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method))}
                   </span>
+                  {promoLine(p.order, p.amount) ? <span className="muted">{promoLine(p.order, p.amount)}</span> : null}
                 </span>
               </Link>
               <span className="mo-sum">

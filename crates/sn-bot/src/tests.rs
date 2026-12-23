@@ -458,6 +458,8 @@ async fn промокод_вводится_диалогом_и_запомина�
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
+            scope: Default::default(),
+            others_only: false,
         },
         None,
     )
@@ -496,6 +498,8 @@ async fn русский_промокод_вводится_в_боте_в_люб�
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
+            scope: Default::default(),
+            others_only: false,
         },
         None,
     )

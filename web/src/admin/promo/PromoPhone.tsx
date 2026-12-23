@@ -187,7 +187,7 @@ export function PromoPhone() {
                     <dl className="pr-pdl">
                       <div>
                         <dt>Что даёт</dt>
-                        <dd>{purposeText(p.kind)}</dd>
+                        <dd>{purposeText(p)}</dd>
                       </div>
                       <div>
                         <dt>Ограничения</dt>

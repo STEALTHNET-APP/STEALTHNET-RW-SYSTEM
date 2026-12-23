@@ -747,6 +747,7 @@ async fn гость_не_может_купить_несколько_устрой
                 kind: sn_modules::catalog::options::ITEM_DEVICES.into(),
                 payload: serde_json::json!({ "count": 1 }),
                 subscription_id: None,
+                promo_code: None,
             },
         )
         .await

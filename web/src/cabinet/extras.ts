@@ -72,7 +72,7 @@ export type AddonKind = 'devices' | 'traffic';
 
 export type AddonChoice = { kind: 'devices'; count: number } | { kind: 'traffic'; gb: number; quota?: boolean };
 
-export type ItemQuote = { quote: Quote['quote']; methods: CheckoutMethod[] };
+export type ItemQuote = { quote: Quote['quote']; methods: CheckoutMethod[]; promotion?: Quote['promotion']; others_only?: boolean };
 
 export type PayResult = { type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; payment_id: string };
 

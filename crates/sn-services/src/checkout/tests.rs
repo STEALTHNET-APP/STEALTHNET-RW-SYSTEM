@@ -701,6 +701,7 @@ async fn товар_модуля_продаётся_и_выдаётся_моду
         kind: "devices".into(),
         payload: serde_json::json!({"count": 1}),
         subscription_id: None,
+        promo_code: None,
     };
     let view = kit
         .services

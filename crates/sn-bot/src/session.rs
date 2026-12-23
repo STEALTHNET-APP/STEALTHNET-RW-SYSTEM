@@ -11,6 +11,7 @@ pub const TTL_MINUTES: i64 = 30;
 pub enum Awaiting {
     PromoCode,
     PromoForCart,
+    PromoForGift,
     TopUpAmount,
     SupportMessage,
     WithdrawalAmount,
@@ -108,6 +109,10 @@ pub struct Session {
     pub support_ticket: Option<i64>,
     #[serde(default)]
     pub gift_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gift_promo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gift_pick: Option<String>,
     #[serde(default)]
     pub promo_link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,6 +134,20 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn promo_spent(&mut self) {
+        let used = self.promo.take();
+        if self.gift_promo == used {
+            self.gift_promo = None;
+        }
+    }
+
+    pub fn gift_promo_spent(&mut self) {
+        let used = self.gift_promo.take();
+        if self.promo == used {
+            self.promo = None;
+        }
+    }
+
     pub async fn load(services: &Services, chat_id: i64) -> StoreResult<Session> {
         let mut conn = services.store().conn().await?;
         let state = match services.extra_bot_id() {

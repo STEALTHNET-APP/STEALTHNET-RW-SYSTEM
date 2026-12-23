@@ -39,6 +39,8 @@ fn code(kind: PromoKind) -> PromoCode {
         created_at: now(),
         owner: None,
         first_tariff_id: None,
+        scope: Default::default(),
+        others_only: false,
     }
 }
 
@@ -121,6 +123,8 @@ fn percent(code: &str, percent: u8, max_uses: Option<u32>) -> NewPromo {
         tariff_ids: Vec::new(),
         note: None,
         first_tariff_id: None,
+        scope: Default::default(),
+        others_only: false,
     }
 }
 
@@ -220,7 +224,7 @@ fn проверка_промокода_по_правилам() {
         active_total: 1,
         client_active: 1,
         client_held: 1,
-        client_has_purchases: false,
+        ..Usage::default()
     };
     assert_eq!(
         evaluate(&base, &unpaid, now(), checkout()),
@@ -279,6 +283,49 @@ fn фиксированная_скидка_только_в_своей_валют
     );
     assert_eq!(days.adjustment(), None);
     assert_eq!(discount.label(), "Промокод ZIMA, −5%");
+}
+
+#[test]
+fn область_кода_проверяется_для_своей_подписки_и_подарка() {
+    let usage = Usage::default();
+    let gift = Purpose::Gift {
+        tariff: TariffId(1),
+        currency: Currency::Usd,
+    };
+    let enter = Purpose::Enter {
+        currency: Currency::Usd,
+    };
+    for (scope, own, for_gift) in [
+        (PromoScope::Own, Ok(()), Err(PromoRejection::NotForGifts)),
+        (PromoScope::Gift, Err(PromoRejection::GiftOnly), Ok(())),
+        (PromoScope::All, Ok(()), Ok(())),
+    ] {
+        let mut promo = code(PromoKind::Percent { percent: 5 });
+        promo.scope = scope;
+        assert_eq!(evaluate(&promo, &usage, now(), checkout()), own);
+        assert_eq!(evaluate(&promo, &usage, now(), gift), for_gift);
+        assert_eq!(evaluate(&promo, &usage, now(), enter), Ok(()));
+        assert_eq!(PromoScope::parse(scope.as_str()), Some(scope));
+    }
+    let days = code(PromoKind::Days { days: 7 });
+    assert_eq!(
+        evaluate(&days, &usage, now(), gift),
+        Err(PromoRejection::DaysCode)
+    );
+    let mut first = code(PromoKind::Percent { percent: 5 });
+    first.scope = PromoScope::All;
+    first.first_purchase_only = true;
+    let giver = Usage {
+        client_has_gifts: true,
+        ..Usage::default()
+    };
+    assert_eq!(evaluate(&first, &giver, now(), checkout()), Ok(()));
+    assert_eq!(
+        evaluate(&first, &giver, now(), gift),
+        Err(PromoRejection::FirstPurchaseOnly)
+    );
+    assert!(!PromoRejection::GiftOnly.counts_as_failure());
+    assert!(!PromoRejection::NotForGifts.counts_as_failure());
 }
 
 #[test]

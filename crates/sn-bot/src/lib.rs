@@ -11,6 +11,7 @@ pub mod consent;
 pub mod contests;
 mod email;
 mod extras;
+mod gift_promo;
 mod gifts;
 pub mod gram_wallet;
 pub mod handler;

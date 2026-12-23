@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../lib/api';
+import { MINUS } from '../lib/format';
 import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { defaultPeriod } from '../lib/offers';
 import { payTaken, stageOf } from '../lib/payWatch';
 import { planWithTerm } from '../lib/planTerm';
-import { promoCut, promoOf, promoTitle } from '../lib/promo';
+import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { balanceShortfall, clientMoney } from '../cabinet/clientMoney';
 import { CancelGift } from '../cabinet/CancelGift';
 import type { ItemQuote, PayResult } from '../cabinet/extras';
 import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, giftUntil, GIFTS, limitNote, planText, targetBody, term, type GiftOffers, type GiftTarget, type MyGift, type RedeemPreview, type Redeemed } from '../cabinet/gifting';
-import { periodGb, stars, termsTraffic } from '../cabinet/model';
+import { useGiftPromo } from '../cabinet/giftPromo';
+import { periodGb, stars, termsTraffic, type QuoteLineView } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
 import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
@@ -182,6 +184,7 @@ function Mine({ mine, onCanceled, onStale }: { mine: MyGift[]; onCanceled: (gift
                 <span className="mono mn-gift-code">{g.code}</span>
               </span>
               <span className={`mn-tone ${state.tone}`}>{state.text}</span>
+              {g.others_only && g.status === 'active' ? <span className="mn-muted small">{t('Активировать этот подарок сможет только другой человек.')}</span> : null}
               {g.status === 'active' ? <CopyGift gift={g} className="mn-link" /> : null}
               {g.refund ? (
                 <CancelGift
@@ -226,6 +229,9 @@ export function MiniGifts() {
   const [note, setNote] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [codeOpen, setCodeOpen] = useState(false);
+  const promo = useGiftPromo(me.promo_codes === true);
+  const promoRefused = promo.refused;
+  const [promoOpen, setPromoOpen] = useState(promo.code !== null);
   const separate = Boolean(code || codeOpen) && offers?.separate_redeem === true;
   const seq = useRef(0);
 
@@ -273,20 +279,24 @@ export function MiniGifts() {
     const mine = ++seq.current;
     const timer = window.setTimeout(async () => {
       try {
-        const q = await api<ItemQuote>('/api/client/items/quote', { method: 'POST', body: giftItem(offer.tariff.id, periodOffer.period_id) });
+        const q = await api<ItemQuote>('/api/client/items/quote', { method: 'POST', body: giftItem(offer.tariff.id, periodOffer.period_id, promo.code) });
         if (mine === seq.current) {
           setQuote(q);
           setError(null);
         }
       } catch (err) {
         if (mine === seq.current) {
+          if (promoRefused(err)) {
+            setPromoOpen(true);
+            return;
+          }
           setQuote(null);
           setError(failText(err, t('Сумма не посчиталась')));
         }
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [separate, offer, periodOffer]);
+  }, [separate, offer, periodOffer, promo.code, promoRefused]);
 
   const methods = quote?.methods ?? [];
   const chosen = methods.find((m) => methodKey(m) === method && !m.unavailable) ?? methods.find((m) => !m.unavailable) ?? null;
@@ -294,6 +304,11 @@ export function MiniGifts() {
   const inTelegramWallet = chosen?.provider === 'gram' && webApp() !== null;
   const q = quote?.quote ?? null;
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
+  const lineText = (line: QuoteLineView) => (starsMode && line.stars !== null ? `${line.stars < 0 ? MINUS : ''}${stars(Math.abs(line.stars))}` : money(line.amount));
+  const cuts = q ? q.lines.filter((line) => line.kind.type === 'promotion' || line.kind.type === 'adjustment') : [];
+  const full = q?.lines.find((line) => line.kind.type === 'period') ?? null;
+  const promoNote = promoQuoteNote(quote?.promotion);
+  const promoShown = promo.code !== null || promo.error !== null || (offers?.promo === true && me.promo_codes === true);
   const balanceShort = methods.find((m) => m.kind === 'balance' && m.unavailable?.type === 'insufficient_balance');
   const problem = paid ? null : stage === 'failed' ? t('Оплата не прошла. Попробуйте ещё раз или выберите другой способ.') : error;
   const status = stage === 'late' ? t('Оплата принята. Код подарка появится здесь и придёт в чат с ботом, второй раз платить не нужно.') : paid ? t('Оплачено. Готовим код подарка…') : stage === 'failed' ? null : note;
@@ -327,7 +342,7 @@ export function MiniGifts() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, phone: phone ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: giftItem(offer.tariff.id, periodOffer.period_id), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, phone: phone ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: giftItem(offer.tariff.id, periodOffer.period_id, promo.code), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       setBills((ids) => [...ids, res.payment_id]);
       followPayment(res.payment_id, res.type === 'completed');
@@ -348,7 +363,9 @@ export function MiniGifts() {
       }
       void reload();
     } catch (err) {
-      if (!receipt.refused(err) && !payer.refused(err)) {
+      if (promo.refused(err)) {
+        setPromoOpen(true);
+      } else if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -498,6 +515,61 @@ export function MiniGifts() {
               </p>
             ) : null}
           </div>
+          {promoShown ? (
+            <div className="mn-pay">
+              <button type="button" className="mn-link mn-promo-toggle" aria-expanded={promoOpen} onClick={() => setPromoOpen(!promoOpen)}>
+                {promo.code ? t('Промокод {code}', { code: promo.code }) : t('Есть промокод?')}
+              </button>
+              {promoOpen ? (
+                <form
+                  className="mn-promo"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void promo.submit(offer.tariff.id);
+                  }}
+                >
+                  <input
+                    value={promo.input}
+                    onChange={(e) => promo.type(e.target.value)}
+                    placeholder={t('Промокод')}
+                    aria-label={t('Промокод')}
+                    maxLength={40}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={promo.code !== null || promo.busy}
+                  />
+                  <button type="submit" className="mn-btn2 press" disabled={promo.busy || busy}>
+                    {promo.code ? t('Убрать') : promo.busy ? t('Проверяем…') : t('Применить')}
+                  </button>
+                </form>
+              ) : null}
+              {promo.error ? (
+                <p className="mn-error" role="alert">
+                  {promo.error}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {promo.code && full && cuts.length > 0 ? (
+            <div className="mn-card mn-pad mn-gift-sum">
+              <span>
+                <span className="mn-ink2">{t('Без скидки')}</span>
+                <span className="num">{lineText(full)}</span>
+              </span>
+              {cuts.map((line) => (
+                <span key={line.label}>
+                  <span className="mn-ink2">{line.label}</span>
+                  <span className="num">{lineText(line)}</span>
+                </span>
+              ))}
+              <strong>
+                <span>{t('К оплате')}</span>
+                <span className="num">{totalText}</span>
+              </strong>
+            </div>
+          ) : null}
+          {promoNote ? <p className="mn-muted small">{promoNote}</p> : null}
+          {quote?.others_only ? <p className="mn-note">{t('Активировать этот подарок сможет только другой человек.')}</p> : null}
           {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
           {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
           <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q}>

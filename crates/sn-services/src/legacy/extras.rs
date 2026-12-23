@@ -1893,6 +1893,7 @@ impl<'a> Extras<'a> {
                     days: gift.days,
                     tariff_name: &name,
                     expires_at: gift.expires_at,
+                    others_only: false,
                 },
             )
             .await;

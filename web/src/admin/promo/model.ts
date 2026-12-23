@@ -21,7 +21,17 @@ export type PromoCode = {
   used: number;
   reserved: number;
   first_tariff_id?: number | null;
+  scope?: PromoScope;
+  others_only?: boolean;
 };
+
+export type PromoScope = 'own' | 'gift' | 'all';
+
+export const SCOPES: Array<[PromoScope, string, string]> = [
+  ['own', 'Свои подписки', 'Скидка на покупку, продление и смену тарифа для себя'],
+  ['gift', 'Подарки', 'Скидка только на подписку, которую покупают в подарок. На свою подписку код не подойдёт и не потратится'],
+  ['all', 'Везде', 'Скидка и на свою подписку, и на подарок. Лимит использований общий'],
+];
 
 export type PromoPage = { items: PromoCode[]; next: number | null };
 
@@ -60,6 +70,8 @@ export type Draft = {
   tariffs: number[];
   note: string;
   first: number | null;
+  scope: PromoScope;
+  othersOnly: boolean;
 };
 
 export const EMPTY_DRAFT: Draft = {
@@ -74,6 +86,8 @@ export const EMPTY_DRAFT: Draft = {
   tariffs: [],
   note: '',
   first: null,
+  scope: 'own',
+  othersOnly: false,
 };
 
 export type DraftErrors = Partial<Record<'code' | 'value' | 'maxUses' | 'perClient' | 'from' | 'until' | 'note', string>>;
@@ -97,8 +111,11 @@ export function valueText(kind: PromoKind): string {
   }
 }
 
-export function purposeText(kind: PromoKind): string {
-  return kind.type === 'days' ? 'дни к подписке' : 'скидка при оплате';
+export function purposeText(p: Pick<PromoCode, 'kind' | 'scope'>): string {
+  if (p.kind.type === 'days') {
+    return 'дни к подписке';
+  }
+  return p.scope === 'gift' ? 'скидка на подарок' : p.scope === 'all' ? 'скидка себе и на подарок' : 'скидка при оплате';
 }
 
 function startOfDay(date: Date): number {
@@ -151,6 +168,9 @@ export function limitsText(p: PromoCode, tariffs: TariffBrief[] | null): string 
   parts.push(p.per_client === 1 ? 'один раз на клиента' : `до ${count(p.per_client, 'раза', 'раз', 'раз')} на клиента`);
   if (p.first_purchase_only) {
     parts.push('только первая покупка');
+  }
+  if (p.others_only) {
+    parts.push('покупатель сам не активирует');
   }
   if (p.first_tariff_id) {
     const name = tariffs?.find((t) => t.id === p.first_tariff_id)?.name;
@@ -296,6 +316,10 @@ export function buildBody(draft: Draft, currency: Currency, today = new Date()):
   if (until) {
     body.valid_until = until.toISOString();
   }
+  if (draft.kind !== 'days' && draft.scope !== 'own') {
+    body.scope = draft.scope;
+    body.others_only = draft.othersOnly;
+  }
   body.first_purchase_only = draft.firstOnly;
   body.tariff_ids = draft.kind === 'days' ? [] : draft.tariffs;
   const note = draft.note.trim();
@@ -309,7 +333,11 @@ export function buildBody(draft: Draft, currency: Currency, today = new Date()):
 
 export function createdText(p: PromoCode): string {
   if (p.kind.type !== 'days') {
-    return 'Клиенты вводят его при оплате.';
+    return p.scope === 'gift'
+      ? 'Клиенты вводят его, когда покупают подписку в подарок.'
+      : p.scope === 'all'
+        ? 'Клиенты вводят его при оплате своей подписки или подарка.'
+        : 'Клиенты вводят его при оплате.';
   }
   return p.first_tariff_id
     ? 'Клиенты активируют его в боте, кабинете или мини-приложении: дни добавятся к подписке, а у кого её нет, сразу получит новую.'

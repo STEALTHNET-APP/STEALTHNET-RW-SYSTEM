@@ -86,6 +86,17 @@ export function methodText(provider: string, method: string | null): string {
   return method ?? PROVIDER_NAMES[provider] ?? provider;
 }
 
+export function promoLine(order: OrderBrief | null, amount: Amount): string | null {
+  const promo = order?.promo;
+  if (!promo) {
+    return null;
+  }
+  const starry = amount.currency === 'XTR' && promo.stars;
+  const cut = starry ? amountText({ minor: starry.discount, currency: 'XTR' }) : money(promo.discount);
+  const full = starry ? amountText({ minor: starry.full, currency: 'XTR' }) : money(promo.full);
+  return `Промокод ${promo.code}, скидка ${cut} из ${full}`;
+}
+
 function period(order: OrderBrief): string {
   return periodLabel(order.days) ?? '';
 }
@@ -263,7 +274,9 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
     case 'payment': {
       const { payment, order } = item;
       const what = bought(order);
-      const via = methodText(payment.provider, payment.method);
+      const paidBy = methodText(payment.provider, payment.method);
+      const code = promoLine(order, payment.amount);
+      const via = code ? `${paidBy}. ${code}` : paidBy;
       const sum = amountText(payment.amount);
       if (item.review !== undefined && item.review !== null) {
         const why = str(item.review);
@@ -274,10 +287,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
         return { ...base, what: 'Оплата не прошла', note: reason ? `${what}, ${via}. ${cut(reason, 240)}` : `${what}, ${via}`, sum: '' };
       }
       if (payment.status === 'refunded') {
-        return { ...base, what, note: `${via}, деньги вернули`, sum };
+        return { ...base, what, note: `${paidBy}, деньги вернули${code ? `. ${code}` : ''}`, sum };
       }
       if (payment.status === 'partially_refunded') {
-        return { ...base, what, note: `${via}, часть денег вернули`, sum, refund: payment.number };
+        return { ...base, what, note: `${paidBy}, часть денег вернули${code ? `. ${code}` : ''}`, sum, refund: payment.number };
       }
       if (payment.status === 'paid') {
         return { ...base, what, note: via, sum, refund: payment.number };

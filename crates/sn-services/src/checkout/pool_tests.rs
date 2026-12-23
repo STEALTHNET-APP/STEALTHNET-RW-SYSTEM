@@ -24,6 +24,8 @@ fn percent(code: &str, percent: u8) -> NewPromo {
         tariff_ids: Vec::new(),
         note: None,
         first_tariff_id: None,
+        scope: Default::default(),
+        others_only: false,
     }
 }
 
@@ -77,6 +79,7 @@ fn devices(subscription: &Subscription, count: u32) -> ItemRequest {
         }
         .payload(),
         subscription_id: Some(subscription.id),
+        promo_code: None,
     }
 }
 

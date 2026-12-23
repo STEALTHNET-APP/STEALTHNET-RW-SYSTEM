@@ -1,5 +1,6 @@
 use super::{
-    Activation, ListFilter, NewPromo, PromoCode, PromoError, PromoListItem, PromoRejection, Purpose,
+    Activation, ListFilter, NewPromo, PromoCode, PromoError, PromoListItem, PromoRejection,
+    PromoScope, Purpose,
 };
 use crate::catalog::installation_currency;
 use crate::catalog::web::{Admin, ClientAddr, Customer, WebError};
@@ -11,6 +12,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::ids::{SubscriptionId, TariffId};
+use sn_domain::module::ModuleId;
 use sn_domain::paging::{Page, PageRequest};
 
 impl From<PromoError> for WebError {
@@ -107,6 +109,8 @@ struct CheckRequest {
     code: String,
     #[serde(default)]
     tariff_id: Option<TariffId>,
+    #[serde(default)]
+    gifts: bool,
 }
 
 #[derive(Serialize)]
@@ -116,6 +120,10 @@ struct CheckResponse {
     discount: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     first_subscription: bool,
+    #[serde(skip_serializing_if = "PromoScope::is_own")]
+    scope: PromoScope,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    others_only: bool,
     #[serde(flatten)]
     promo: super::PromoKind,
 }
@@ -126,6 +134,8 @@ impl From<PromoCode> for CheckResponse {
             label: promo.label(),
             discount: promo.is_discount(),
             first_subscription: promo.first_tariff_id.is_some(),
+            scope: promo.scope,
+            others_only: promo.others_only,
             code: promo.code,
             promo: promo.kind,
         }
@@ -145,17 +155,14 @@ async fn check(
         let mut conn = ctx.store.conn().await?;
         installation_currency(&mut conn).await?
     };
-    let promo = super::check_from(
-        &ctx,
-        customer.0.client_id,
-        address.0,
-        &body.code,
-        Purpose::Check {
-            tariff: body.tariff_id,
-            currency,
-        },
-    )
-    .await?;
+    let gifts = body.gifts && ctx.core.module_enabled(ModuleId::Gifts);
+    let purpose = match (gifts, body.tariff_id) {
+        (true, Some(tariff)) => Purpose::Gift { tariff, currency },
+        (true, None) => Purpose::Enter { currency },
+        (false, tariff) => Purpose::Check { tariff, currency },
+    };
+    let promo =
+        super::check_from(&ctx, customer.0.client_id, address.0, &body.code, purpose).await?;
     Ok(Json(promo.into()))
 }
 

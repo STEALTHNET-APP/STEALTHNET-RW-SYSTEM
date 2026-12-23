@@ -6,7 +6,7 @@ import { t } from '../lib/i18n';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { defaultPeriod } from '../lib/offers';
-import { promoCut, promoOf, promoTitle } from '../lib/promo';
+import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { clientMoney, paymentHint } from './clientMoney';
 import { Card, useCabinet } from './CabinetApp';
 import { CancelGift } from './CancelGift';
@@ -17,6 +17,7 @@ import { periodGb, stars, termsTraffic, type QuoteLineView } from './model';
 import { waitTitle } from './payments';
 import { usePayWait, type PayWait } from './usePayWait';
 import { payTaken, type PayState } from '../lib/payWatch';
+import { useGiftPromo } from './giftPromo';
 import { usePaymentConsent } from './Consent';
 import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
@@ -138,6 +139,7 @@ function MineCard({ mine, error, onCanceled, onStale }: MineProps) {
               <span className="cb-payrow-side">
                 <span className={`cb-small cb-status ${state.tone}`}>{state.text}</span>
               </span>
+              {g.others_only && g.status === 'active' ? <span className="cb-small cb-muted cb-gift-note">{t('Активировать этот подарок сможет только другой человек.')}</span> : null}
               {g.status === 'active' ? <ShareButtons gift={g} /> : null}
               {g.refund ? (
                 <div className="cb-gift-cancel">
@@ -374,6 +376,8 @@ export function GiftsPage() {
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const promo = useGiftPromo(me.promo_codes === true);
+  const promoRefused = promo.refused;
   const wait = usePayWait(PAYMENT_KEY, refresh);
   const taken = wait.state !== null && wait.state !== 'review' && payTaken(wait.state);
   const seq = useRef(0);
@@ -406,7 +410,7 @@ export function GiftsPage() {
       try {
         const q = await api<ItemQuote>('/api/client/items/quote', {
           method: 'POST',
-          body: giftItem(offer.tariff.id, periodOffer.period_id),
+          body: giftItem(offer.tariff.id, periodOffer.period_id, promo.code),
         });
         if (mine === seq.current) {
           setQuote(q);
@@ -414,13 +418,16 @@ export function GiftsPage() {
         }
       } catch (err) {
         if (mine === seq.current) {
+          if (promoRefused(err)) {
+            return;
+          }
           setQuote(null);
           setQuoteError(failText(err, t('Сумма не посчиталась')));
         }
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [offer, periodOffer]);
+  }, [offer, periodOffer, promo.code, promoRefused]);
 
   useEffect(() => {
     if (taken) {
@@ -434,7 +441,10 @@ export function GiftsPage() {
   const q = quote?.quote ?? null;
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? money(q.total) : '';
   const lineText = (line: QuoteLineView) => (starsMode && line.stars !== null ? `${line.stars < 0 ? MINUS : ''}${stars(Math.abs(line.stars))}` : money(line.amount));
-  const giftFull = q?.lines.some((line) => line.kind.type === 'promotion') ? (q.lines.find((line) => line.kind.type === 'period') ?? null) : null;
+  const cuts = q ? q.lines.filter((line) => line.kind.type === 'promotion' || line.kind.type === 'adjustment') : [];
+  const promoNote = promoQuoteNote(quote?.promotion);
+  const promoShown = promo.code !== null || promo.error !== null || (offers?.promo === true && me.promo_codes === true);
+  const giftFull = q && cuts.length > 0 ? (q.lines.find((line) => line.kind.type === 'period') ?? null) : null;
   const newest = useMemo<MyGift | null>(() => mine?.[0] ?? null, [mine]);
 
   const pay = async () => {
@@ -457,7 +467,7 @@ export function GiftsPage() {
           phone: phone ?? undefined,
           payment_consents: consents,
           no_receipt: receipt.declined(chosen) || undefined,
-          item: giftItem(offer.tariff.id, periodOffer.period_id),
+          item: giftItem(offer.tariff.id, periodOffer.period_id, promo.code),
           provider: chosen.provider,
           method: chosen.method ?? undefined,
           return_url: `${window.location.origin}/cabinet/gifts`,
@@ -471,7 +481,7 @@ export function GiftsPage() {
       }
       wait.paid(res.payment_id);
     } catch (err) {
-      if (!receipt.refused(err) && !payer.refused(err) && !consent.refused(err)) {
+      if (!promo.refused(err) && !receipt.refused(err) && !payer.refused(err) && !consent.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -594,20 +604,48 @@ export function GiftsPage() {
                       <span className="num">{giftFull ? lineText(giftFull) : totalText}</span>
                     </div>
                   ) : null}
-                  {q
-                    ? q.lines
-                        .filter((line) => line.kind.type === 'promotion')
-                        .map((line) => (
-                          <div key={line.label} className="cb-line">
-                            <span>{line.label}</span>
-                            <span className="num">{lineText(line)}</span>
-                          </div>
-                        ))
-                    : null}
+                  {cuts.map((line) => (
+                    <div key={line.label} className="cb-line">
+                      <span>{line.label}</span>
+                      <span className="num">{lineText(line)}</span>
+                    </div>
+                  ))}
+                  {promoShown ? (
+                    <form
+                      className="cb-promo"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void promo.submit(offer?.tariff.id ?? null);
+                      }}
+                    >
+                      <label className="cb-promo-field">
+                        <span className="sr-only">{t('Промокод')}</span>
+                        <input
+                          value={promo.input}
+                          onChange={(e) => promo.type(e.target.value)}
+                          placeholder={t('Промокод')}
+                          maxLength={40}
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={promo.code !== null || promo.busy}
+                        />
+                      </label>
+                      <button type="submit" className="cb-second" disabled={promo.busy || busy}>
+                        {promo.code ? t('Убрать') : promo.busy ? t('Проверяем…') : t('Применить')}
+                      </button>
+                    </form>
+                  ) : null}
+                  {promo.error ? (
+                    <p className="cb-error" role="alert">
+                      {promo.error}
+                    </p>
+                  ) : null}
+                  {promoNote ? <p className="cb-muted">{promoNote}</p> : null}
                   <div className="cb-due">
                     <strong>{t('К оплате')}</strong>
                     <span className="cb-due-sum">{totalText}</span>
                   </div>
+                  {quote?.others_only ? <p className="cb-ink2">{t('Активировать этот подарок сможет только другой человек.')}</p> : null}
                   {quoteError || error ? (
                     <p className="cb-error" role="alert">
                       {error ?? quoteError}

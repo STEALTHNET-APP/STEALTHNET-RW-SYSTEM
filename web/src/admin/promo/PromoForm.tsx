@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { api } from '../../lib/api';
 import type { Currency } from '../../lib/types';
-import { buildBody, EMPTY_DRAFT, failText, inventCode, KINDS, type Draft, type DraftErrors, type PromoCode, type TariffBrief } from './model';
+import { buildBody, EMPTY_DRAFT, failText, inventCode, KINDS, SCOPES, type Draft, type DraftErrors, type PromoCode, type TariffBrief } from './model';
 
 type Props = {
   phone?: boolean;
@@ -94,7 +94,11 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
   const valueLabel = draft.kind === 'percent' ? 'Размер скидки' : draft.kind === 'fixed' ? 'Сумма скидки' : 'Сколько дней добавить';
   const unitBefore = draft.kind === 'fixed' && currency === 'USD' ? '$' : null;
   const unitAfter = draft.kind === 'percent' ? '%' : draft.kind === 'fixed' ? (currency === 'RUB' ? '₽' : null) : 'дней';
-  const valueHint = draft.kind === 'days' ? 'Клиент вводит код в боте, кабинете или мини-приложении, дни сразу добавляются к его подписке' : 'Скидка применяется к оплате тарифа';
+  const valueHint = draft.kind === 'days' ? 'Клиент вводит код в боте, кабинете или мини-приложении, дни сразу добавляются к его подписке' : draft.scope === 'gift' ? 'Скидка применяется к оплате подарка' : draft.scope === 'all' ? 'Скидка применяется к оплате тарифа или подарка' : 'Скидка применяется к оплате тарифа';
+  const showScope = draft.kind !== 'days';
+  const forGifts = showScope && draft.scope !== 'own';
+  const perHint = !forGifts ? 'Сколько раз один клиент может применить код' : draft.scope === 'gift' ? 'Считаем по тому, кто покупает подарок' : 'Подарок считаем тому, кто его покупает';
+  const firstHint = forGifts ? 'Не примем у клиентов, которые уже платили за подписку или подарок' : 'Не примем у клиентов, которые уже платили за подписку';
   const showFirst = draft.kind === 'days' && tariffs !== null && tariffs.length > 0;
   const showTariffs = draft.kind !== 'days' && tariffs !== null && tariffs.length > 0;
 
@@ -151,6 +155,31 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
         </div>
       </div>
 
+      {showScope ? (
+        <div className="pf-field">
+          <span className="pf-label" id={`${base}-scope`}>
+            Где действует
+          </span>
+          <div role="group" aria-labelledby={`${base}-scope`} className={phone ? 'pf-psegs' : 'segs pf-scope'}>
+            {SCOPES.map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={draft.scope === key} onClick={() => set('scope', key)} disabled={busy}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="cap">{SCOPES.find(([key]) => key === draft.scope)?.[2]}</span>
+        </div>
+      ) : null}
+      {forGifts ? (
+        <label className="pf-check">
+          <input type="checkbox" checked={draft.othersOnly} onChange={(e) => set('othersOnly', e.target.checked)} disabled={busy} />
+          <span>
+            Покупатель не может активировать подарок сам
+            <span className="cap">Код подойдёт только другому аккаунту. Покупатель увидит это до оплаты</span>
+          </span>
+        </label>
+      ) : null}
+
       <div className="pf-grid pf-three">
         <Field id={ids.value} label={valueLabel} error={errors.value} hint={valueHint}>
           <span className="pf-unit">
@@ -185,7 +214,7 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
             disabled={busy}
           />
         </Field>
-        <Field id={ids.perClient} label="На одного клиента" error={errors.perClient} hint="Сколько раз один клиент может применить код">
+        <Field id={ids.perClient} label="На одного клиента" error={errors.perClient} hint={perHint}>
           <input
             id={ids.perClient}
             className="field num"
@@ -246,7 +275,7 @@ export function PromoForm({ phone = false, currency, tariffs, onCancel, onCreate
         <input type="checkbox" checked={draft.firstOnly} onChange={(e) => set('firstOnly', e.target.checked)} disabled={busy} />
         <span>
           Только для первой покупки
-          <span className="cap">Не примем у клиентов, которые уже платили за подписку</span>
+          <span className="cap">{firstHint}</span>
         </span>
       </label>
 

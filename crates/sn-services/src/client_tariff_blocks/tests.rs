@@ -378,6 +378,7 @@ fn gift_item(tariff: &Tariff) -> ItemCheckoutRequest {
             }
             .payload(),
             subscription_id: None,
+            promo_code: None,
         },
         provider: providers::BALANCE.into(),
         method: None,

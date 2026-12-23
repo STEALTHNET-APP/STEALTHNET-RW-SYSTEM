@@ -2392,7 +2392,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
     match result {
         Ok(receipt) => {
             turn.session.cart = None;
-            turn.session.promo = None;
+            turn.session.promo_spent();
             let result = receipt.result;
             let (details, what) =
                 Details::subscription(&content, receipt.amount, &receipt.tariff, receipt.devices);

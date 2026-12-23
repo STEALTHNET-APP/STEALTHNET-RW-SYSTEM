@@ -868,6 +868,7 @@ async fn checkout(
 
 async fn item_quote(
     client: CurrentClient,
+    Meta(meta): Meta,
     State(state): State<AppState>,
     ApiJson(item): ApiJson<ItemRequest>,
 ) -> ApiResult<Json<ItemQuoteView>> {
@@ -875,7 +876,12 @@ async fn item_quote(
         .services
         .checkout()
         .asks_phone()
-        .quote_item_in(client.0.client_id, &item, Some(client.channel()))
+        .quote_item_from(
+            client.0.client_id,
+            &item,
+            Some(client.channel()),
+            meta.ip.as_deref().and_then(|ip| ip.parse().ok()),
+        )
         .await?;
     view.quote = view.quote.shown();
     Ok(Json(view))
@@ -901,6 +907,7 @@ struct ItemCheckoutBody {
 
 async fn item_checkout(
     client: CurrentClient,
+    Meta(meta): Meta,
     State(state): State<AppState>,
     ApiJson(body): ApiJson<ItemCheckoutBody>,
 ) -> ApiResult<Json<CheckoutResult>> {
@@ -927,7 +934,11 @@ async fn item_checkout(
             .checkout()
             .no_receipt(no_receipt)
             .payer_phone(payer_phone)
-            .start_item(client.0.client_id, &request)
+            .start_item_from(
+                client.0.client_id,
+                &request,
+                meta.ip.as_deref().and_then(|ip| ip.parse().ok()),
+            )
             .await?,
     ))
 }

@@ -619,6 +619,18 @@ const TOTAL: Var = Var {
     name: "total",
     hint: "итого",
 };
+const GIFT_FULL: Var = Var {
+    name: "full",
+    hint: "цена без скидки",
+};
+const DISCOUNT_LINE: Var = Var {
+    name: "discount",
+    hint: "промокод или акция и размер скидки",
+};
+const DISCOUNT_SUM: Var = Var {
+    name: "amount",
+    hint: "сумма скидки со знаком минус",
+};
 const STARS: Var = Var {
     name: "stars",
     hint: "цена в звёздах",
@@ -2927,6 +2939,34 @@ pub static CATALOG: &[Entry] = &[
         "{code} сохранён: скидка применится при оплате.",
         &[CODE],
     ),
+    text(
+        "promo.saved_gift",
+        Promo,
+        "Сохранён промокод на подписку в подарок",
+        "{code}: скидка на подписку в подарок. Нажмите «Подарить» и выберите тариф, скидка появится перед оплатой.",
+        &[CODE],
+    ),
+    text(
+        "promo.saved_all",
+        Promo,
+        "Сохранён промокод и на свою подписку, и на подарок",
+        "{code} сохранён: скидка применится при оплате своей подписки или подарка.",
+        &[CODE],
+    ),
+    text(
+        "promo.saved_until",
+        Promo,
+        "До какого дня действует промокод на подарок",
+        "Действует по {date}.",
+        &[DATE],
+    ),
+    button(
+        "promo.btn.gift",
+        Promo,
+        "Кнопка «Подарить» после ввода промокода",
+        "Подарить",
+        &[],
+    ),
     button(
         "promo.btn.choose_tariff",
         Promo,
@@ -3700,6 +3740,28 @@ pub static CATALOG: &[Entry] = &[
         "Расчёт",
         "{label} — {total}{stars}.\nКод для друга придёт сюда сразу после оплаты. Как оплатить?",
         &[LABEL, TOTAL, STARS, PACKAGE_TRAFFIC],
+    ),
+    text(
+        "gift.quote_promo",
+        Gifts,
+        "Расчёт со скидкой по промокоду",
+        "<b>{label}</b>\n\nБез скидки: {full}\n{discount}: {amount}\n<b>К оплате: {total}{stars}</b>\n\nКод для друга придёт сюда сразу после оплаты.",
+        &[
+            LABEL,
+            GIFT_FULL,
+            DISCOUNT_LINE,
+            DISCOUNT_SUM,
+            TOTAL,
+            STARS,
+            PACKAGE_TRAFFIC,
+        ],
+    ),
+    text(
+        "gift.others_only",
+        Gifts,
+        "Подарок не для себя",
+        "Активировать подарок сможет только другой человек.",
+        &[],
     ),
     text(
         "gift.stars",

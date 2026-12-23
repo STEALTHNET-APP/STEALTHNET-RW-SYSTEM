@@ -4,7 +4,7 @@ import { dateLong, days } from '../lib/format';
 import { t } from '../lib/i18n';
 import { clientMoney } from './clientMoney';
 import { useCabinet } from './CabinetApp';
-import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from './promo';
+import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoFor, promoTargets, startPromo, waitPromoSub, type PromoFound } from './promo';
 import type { Subs } from './SubSwitch';
 import { subLabel, subName, subState } from './subs';
 
@@ -85,7 +85,7 @@ export function PromoBox({ subs }: { subs: Subs }) {
     setBusy(true);
     setError(null);
     try {
-      const found = await checkPromo(code);
+      const found = await checkPromo(code, null, true);
       if (found.type !== 'days') {
         setStep({ kind: 'discount', found });
         return;
@@ -215,15 +215,23 @@ export function PromoBox({ subs }: { subs: Subs }) {
   ) : null;
 
   if (step.kind === 'discount') {
+    const fits = promoFor(step.found);
     return (
       <div className="cb-ask cb-promo-box" role="status">
         <p>
-          <strong>{discountTitle(step.found, money)}</strong> {t('Скидка применится при оплате.')}
+          <strong>{discountTitle(step.found, money)}.</strong> {fits.own ? t('Скидка применится при оплате.') : t('Он действует только на подписку в подарок.')}
         </p>
         <span className={buttons}>
-          <button type="button" className="cb-main sm" onClick={() => toPay(step.found.code)}>
-            {targets.length > 0 ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
-          </button>
+          {fits.own ? (
+            <button type="button" className="cb-main sm" onClick={() => toPay(step.found.code)}>
+              {targets.length > 0 ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
+            </button>
+          ) : null}
+          {fits.gift ? (
+            <button type="button" className={fits.own ? 'cb-second sm' : 'cb-main sm'} onClick={() => navigate('/cabinet/gifts', { state: { promo: step.found.code } })}>
+              {t('Подарить со скидкой')}
+            </button>
+          ) : null}
           <button type="button" className="cb-cancel" onClick={openForm}>
             {t('Другой промокод')}
           </button>

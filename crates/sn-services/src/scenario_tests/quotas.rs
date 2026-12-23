@@ -485,6 +485,7 @@ async fn order_pack(
                     }
                     .payload(),
                     subscription_id: Some(sub.id),
+                    promo_code: None,
                 },
                 provider: providers::BALANCE.into(),
                 method: None,

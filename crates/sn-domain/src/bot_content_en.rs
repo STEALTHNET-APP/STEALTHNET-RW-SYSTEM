@@ -402,6 +402,14 @@ pub fn default(key: &str) -> Option<&'static str> {
             "Enter a promo code. Discounts apply at checkout, free days are added to your subscription right away."
         }
         "promo.saved" => "{code} saved: the discount applies at checkout.",
+        "promo.saved_gift" => {
+            "{code}: a discount on a gift subscription. Tap “Gift” and choose a plan, the discount shows before payment."
+        }
+        "promo.saved_all" => {
+            "{code} saved: the discount applies when you pay for your own subscription or a gift."
+        }
+        "promo.saved_until" => "Valid through {date}.",
+        "promo.btn.gift" => "Gift",
         "promo.btn.choose_tariff" => "Choose a plan",
         "promo.which_sub" => "Which subscription should get the days?",
         "promo.days_added" => "Added {days} to your subscription.",
@@ -560,6 +568,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         "gift.quote" => {
             "{label} — {total}{stars}.\nThe code for your friend will arrive here right after payment. How would you like to pay?"
         }
+        "gift.quote_promo" => {
+            "<b>{label}</b>\n\nFull price: {full}\n{discount}: {amount}\n<b>Total: {total}{stars}</b>\n\nThe code for your friend arrives here right after payment."
+        }
+        "gift.others_only" => "Only another person can activate this gift.",
         "gift.stars" => " or {stars}",
         "gift.mine_title" => "<b>Your gifts</b>",
         "gift.mine_empty" => "You haven't gifted anything yet.",

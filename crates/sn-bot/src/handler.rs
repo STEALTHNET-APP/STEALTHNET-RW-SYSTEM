@@ -7,8 +7,8 @@ use crate::telegram::{
 use crate::text::{self, escape};
 use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
-    BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, leaving,
-    link, locations, login, media, surveys,
+    BotError, account, buy, connect, consent, contests, email, extras, gift_promo, gifts,
+    gram_wallet, leaving, link, locations, login, media, surveys,
 };
 use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
@@ -813,6 +813,7 @@ async fn input(
     match awaiting {
         Awaiting::PromoCode => extras::promo_entered(turn, client, text).await,
         Awaiting::PromoForCart => buy::promo_entered(turn, client, text).await,
+        Awaiting::PromoForGift => gift_promo::entered(turn, client, text).await,
         Awaiting::TopUpAmount if !turn.services().payments().balance_enabled() => {
             account::balance(turn, client).await
         }
@@ -994,7 +995,13 @@ pub(crate) async fn callback(
             None => apart(|| gifts::tariffs(turn, client)).await?,
         },
         "gp" => apart(|| gifts::summary(turn, client, rest)).await?,
-        "gy" => apart(|| gifts::pay(turn, client, rest)).await?,
+        "gy" => apart(|| gifts::pay(turn, client, rest, false)).await?,
+        gift_promo::PAY => apart(|| gifts::pay(turn, client, rest, true)).await?,
+        gift_promo::ASK => gift_promo::ask(turn, rest),
+        gift_promo::REMOVE => {
+            turn.session.gift_promo = None;
+            apart(|| gifts::summary(turn, client, rest)).await?
+        }
         "gl" => apart(|| gifts::mine(turn, client)).await?,
         gifts::CANCEL => apart(|| gifts::cancel_confirm(turn, client, rest)).await?,
         gifts::CANCEL_DONE => apart(|| gifts::cancel(turn, client, rest)).await?,

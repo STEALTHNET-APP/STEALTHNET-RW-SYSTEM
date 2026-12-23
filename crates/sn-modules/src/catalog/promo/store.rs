@@ -1,4 +1,4 @@
-use super::{NewPromo, PromoCode, PromoKind, PromoListItem, Usage};
+use super::{NewPromo, PromoCode, PromoKind, PromoListItem, PromoScope, Usage};
 use chrono::{DateTime, Utc};
 use sn_domain::ids::{AdminId, ClientId, OrderId, SubscriptionId, TariffId};
 use sn_domain::money::{Currency, Money};
@@ -104,6 +104,8 @@ struct CodeRow {
     created_at: DateTime<Utc>,
     owner_client_id: Option<i64>,
     first_tariff_id: Option<i64>,
+    scope: String,
+    others_only: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -116,7 +118,7 @@ struct ListRow {
 
 const COLUMNS: &str = "p.id, p.code, p.kind, p.percent, p.amount_minor, p.currency, p.days, p.max_uses, \
                        p.per_client, p.valid_from, p.valid_until, p.first_purchase_only, p.tariff_ids, p.active, \
-                       p.note, p.created_at, p.owner_client_id, p.first_tariff_id";
+                       p.note, p.created_at, p.owner_client_id, p.first_tariff_id, p.scope, p.others_only";
 
 fn decode(field: &str) -> StoreError {
     StoreError::Decode(format!("промокод: поле {field}"))
@@ -166,6 +168,8 @@ impl TryFrom<CodeRow> for PromoCode {
             created_at: row.created_at,
             owner: row.owner_client_id.map(ClientId),
             first_tariff_id: row.first_tariff_id.map(TariffId),
+            scope: PromoScope::parse(&row.scope).ok_or_else(|| decode("scope"))?,
+            others_only: row.others_only,
         })
     }
 }
@@ -232,12 +236,43 @@ pub async fn usage(
     .bind(now)
     .fetch_one(db.conn())
     .await?;
+    let gifts: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND kind = 'module' \
+           AND intent ->> 'module' = 'gifts' \
+           AND status IN ('paid', 'fulfilled', 'review', 'refunded') \
+           AND NOT (id = ANY($2)))",
+    )
+    .bind(client_id.0)
+    .bind(&exclude)
+    .fetch_one(db.conn())
+    .await?;
     Ok(Usage {
         active_total: count(total),
         client_active: count(mine),
         client_held: count(held),
         client_has_purchases: purchases,
+        client_has_gifts: gifts,
     })
+}
+
+pub async fn gift_code_open(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM promo_codes WHERE scope <> 'own' AND active \
+           AND (valid_from IS NULL OR valid_from <= $1) \
+           AND (valid_until IS NULL OR valid_until > $1))",
+    )
+    .bind(now)
+    .fetch_one(db.conn())
+    .await?)
+}
+
+pub async fn others_only(db: &mut impl Db, promo_id: i64) -> StoreResult<bool> {
+    let found: Option<bool> =
+        sqlx::query_scalar("SELECT others_only FROM promo_codes WHERE id = $1")
+            .bind(promo_id)
+            .fetch_optional(db.conn())
+            .await?;
+    Ok(found.unwrap_or(false))
 }
 
 pub async fn insert_redemption(
@@ -489,8 +524,8 @@ async fn insert(
     tariffs.dedup();
     let row: Option<CodeRow> = sqlx::query_as(&format!(
         "INSERT INTO promo_codes AS p (code, kind, percent, amount_minor, currency, days, max_uses, per_client, \
-         valid_from, valid_until, first_purchase_only, tariff_ids, note, created_by, owner_client_id, first_tariff_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) {} RETURNING {COLUMNS}",
+         valid_from, valid_until, first_purchase_only, tariff_ids, note, created_by, owner_client_id, first_tariff_id, scope, others_only) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) {} RETURNING {COLUMNS}",
         if skip_taken { "ON CONFLICT (code) DO NOTHING" } else { "" }
     ))
     .bind(code)
@@ -509,6 +544,8 @@ async fn insert(
     .bind(by.map(|a| a.0))
     .bind(owner.map(|c| c.0))
     .bind(new.first_tariff_id.map(|t| t.0))
+    .bind(new.scope.as_str())
+    .bind(new.others_only)
     .fetch_optional(db.conn())
     .await?;
     row.map(TryInto::try_into).transpose()

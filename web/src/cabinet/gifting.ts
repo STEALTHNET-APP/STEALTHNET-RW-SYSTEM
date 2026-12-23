@@ -12,7 +12,7 @@ export type GiftOffer = {
   periods: PeriodOffer[];
 };
 
-export type GiftOffers = { offers: GiftOffer[]; code_days: number; separate_redeem?: boolean; featured?: Term | null };
+export type GiftOffers = { offers: GiftOffer[]; code_days: number; separate_redeem?: boolean; promo?: boolean; featured?: Term | null };
 
 export type GiftStatus = 'active' | 'redeemed' | 'expired' | 'canceled';
 
@@ -29,6 +29,7 @@ export type MyGift = {
   links: { bot: string | null; cabinet: string | null };
   refund?: Money;
   withdrawn?: boolean;
+  others_only?: boolean;
 };
 
 export type GiftCanceled = { amount: Money | null; pending: boolean };
@@ -82,8 +83,8 @@ export function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-export function giftItem(tariffId: number, periodId: number) {
-  return { module: 'gifts', kind: 'gift', payload: { tariff_id: tariffId, period_id: periodId } };
+export function giftItem(tariffId: number, periodId: number, promo: string | null = null) {
+  return { module: 'gifts', kind: 'gift', payload: { tariff_id: tariffId, period_id: periodId }, ...(promo ? { promo_code: promo } : {}) };
 }
 
 export function term(days: number): string {

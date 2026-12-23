@@ -39,12 +39,13 @@ fn home_button(c: &BotContent) -> Option<crate::telegram::Button> {
     ui::back(c, format!("x:{}", gifts::BOT_ENTRY))
 }
 
-fn item(request: GiftRequest) -> ItemRequest {
+fn item(request: GiftRequest, promo_code: Option<String>) -> ItemRequest {
     ItemRequest {
         module: ModuleId::Gifts,
         kind: ITEM_GIFT.into(),
         payload: request.payload(),
         subscription_id: None,
+        promo_code,
     }
 }
 
@@ -196,6 +197,10 @@ fn gift_terms(offer: &GiftOffer) -> Vec<(String, &PeriodOffer)> {
         .collect()
 }
 
+pub(crate) fn picked(rest: &str) -> Option<GiftRequest> {
+    parse_pick(rest).map(|(request, _)| request)
+}
+
 fn parse_pick(rest: &str) -> Option<(GiftRequest, &str)> {
     let mut parts = rest.splitn(3, ':');
     let tariff = parts.next().and_then(id_arg)?;
@@ -232,7 +237,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result
 }
 
 async fn quote(
-    turn: &Turn<'_>,
+    turn: &mut Turn<'_>,
     client: &Client,
     request: GiftRequest,
     offer: Option<&GiftOffer>,
@@ -240,12 +245,27 @@ async fn quote(
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
     let c = &*content;
-    let view = match services
-        .checkout()
-        .asks_phone()
-        .quote_item_in(client.id, &item(request), Some(ClientChannel::Bot))
-        .await
-    {
+    let checkout = &services.checkout().asks_phone();
+    let ask = |code| async move {
+        checkout
+            .quote_item_in(client.id, &item(request, code), Some(ClientChannel::Bot))
+            .await
+    };
+    let code = turn.session.gift_promo.clone();
+    let mut removed = None;
+    let view = match ask(code.clone()).await {
+        Err(err) if code.is_some() => {
+            removed = Some(ui::text(
+                c,
+                "buy.promo_removed",
+                &[("error", Text(&text::user_error(&err)))],
+            ));
+            turn.session.gift_promo = None;
+            ask(None).await
+        }
+        view => view,
+    };
+    let view = match view {
         Ok(view) => view,
         Err(err) => return Ok(Screen::notice(text::user_error(&err)).section(Section::Gifts)),
     };
@@ -283,16 +303,27 @@ async fn quote(
             lines.blank();
         }
     }
-    lines.add(ui::text(
-        c,
-        "gift.quote",
-        &[
-            ("label", Text(&label)),
-            ("traffic", Text(&traffic)),
-            ("total", Text(&text::money_exact(quote.total))),
-            ("stars", Html(&stars)),
-        ],
-    ));
+    let coded = turn.session.gift_promo.is_some();
+    let priced = coded
+        .then(|| crate::gift_promo::quote_text(c, quote, &traffic, &stars))
+        .flatten();
+    lines.add(priced.unwrap_or_else(|| {
+        ui::text(
+            c,
+            "gift.quote",
+            &[
+                ("label", Text(&label)),
+                ("traffic", Text(&traffic)),
+                ("total", Text(&text::money_exact(quote.total))),
+                ("stars", Html(&stars)),
+            ],
+        )
+    }));
+    crate::gift_promo::notes(c, &view, &mut lines);
+    if let Some(removed) = removed {
+        lines.add(removed);
+    }
+    let pay = if coded { crate::gift_promo::PAY } else { "gy" };
     let mut keyboard = Keyboard::new();
     for method in &view.methods {
         match (&method.unavailable, method.amount) {
@@ -305,7 +336,7 @@ async fn quote(
                         ("amount", Text(&text::amount(amount))),
                     ],
                     format!(
-                        "gy:{}:{}:{}",
+                        "{pay}:{}:{}:{}",
                         request.tariff_id,
                         request.period_id,
                         crate::buy::pay_target(method.provider, method.method.as_deref())
@@ -328,6 +359,8 @@ async fn quote(
     if view.methods.iter().all(|m| m.unavailable.is_some()) {
         lines.add(ui::text(c, "buy.no_methods", &[]));
     }
+    let pick = format!("{}:{}", request.tariff_id, request.period_id);
+    keyboard = keyboard.push(crate::gift_promo::button(turn, c, &pick).await?);
     let back = match single {
         Some(_) => "gb".to_string(),
         None => format!("gt:{}", request.tariff_id),
@@ -337,10 +370,19 @@ async fn quote(
         .section(Section::Gifts))
 }
 
-pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Screen, BotError> {
+pub async fn pay(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    rest: &str,
+    coded: bool,
+) -> Result<Screen, BotError> {
     let Some((request, target)) = parse_pick(rest) else {
         return tariffs(turn, client).await;
     };
+    let code = turn.session.gift_promo.clone().filter(|_| coded);
+    if coded && code.is_none() {
+        return summary(turn, client, rest).await;
+    }
     let (provider, method) = crate::buy::split_target(target);
     if !provider.is_empty() {
         let back = crate::buy::back_from(turn, target);
@@ -363,7 +405,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
         .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {
-                item: item(request),
+                item: item(request, code),
                 provider: provider.to_string(),
                 method: method.map(str::to_string),
                 channel: Channel::Bot,
@@ -375,6 +417,9 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, rest: &str) -> Result<Scr
         Ok(pair) => pair,
         Err(err) => return Ok(Screen::notice(text::user_error(&err))),
     };
+    if coded {
+        turn.session.gift_promo_spent();
+    }
     let mut details = crate::payment::Details::new(amount);
     let what = what(&services, request, &mut details).await;
     if let CheckoutResult::Redirect { payment_id, .. } = &result

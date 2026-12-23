@@ -123,6 +123,8 @@ async fn итог_в_рублях_с_промокодом_равен_счёту_
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
+            scope: Default::default(),
+            others_only: false,
         },
         None,
     )

@@ -3,6 +3,7 @@ use super::{
     ListFilter, MyGift, RedeemPreview, Redeemed, SettingsUpdate, SettingsView,
 };
 use crate::catalog::installation_currency;
+use crate::catalog::promo::gifts_accept_codes;
 use crate::catalog::web::{Admin, Customer, WebError, drop_fields, json_value};
 use crate::context::{GrantTarget, ModuleContext};
 use axum::extract::{Path, Query, State};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::ids::{ClientId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::landing::Term;
+use sn_domain::module::ModuleId;
 use sn_domain::money::Amount;
 use sn_domain::paging::{Page, PageRequest};
 use uuid::Uuid;
@@ -132,6 +134,8 @@ struct OffersView {
     code_days: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     separate_redeem: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    promo: bool,
     featured: Option<Term>,
 }
 
@@ -147,6 +151,8 @@ async fn offers(
         offers: super::offers(&mut conn, currency, ctx.core.now(), core.remna_offset()).await?,
         code_days: settings.code_days,
         separate_redeem: settings.separate_redeem,
+        promo: ctx.core.module_enabled(ModuleId::Promo)
+            && gifts_accept_codes(&mut conn, ctx.core.now()).await?,
         featured: core.landing.featured(),
     }))
 }
@@ -172,6 +178,8 @@ struct OwnGift {
     refund: Option<Amount>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     withdrawn: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    others_only: bool,
 }
 
 impl From<MyGift> for OwnGift {
@@ -199,6 +207,7 @@ impl From<MyGift> for OwnGift {
             term,
             links,
             refund,
+            others_only: gift.others_only,
             withdrawn: gift.status == GiftStatus::Canceled && !gift.returned,
         }
     }

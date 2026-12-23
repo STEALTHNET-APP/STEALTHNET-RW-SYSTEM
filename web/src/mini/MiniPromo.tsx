@@ -6,7 +6,7 @@ import { t } from '../lib/i18n';
 import { clientMoney } from '../cabinet/clientMoney';
 import { renewListPath } from '../cabinet/buyAsk';
 import type { SubscriptionView } from '../cabinet/model';
-import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoTargets, startPromo, waitPromoSub, type PromoFound } from '../cabinet/promo';
+import { activatePromo, checkPromo, discountTitle, handedCode, promoFailText, promoFor, promoTargets, startPromo, waitPromoSub, type PromoFound } from '../cabinet/promo';
 import { liveSubs, remember, subLabel, subName, subState } from '../cabinet/subs';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { openExternal } from './telegram';
@@ -80,7 +80,7 @@ export function MiniPromo() {
     setBusy(true);
     setError(null);
     try {
-      const found = await checkPromo(code);
+      const found = await checkPromo(code, null, true);
       if (found.type !== 'days') {
         setStep({ kind: 'discount', found });
         return;
@@ -210,13 +210,21 @@ export function MiniPromo() {
     }
     if (step.kind === 'discount') {
       const renews = promoTargets(subs).length > 0;
+      const fits = promoFor(step.found);
       return (
         <div className="mn-card mn-pad" role="status">
           <strong>{discountTitle(step.found, money)}</strong>
-          <span className="mn-ink2">{t('Скидка применится при оплате.')}</span>
-          <button type="button" className="mn-main sm press" onClick={() => navigate(renews ? renewListPath('/app/plans', me) : '/app/plans', { state: { promo: step.found.code } })}>
-            {renews ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
-          </button>
+          <span className="mn-ink2">{fits.own ? t('Скидка применится при оплате.') : t('Он действует только на подписку в подарок.')}</span>
+          {fits.own ? (
+            <button type="button" className="mn-main sm press" onClick={() => navigate(renews ? renewListPath('/app/plans', me) : '/app/plans', { state: { promo: step.found.code } })}>
+              {renews ? t('Продлить со скидкой') : t('Выбрать тариф со скидкой')}
+            </button>
+          ) : null}
+          {fits.gift ? (
+            <button type="button" className={fits.own ? 'mn-btn2 press' : 'mn-main sm press'} onClick={() => navigate('/app/gifts', { state: { promo: step.found.code } })}>
+              {t('Подарить со скидкой')}
+            </button>
+          ) : null}
           <button type="button" className="mn-link press" onClick={openForm}>
             {t('Другой промокод')}
           </button>

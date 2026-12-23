@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 pub const COLUMNS: &str = "g.id, g.public_id, g.code, g.order_id, g.giver_id, g.tariff_id, g.period_id, \
     g.days, g.tariff_name, g.status, g.expires_at, g.redeemed_by, g.redeemed_at, g.grant_order_id, \
-    g.canceled_at, g.created_at, \
+    g.canceled_at, g.created_at, g.others_only, \
     (SELECT COALESCE(p.traffic_limit_bytes, t.traffic_limit_bytes, 0) \
        FROM tariff_periods p JOIN tariffs t ON t.id = p.tariff_id \
       WHERE p.id = g.period_id AND p.tariff_id = g.tariff_id) AS package_bytes, \
@@ -35,6 +35,7 @@ pub struct GiftRow {
     canceled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     returned: bool,
+    others_only: bool,
 }
 
 impl GiftRow {
@@ -72,6 +73,7 @@ impl GiftRow {
             canceled_at: self.canceled_at,
             created_at: self.created_at,
             returned: self.returned,
+            others_only: self.others_only,
         })
     }
 }
@@ -85,12 +87,13 @@ pub struct NewGift<'a> {
     pub days: u32,
     pub tariff_name: &'a str,
     pub expires_at: Option<DateTime<Utc>>,
+    pub others_only: bool,
 }
 
 pub async fn insert(db: &mut impl Db, gift: &NewGift<'_>) -> StoreResult<Option<i64>> {
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO gifts (code, order_id, giver_id, tariff_id, period_id, days, tariff_name, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (order_id) DO NOTHING RETURNING id",
+        "INSERT INTO gifts (code, order_id, giver_id, tariff_id, period_id, days, tariff_name, expires_at, others_only) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (order_id) DO NOTHING RETURNING id",
     )
     .bind(gift.code)
     .bind(gift.order_id.0)
@@ -100,6 +103,7 @@ pub async fn insert(db: &mut impl Db, gift: &NewGift<'_>) -> StoreResult<Option<
     .bind(i32::try_from(gift.days).unwrap_or(i32::MAX))
     .bind(gift.tariff_name)
     .bind(gift.expires_at)
+    .bind(gift.others_only)
     .fetch_optional(db.conn())
     .await?;
     Ok(id)

@@ -81,8 +81,7 @@ pub async fn promo_entered(
         &ctx,
         client.id,
         raw,
-        Purpose::Check {
-            tariff: None,
+        Purpose::Enter {
             currency: services.settings().currency,
         },
     )
@@ -106,6 +105,9 @@ pub async fn promo_entered(
         Err(PromoError::Grant(refusal)) => return Ok(Screen::notice(refusal.message)),
         Err(PromoError::Module(err)) => return Ok(Screen::notice(module_error(err))),
     };
+    if code.scope.for_gifts() {
+        return Ok(crate::gift_promo::saved(turn, code));
+    }
     if code.is_discount() {
         let label = code.shown_label();
         turn.session.promo = Some(code.code);
@@ -1031,6 +1033,7 @@ impl Addon {
             kind: kind.into(),
             payload,
             subscription_id: Some(subscription_id),
+            promo_code: None,
         }
     }
 

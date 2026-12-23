@@ -57,6 +57,7 @@ fn devices_item(subscription: &Subscription, count: u32) -> ItemRequest {
         }
         .payload(),
         subscription_id: Some(subscription.id),
+        promo_code: None,
     }
 }
 
@@ -323,6 +324,8 @@ async fn промокод_считается_от_суммы_после_скид
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
+            scope: Default::default(),
+            others_only: false,
         },
         None,
     )

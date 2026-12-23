@@ -139,6 +139,7 @@ export type OrderBrief = {
   extra_devices: number;
   total: Money;
   traffic_limit_bytes?: number | null;
+  promo?: { code: string; discount: Money; full: Money; stars?: { discount: number; full: number } };
 };
 
 export type ReferralCredit = {

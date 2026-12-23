@@ -17,12 +17,12 @@ use sn_domain::ids::{
 };
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
-use sn_domain::money::{Amount, Currency, Money};
+use sn_domain::money::{Amount, Currency, Money, Stars};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{Payment, PaymentStatus, ProviderId};
 use sn_domain::plan::{CurrentTariff, PlanKind, classify};
-use sn_domain::pricing::{Quote, QuoteLine, QuoteLineKind};
+use sn_domain::pricing::{AdjustmentSource, Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
 use sn_domain::support::{TicketFilter, TicketStatus};
 use sn_domain::tariff::{DevicePolicy, Tariff, TariffSnapshot, months_for_days};
@@ -81,6 +81,23 @@ pub struct OrderBrief {
     pub total: Money,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub traffic_limit_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promo: Option<PromoBrief>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromoBrief {
+    pub code: String,
+    pub discount: Money,
+    pub full: Money,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stars: Option<PromoStars>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PromoStars {
+    pub discount: Stars,
+    pub full: Stars,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -390,7 +407,31 @@ pub(crate) fn order_brief(order: &Order, tariffs: &HashMap<TariffId, String>) ->
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.traffic.limit_bytes),
+        promo: promo_brief(&order.quote),
     }
+}
+
+fn promo_brief(quote: &Quote) -> Option<PromoBrief> {
+    quote.lines.iter().find_map(|line| match &line.kind {
+        QuoteLineKind::Adjustment {
+            source: AdjustmentSource::Promo { code, .. },
+        } => {
+            let discount = line.amount.minor.abs();
+            Some(PromoBrief {
+                code: code.clone(),
+                discount: Money::new(discount, quote.currency),
+                full: Money::new(quote.total.minor.saturating_add(discount), quote.currency),
+                stars: line.stars.zip(quote.stars).map(|(cut, stars)| {
+                    let cut = cut.0.abs();
+                    PromoStars {
+                        discount: Stars(cut),
+                        full: Stars(stars.total.0.saturating_add(cut)),
+                    }
+                }),
+            })
+        }
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -58,6 +58,7 @@ async fn bought(kit: &Kit, giver: ClientId, tariff: &Tariff, provider: &str) -> 
                     }
                     .payload(),
                     subscription_id: None,
+                    promo_code: None,
                 },
                 provider: provider.into(),
                 method: None,
