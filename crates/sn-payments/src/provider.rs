@@ -9,6 +9,7 @@ use sn_domain::money::{Amount, Currency, Money};
 use sn_domain::payment::NoticeKind;
 use sn_domain::plan::Cycle;
 use sn_domain::settings::{SettingField, missing_required};
+use std::collections::HashSet;
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -851,6 +852,23 @@ pub trait PaymentProvider: Send + Sync + 'static {
         _external_id: &str,
     ) -> PaymentResult<Option<WebhookOutcome>> {
         Ok(None)
+    }
+
+    fn amount_key(&self, _external_id: &str) -> Option<String> {
+        None
+    }
+
+    fn with_free_amount(&self, invoice: Invoice, _taken: &HashSet<String>) -> Invoice {
+        invoice
+    }
+
+    async fn fetch_transfer(
+        &self,
+        config: &ProviderConfig,
+        external_id: &str,
+        _claimed: &HashSet<String>,
+    ) -> PaymentResult<Option<WebhookOutcome>> {
+        self.fetch_status(config, external_id).await
     }
 
     async fn cancel_invoice(

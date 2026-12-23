@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use sn_domain::money::Currency;
 use sn_store::{Db, StoreResult};
 
-pub const CRYPTO_PROVIDERS: [&str; 4] = ["cryptopay", "heleket", "cryptomus", "gram"];
+pub const CRYPTO_PROVIDERS: [&str; 5] = ["cryptopay", "heleket", "cryptomus", "gram", "nano"];
 pub const CRYPTO_METHODS: [&str; 5] = ["crypto", "usdt", "ton", "btc", "trc20"];
 
 pub fn crypto_cond(a: &str) -> String {

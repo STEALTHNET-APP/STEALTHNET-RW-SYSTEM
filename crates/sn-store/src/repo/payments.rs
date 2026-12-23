@@ -12,7 +12,7 @@ use sn_domain::payment::{
 };
 use sn_domain::pricing::BonusTerms;
 use sqlx::PgConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +372,8 @@ const CHAIN_WATCHED: &str = "provider_txid IS NOT NULL AND (status = 'pending' \
      OR failure_reason = 'счёт отменён вручную в админке' \
      OR failure_reason = 'счёт отменён клиентом') AND expires_at > $2))";
 
+const AMOUNT_REST_DAYS: i32 = 30;
+
 pub const TXID_CONSTRAINT: &str = "payments_provider_txid_key";
 
 impl TryFrom<PaymentRow> for Payment {
@@ -533,6 +535,62 @@ impl<'c> PaymentsRepo<'c> {
         .execute(&mut *self.conn)
         .await?;
         Ok(())
+    }
+
+    pub async fn amounts_taken(
+        &mut self,
+        provider: &str,
+        except: PaymentId,
+    ) -> StoreResult<HashSet<String>> {
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT provider_payload->>'amount_key' FROM payments \
+             WHERE provider = $1 AND id <> $2 AND provider_txid IS NOT NULL \
+             AND provider_payload ? 'amount_key' AND created_at > now() - make_interval(days => $3)",
+        )
+        .bind(provider)
+        .bind(except.0)
+        .bind(AMOUNT_REST_DAYS)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(keys.into_iter().collect())
+    }
+
+    pub async fn transfers_claimed(
+        &mut self,
+        provider: &str,
+        amount_key: &str,
+        except: PaymentId,
+    ) -> StoreResult<HashSet<String>> {
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT provider_payload->>'transfer' FROM payments \
+             WHERE provider = $1 AND id <> $2 AND provider_txid IS NOT NULL \
+             AND provider_payload ? 'transfer' AND provider_payload->>'amount_key' = $3",
+        )
+        .bind(provider)
+        .bind(except.0)
+        .bind(amount_key)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(keys.into_iter().collect())
+    }
+
+    pub async fn claim_transfer(
+        &mut self,
+        provider: &str,
+        id: PaymentId,
+        transfer: &str,
+    ) -> StoreResult<bool> {
+        let done = sqlx::query(
+            "UPDATE payments SET provider_payload = provider_payload || jsonb_build_object('transfer', $3::text) \
+             WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.provider = $1 AND p.id <> $2 \
+             AND p.provider_txid IS NOT NULL AND p.provider_payload->>'transfer' = $3)",
+        )
+        .bind(provider)
+        .bind(id.0)
+        .bind(transfer)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     pub async fn transition(

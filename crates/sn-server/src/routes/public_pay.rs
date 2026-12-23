@@ -9,7 +9,7 @@ use sn_domain::ids::PaymentId;
 use sn_domain::money::Amount;
 use sn_domain::payment::{Payment, PaymentStatus, providers};
 use sn_domain::settings::keys;
-use sn_payments::providers::GramInvoice;
+use sn_payments::providers::{GramInvoice, NanoInvoice};
 use sn_services::ServiceError;
 use sn_store::Db;
 use std::collections::HashMap;
@@ -62,6 +62,14 @@ struct GramDetails {
 }
 
 #[derive(Debug, Serialize)]
+struct XnoDetails {
+    amount: String,
+    raw: String,
+    address: String,
+    nano_link: String,
+}
+
+#[derive(Debug, Serialize)]
 struct Back {
     bot: Option<String>,
     cabinet: Option<String>,
@@ -73,7 +81,10 @@ struct PayView {
     provider: &'static str,
     amount: Amount,
     expires_at: Option<DateTime<Utc>>,
-    gram: GramDetails,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gram: Option<GramDetails>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xno: Option<XnoDetails>,
     back: Back,
     locale: sn_domain::client::Locale,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,11 +139,11 @@ async fn look(state: &AppState, payment: &Payment) -> Checked {
         Ok(Ok(sn_services::inbox::PollResult::Settled)) => Checked::Found,
         Ok(Ok(_)) => Checked::NotFound,
         Ok(Err(err)) => {
-            tracing::debug!(payment = %payment.id, error = %err, "оплата GRAM не проверена");
+            tracing::debug!(payment = %payment.id, error = %err, "оплата в блокчейне не проверена");
             Checked::Failed
         }
         Err(_) => {
-            tracing::debug!(payment = %payment.id, "проверка оплаты GRAM не уложилась во время");
+            tracing::debug!(payment = %payment.id, "проверка оплаты в блокчейне не уложилась во время");
             Checked::Failed
         }
     }
@@ -167,11 +178,35 @@ async fn check(
 
 async fn view(state: &AppState, payment: Uuid, asked: bool) -> ApiResult<PayView> {
     let mut found = load(state, payment).await?;
-    if found.provider.as_str() != providers::GRAM {
-        return Err(ApiError::not_found());
-    }
-    let Some(invoice) = found.provider_txid.as_deref().and_then(GramInvoice::parse) else {
-        return Err(ApiError::not_found());
+    let txid = found.provider_txid.as_deref();
+    let (provider, gram, xno) = match found.provider.as_str() {
+        providers::GRAM => {
+            let Some(invoice) = txid.and_then(GramInvoice::parse) else {
+                return Err(ApiError::not_found());
+            };
+            let details = GramDetails {
+                amount: invoice.grams(),
+                nano: invoice.nano.to_string(),
+                ton_link: invoice.ton_link(),
+                tonkeeper_link: invoice.tonkeeper_link(),
+                address: invoice.address,
+                comment: invoice.comment,
+            };
+            (providers::GRAM, Some(details), None)
+        }
+        providers::NANO => {
+            let Some(invoice) = txid.and_then(NanoInvoice::parse) else {
+                return Err(ApiError::not_found());
+            };
+            let details = XnoDetails {
+                amount: invoice.xno(),
+                raw: invoice.raw.to_string(),
+                nano_link: invoice.link(),
+                address: invoice.address,
+            };
+            (providers::NANO, None, Some(details))
+        }
+        _ => return Err(ApiError::not_found()),
     };
     let now = state.services.now();
     let open = matches!(state_of(&found, now), PayState::Pending | PayState::Expired);
@@ -221,17 +256,11 @@ async fn view(state: &AppState, payment: Uuid, asked: bool) -> ApiResult<PayView
     };
     Ok(PayView {
         status: state_of(&found, state.services.now()),
-        provider: providers::GRAM,
+        provider,
         amount: found.amount,
         expires_at: found.expires_at,
-        gram: GramDetails {
-            amount: invoice.grams(),
-            nano: invoice.nano.to_string(),
-            ton_link: invoice.ton_link(),
-            tonkeeper_link: invoice.tonkeeper_link(),
-            address: invoice.address,
-            comment: invoice.comment,
-        },
+        gram,
+        xno,
         back: Back { bot, cabinet },
         locale,
         checked,

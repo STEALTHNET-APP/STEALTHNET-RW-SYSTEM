@@ -82,6 +82,7 @@ pub enum LockSpace {
     AppFree = 17,
     GuestPurchase = 19,
     Alerts = 20,
+    Transfers = 23,
 }
 
 impl LockSpace {

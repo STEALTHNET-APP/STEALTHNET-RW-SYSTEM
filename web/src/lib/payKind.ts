@@ -30,6 +30,7 @@ const METHODS: Record<string, PayKind> = {
 const PROVIDERS: Record<string, PayKind> = {
   cryptopay: 'crypto',
   gram: 'crypto',
+  nano: 'crypto',
   heleket: 'crypto',
   cryptomus: 'crypto',
   hotpay: 'crypto',

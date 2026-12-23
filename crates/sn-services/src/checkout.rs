@@ -35,7 +35,7 @@ use sn_modules::{
     ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin, client_discount,
 };
 use sn_payments::{
-    CheckoutMethod, ClientRef, InvoiceRequest, IssuedInvoice, MethodsContext, PayerPhone,
+    CheckoutMethod, ClientRef, Invoice, InvoiceRequest, IssuedInvoice, MethodsContext, PayerPhone,
     PaymentError, PaymentProvider, ProviderKind, ProviderRegistry, Unavailable,
 };
 use sn_store::{Db, InvoiceUpdate, LockSpace, StatusChange, StoreError, Tx, audit_entity};
@@ -55,6 +55,8 @@ mod gram_tests;
 mod limit_tests;
 #[cfg(test)]
 mod method_tests;
+#[cfg(test)]
+mod nano_tests;
 #[cfg(test)]
 mod order_channel_tests;
 #[cfg(test)]
@@ -2495,18 +2497,8 @@ impl<'a> Checkout<'a> {
                         recurring,
                     )
                 });
+                let invoice = self.attach(provider.as_ref(), payment.id, invoice).await?;
                 let mut conn = self.services.store().conn().await?;
-                conn.payments()
-                    .attach_invoice(
-                        payment.id,
-                        &InvoiceUpdate {
-                            pay_url: Some(invoice.pay_url.clone()),
-                            provider_txid: invoice.external_id.clone(),
-                            expires_at: invoice.expires_at,
-                            payload: invoice.payload.clone(),
-                        },
-                    )
-                    .await?;
                 crate::renewals::note_invoice(
                     &mut conn,
                     provider.id(),
@@ -2558,6 +2550,37 @@ impl<'a> Checkout<'a> {
                 Err(err.into())
             }
         }
+    }
+
+    async fn attach(
+        &self,
+        provider: &dyn PaymentProvider,
+        payment: PaymentId,
+        mut invoice: Invoice,
+    ) -> ServiceResult<Invoice> {
+        let mut tx = self.services.store().begin().await?;
+        let by_amount = invoice
+            .external_id
+            .as_deref()
+            .is_some_and(|id| provider.amount_key(id).is_some());
+        if by_amount {
+            tx.lock(LockSpace::Transfers, 0).await?;
+            let taken = tx.payments().amounts_taken(provider.id(), payment).await?;
+            invoice = provider.with_free_amount(invoice, &taken);
+        }
+        tx.payments()
+            .attach_invoice(
+                payment,
+                &InvoiceUpdate {
+                    pay_url: Some(invoice.pay_url.clone()),
+                    provider_txid: invoice.external_id.clone(),
+                    expires_at: invoice.expires_at,
+                    payload: invoice.payload.clone(),
+                },
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(invoice)
     }
 
     async fn finish_replaced(&self, created: &Order, replaced: &[OrderId]) {

@@ -1,19 +1,26 @@
 use super::*;
-use sn_payments::providers::{Balance, Gram, GramInvoice};
-use wiremock::matchers::{method, path};
+use sn_payments::PaymentProvider;
+use sn_payments::providers::{Balance, Gram, GramInvoice, Nano, NanoInvoice};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const WALLET: &str = "UQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqEBI";
 
 pub(super) async fn gram_http(chain: &MockServer) -> Option<Http> {
+    chain_http(Arc::new(Gram::with_endpoints(
+        chain.uri(),
+        chain.uri(),
+        chain.uri(),
+    )))
+    .await
+}
+
+async fn chain_http(provider: Arc<dyn PaymentProvider>) -> Option<Http> {
     let db = test_store().await?;
     let clock = Arc::new(FixedClock::new(start()));
     let services = Services::new(ServiceDeps {
         store: db.store.clone(),
-        payments: Arc::new(ProviderRegistry::new(vec![
-            Arc::new(Gram::with_endpoints(chain.uri(), chain.uri(), chain.uri())),
-            Arc::new(Balance),
-        ])),
+        payments: Arc::new(ProviderRegistry::new(vec![provider, Arc::new(Balance)])),
         modules: Arc::new(ModuleRegistry::catalog_only()),
         secrets: Some(SecretBox::from_base64(&SecretBox::generate_key_base64()).unwrap()),
         clock: clock.clone(),
@@ -158,6 +165,7 @@ async fn страница_оплаты_gram_показывает_счёт_и_и�
     assert_eq!(body["back"]["cabinet"], "https://panel.example.com/cabinet");
     assert_eq!(body["locale"], "ru");
     assert!(body.get("client").is_none());
+    assert!(body.get("xno").is_none());
     let (status, _, again) = h.send(Method::GET, &url, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(again["status"], "pending");
@@ -328,5 +336,69 @@ async fn кнопка_я_оплатил_проверяет_сразу_и_нах�
     assert_eq!(status, StatusCode::OK, "{found}");
     assert_eq!(found["checked"], "found");
     assert_eq!(found["status"], "paid");
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn страница_оплаты_nano_показывает_точную_сумму_и_итог() {
+    const NANO_WALLET: &str = "nano_15goxwrqoqyasbq5kyfiuot9ttcp8khjgn7u9am5xcexcdpzwqrpfbr3ud6c";
+    const SEND: &str = "A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1";
+    let chain = MockServer::start().await;
+    let Some(h) = chain_http(Arc::new(Nano::with_endpoints(chain.uri(), chain.uri()))).await else {
+        return;
+    };
+    let tariff = h.tariff().await;
+    let client = h.client(5_093_118_425).await;
+    let (payment, _) = gram_payment(&h, client, &tariff, "SN-ABCDEFGH").await;
+    let invoice = NanoInvoice {
+        raw: 27_960_041_000_000_000_000_000_000_000_000,
+        address: NANO_WALLET.into(),
+        created: start().timestamp(),
+        amount: payment.amount,
+    };
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query("UPDATE payments SET provider = 'nano', provider_txid = $2 WHERE id = $1")
+            .bind(payment.id.0)
+            .bind(invoice.external_id())
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    for (action, body) in [
+        (
+            "receivable",
+            json!({"blocks": {SEND: {"amount": invoice.raw.to_string(), "source": NANO_WALLET}}}),
+        ),
+        ("account_history", json!({"history": ""})),
+        (
+            "blocks_info",
+            json!({"blocks": {SEND: {
+                "amount": invoice.raw.to_string(),
+                "local_timestamp": invoice.created.to_string(),
+                "confirmed": "true",
+                "subtype": "send",
+                "contents": {"type": "state", "link_as_account": NANO_WALLET}
+            }}}),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"action": action})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&chain)
+            .await;
+    }
+    let url = format!("/api/public/pay/{}", payment.public_id);
+    let (status, _, body) = h.send(Method::GET, &url, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"], "nano");
+    assert!(body.get("gram").is_none());
+    assert_eq!(body["xno"]["amount"], "27.960041");
+    assert_eq!(body["xno"]["address"], NANO_WALLET);
+    assert_eq!(
+        body["xno"]["nano_link"],
+        format!("nano:{NANO_WALLET}?amount={}", invoice.raw)
+    );
+    assert_eq!(body["status"], "paid");
     h.db.cleanup().await;
 }

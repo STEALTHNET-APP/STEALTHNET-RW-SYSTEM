@@ -28,7 +28,7 @@ test('без отдельного способа значок берётся п�
   assert.equal(kind('payhot', null, 'USD'), 'card');
   assert.equal(kind('cispay', null, 'USD'), 'crypto');
   assert.equal(kind('cispay'), 'card');
-  for (const provider of ['cryptopay', 'heleket', 'cryptomus', 'hotpay', 'gram']) {
+  for (const provider of ['cryptopay', 'heleket', 'cryptomus', 'hotpay', 'gram', 'nano']) {
     assert.equal(kind(provider), 'crypto');
   }
   for (const method of ['page', 'usdt_trc20', 'btc', 'ton', 'ltc']) {

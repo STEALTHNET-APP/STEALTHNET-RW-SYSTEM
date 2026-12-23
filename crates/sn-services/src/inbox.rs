@@ -26,7 +26,7 @@ use sn_payments::{
     WebhookReply, WebhookRequest,
 };
 use sn_store::{
-    ActorKind, AuditEntry, Db, InboxOutcome, NewInboundWebhook, NewPaymentNotice,
+    ActorKind, AuditEntry, Db, InboxOutcome, LockSpace, NewInboundWebhook, NewPaymentNotice,
     NewProviderRefund, NewRefund, ProviderRefund, ProviderRefundStatus, RepeatAction, StatusChange,
     StoreError, Tx, audit_entity,
 };
@@ -1784,6 +1784,20 @@ impl<'a> PaymentInbox<'a> {
                 },
             ));
         }
+        if !payment.status.is_paid_like() && self.by_amount(provider, outcome) {
+            tx.lock(LockSpace::Transfers, 0).await?;
+            let claimed = tx
+                .payments()
+                .claim_transfer(provider, payment.id, &outcome.event_key)
+                .await?;
+            if !claimed {
+                tracing::warn!(payment = %payment.id, transfer = %outcome.event_key, "перевод уже засчитан другому счёту");
+                return Err(ServiceError::rejected(
+                    "payment.transfer_used",
+                    "этот перевод уже засчитан другому счёту",
+                ));
+            }
+        }
         let result = self
             .settle_paid(
                 &mut tx,
@@ -1817,6 +1831,15 @@ impl<'a> PaymentInbox<'a> {
         }
         tx.commit().await?;
         Ok(result)
+    }
+
+    fn by_amount(&self, provider: &str, outcome: &WebhookOutcome) -> bool {
+        self.services.payments().get(provider).is_some_and(|found| {
+            outcome
+                .provider_txid
+                .as_deref()
+                .is_some_and(|txid| found.amount_key(txid).is_some())
+        })
     }
 
     async fn repeat_confirmed(
@@ -3635,19 +3658,21 @@ impl<'a> PaymentInbox<'a> {
     pub async fn watch_chain(&self, now: DateTime<Utc>) -> ServiceResult<ChainWatchReport> {
         let providers = self.chain_providers();
         let mut report = ChainWatchReport::default();
-        if providers.is_empty() {
-            return Ok(report);
-        }
-        let payments = {
+        let mut payments = Vec::new();
+        {
             let mut conn = self.services.store().conn().await?;
-            conn.payments()
-                .chain_watch(
-                    &providers,
-                    now - Duration::hours(CHAIN_LATE_HOURS),
-                    CHAIN_WATCH_LIMIT,
-                )
-                .await?
-        };
+            for provider in providers {
+                payments.extend(
+                    conn.payments()
+                        .chain_watch(
+                            &[provider],
+                            now - Duration::hours(CHAIN_LATE_HOURS),
+                            CHAIN_WATCH_LIMIT,
+                        )
+                        .await?,
+                );
+            }
+        }
         for payment in payments {
             let Some(txid) = payment.provider_txid.as_deref() else {
                 continue;
@@ -3750,7 +3775,19 @@ impl<'a> PaymentInbox<'a> {
         } else {
             provider_txid.to_string()
         };
-        let outcome = match provider.fetch_status(&config, &external).await {
+        let fetched = match provider.amount_key(&external) {
+            Some(key) => {
+                let claimed = {
+                    let mut conn = self.services.store().conn().await?;
+                    conn.payments()
+                        .transfers_claimed(provider.id(), &key, payment.id)
+                        .await?
+                };
+                provider.fetch_transfer(&config, &external, &claimed).await
+            }
+            None => provider.fetch_status(&config, &external).await,
+        };
+        let outcome = match fetched {
             Ok(Some(outcome)) => outcome,
             Ok(None)
             | Err(PaymentError::NotImplemented(_))

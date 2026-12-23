@@ -27,6 +27,7 @@ pub mod providers {
     pub const CLOUDPAYMENTS: &str = "cloudpayments";
     pub const OVERPAY: &str = "overpay";
     pub const GRAM: &str = "gram";
+    pub const NANO: &str = "nano";
     pub const ROLLYPAY: &str = "rollypay";
     pub const CRYPTOMUS: &str = "cryptomus";
     pub const MULENPAY: &str = "mulenpay";

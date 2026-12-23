@@ -64,6 +64,7 @@ pub fn text(russian: &str) -> Option<&'static str> {
         "ЮMoney" => "YooMoney",
         "каждый день" => "every day",
         "каждый месяц" => "every month",
+        "криптовалюта Nano" => "Nano crypto",
         "криптовалюта TON" => "TON crypto",
         "раз в 180 дней" => "every 180 days",
         "раз в 90 дней" => "every 90 days",
