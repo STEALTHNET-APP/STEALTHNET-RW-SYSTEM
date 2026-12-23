@@ -206,6 +206,8 @@ pub struct RenewalRef {
     pub series: String,
     pub txid: String,
     #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
     pub charged_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub next_charge_at: Option<DateTime<Utc>>,
@@ -265,6 +267,8 @@ pub enum RenewalEvent {
     },
     Activated {
         series: String,
+        #[serde(default)]
+        alias: Option<String>,
     },
     PastDue {
         series: String,
@@ -408,6 +412,8 @@ pub struct RenewalCharge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenewalState {
     pub status: RenewalStatus,
+    #[serde(default)]
+    pub alias: Option<String>,
     pub paid_until: Option<DateTime<Utc>>,
     pub cancelled_at: Option<DateTime<Utc>>,
     pub charges: Vec<RenewalCharge>,
@@ -759,6 +765,10 @@ pub trait PaymentProvider: Send + Sync + 'static {
 
     fn first_charge_is_renewal(&self) -> bool {
         false
+    }
+
+    fn renewal_opt_in(&self) -> Option<&'static str> {
+        None
     }
 
     fn method_ready(&self, _config: &ProviderConfig, _method: Option<&str>) -> bool {

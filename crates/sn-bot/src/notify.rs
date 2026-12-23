@@ -71,6 +71,7 @@ pub mod templates {
     pub const SUBSCRIPTION_GRACE_ENDING: &str = sn_services::grace::TEMPLATE_ENDING;
     pub const SUBSCRIPTION_GRACE_EXHAUSTED: &str = sn_services::grace::TEMPLATE_EXHAUSTED;
     pub const RENEWAL_CANCELLED: &str = sn_services::renewals::CANCELLED_TEMPLATE;
+    pub const RENEWAL_UPCOMING: &str = sn_services::renewals::UPCOMING_TEMPLATE;
     pub const RENEWAL_PAST_DUE: &str = sn_services::renewals::PAST_DUE_TEMPLATE;
     pub const PAYMENT_CREDITED: &str = sn_services::inbox::PAYMENT_CREDITED_TEMPLATE;
     pub const PAYMENT_REVIEW: &str = sn_services::inbox::PAYMENT_REVIEW_TEMPLATE;
@@ -637,6 +638,25 @@ fn render_with_url(
                 },
                 Some(("notify.btn.extend", extend)),
             )
+        }
+        templates::RENEWAL_UPCOMING => {
+            let provider = param(params, "provider_title")
+                .or_else(|| param(params, "provider"))
+                .unwrap_or_default();
+            let amount = amount.clone().unwrap_or_default();
+            let mut vars = vec![
+                ("provider", Text(&provider)),
+                ("amount", Html(&amount)),
+                ("tariff", Text(&plan)),
+            ];
+            let key = match &date {
+                Some(date) => {
+                    vars.push(("date", Text(date)));
+                    "notify.renewal_upcoming"
+                }
+                None => "notify.renewal_upcoming_plain",
+            };
+            (t(key, &vars), Some(("notify.btn.subscription", "subs")))
         }
         templates::RENEWAL_PAST_DUE => {
             let provider = param(params, "provider_title")
@@ -1290,6 +1310,17 @@ impl NotifyHandler {
                 Err(err) => return retry(err.to_string()),
             }
         }
+        if template == templates::RENEWAL_UPCOMING {
+            match services
+                .renewals()
+                .upcoming_current(client_id, params)
+                .await
+            {
+                Ok(true) if !client.is_blocked() => {}
+                Ok(_) => return JobResult::Done,
+                Err(err) => return retry(err.to_string()),
+            }
+        }
         let locale = services.locale_of(client.locale);
         recipient::scope(
             Recipient::of(&identities),
@@ -1657,6 +1688,16 @@ pub fn letter_of(
         templates::SUBSCRIPTION_GRACE_EXHAUSTED => {
             (LetterId::SubscriptionGraceExhausted, Values::new())
         }
+        templates::RENEWAL_UPCOMING => (
+            LetterId::RenewalUpcoming,
+            Values::new()
+                .maybe("date", date)
+                .maybe("amount", amount())
+                .maybe(
+                    "provider",
+                    raw(params, "provider_title").or_else(|| raw(params, "provider")),
+                ),
+        ),
         templates::RENEWAL_PAST_DUE => (
             LetterId::RenewalPastDue,
             Values::new()

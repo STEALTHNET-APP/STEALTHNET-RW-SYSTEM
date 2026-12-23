@@ -932,6 +932,15 @@ fn pick_method(
     balance_on: bool,
 ) -> ServiceResult<(ProviderKind, Amount, Option<String>)> {
     let code = code.map(str::trim).filter(|c| !c.is_empty());
+    let renewing = code == Some(sn_domain::payment::RECURRING_METHOD);
+    if renewing
+        && let Some((method, offer)) = methods
+            .iter()
+            .filter(|m| m.provider == provider && m.unavailable.is_none())
+            .find_map(|m| m.renewal.as_ref().map(|offer| (m, offer)))
+    {
+        return Ok((method.kind, offer.amount.into(), code.map(str::to_string)));
+    }
     let method = methods
         .iter()
         .find(|m| m.provider == provider && (code.is_none() || m.method.as_deref() == code))
@@ -2478,6 +2487,14 @@ impl<'a> Checkout<'a> {
                         None => invoice.payload = serde_json::json!({ "bot_id": bot_id }),
                     }
                 }
+                let consent = invoice.payload.get("recurring").and_then(|recurring| {
+                    crate::renewals::opt_in::consent_for(
+                        self.services,
+                        provider.id(),
+                        channel,
+                        recurring,
+                    )
+                });
                 let mut conn = self.services.store().conn().await?;
                 conn.payments()
                     .attach_invoice(
@@ -2496,6 +2513,7 @@ impl<'a> Checkout<'a> {
                     payment.id,
                     &created,
                     &invoice,
+                    consent,
                     self.services.now(),
                 )
                 .await?;

@@ -516,4 +516,6 @@ export const CABINET2: Record<string, string> = {
   'Шаг 1 из 2 · Сервис и срок': 'Step 1 of 2 · Service and term',
   'Шаг 2 из 2 · Подтверждение': 'Step 2 of 2 · Confirmation',
   'Шаг {n} из 2': 'Step {n} of 2',
+  'Автопродление по СБП': 'SBP auto-renewal',
+  'Автопродление включено: дальше {amount} {every}.': 'Auto-renewal is on: then {amount} {every}.',
 };

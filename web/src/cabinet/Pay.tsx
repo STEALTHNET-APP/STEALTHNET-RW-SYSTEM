@@ -8,6 +8,8 @@ import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { supportTickets } from '../lib/support';
 import { clientMoney, paymentHint } from './clientMoney';
+import { AutopayTick } from './AutopayTick';
+import { autopayOn, methodToPay } from './autopay';
 import { answerTargets, buyStep, mayAsk, renewable, startOffers, stepKey } from './buyAsk';
 import { BuyAsk, BuyWhich, WayBack } from './BuyWays';
 import { Card, useCabinet } from './CabinetApp';
@@ -117,6 +119,7 @@ export function Pay() {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [tariffBlocked, setTariffBlocked] = useState(false);
   const [method, setMethod] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const issued = useCallback(async (id: number | null) => {
@@ -474,7 +477,9 @@ export function Pay() {
   const renewalNote =
     chosen?.method === 'subscription' && !blocked
       ? t('Дальше платёжная система будет сама списывать эту сумму в начале каждого срока. Отключить можно в кабинете и в боте, подписка доработает оплаченный срок.')
-      : null;
+      : autopayOn(chosen, agreed) && chosen?.renewal && !blocked
+        ? t('Автопродление включено: дальше {amount} {every}.', { amount: priceOf(chosen.renewal.amount), every: chosen.renewal.every })
+        : null;
 
   const applyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
@@ -521,7 +526,7 @@ export function Pay() {
           no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
-          method: chosen.method ?? undefined,
+          method: methodToPay(chosen, agreed),
           return_url: `${window.location.origin}/cabinet/pay`,
         },
       });
@@ -725,6 +730,7 @@ export function Pay() {
                   );
                 })}
               </div>
+              <AutopayTick chosen={chosen} agreed={agreed} onChange={setAgreed} disabled={busy} />
             </Card>
           )}
         </div>

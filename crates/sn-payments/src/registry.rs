@@ -49,6 +49,13 @@ pub enum Unavailable {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenewalOffer {
+    pub amount: Money,
+    pub every: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckoutMethod {
     pub provider: &'static str,
     pub method: Option<String>,
@@ -63,6 +70,8 @@ pub struct CheckoutMethod {
     pub receipt_optional: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_phone: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewal: Option<RenewalOffer>,
 }
 
 pub fn plain_methods(methods: Vec<CheckoutMethod>) -> Vec<CheckoutMethod> {
@@ -461,6 +470,7 @@ impl ProviderRegistry {
                                 needs_email,
                                 receipt_optional: needs_email && provider.receipt_optional(config),
                                 needs_phone: provider.needs_phone(Some(method.code)),
+                                renewal: None,
                             });
                         }
                         continue;
@@ -493,6 +503,7 @@ impl ProviderRegistry {
                         needs_email: false,
                         receipt_optional: false,
                         needs_phone: false,
+                        renewal: None,
                     });
                     continue;
                 }
@@ -511,6 +522,7 @@ impl ProviderRegistry {
                 needs_email,
                 receipt_optional: needs_email && provider.receipt_optional(config),
                 needs_phone: provider.needs_phone(None),
+                renewal: None,
             });
         }
         methods.extend(balance_method);

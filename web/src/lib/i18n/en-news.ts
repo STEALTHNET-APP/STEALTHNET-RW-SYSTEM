@@ -52,6 +52,7 @@ export const NEWS: Record<string, string> = {
   'Продление не прошло': 'Renewal failed',
   'Автопродление выключено': 'Auto-renewal turned off',
   'Автоплатёж отменён': 'Recurring payment cancelled',
+  'Скоро списание': 'Payment coming up',
   'Автоплатёж не прошёл': 'Recurring payment failed',
   'Ссылка подписки': 'Subscription link',
   'Перенос подписки одобрен': 'Subscription transfer approved',

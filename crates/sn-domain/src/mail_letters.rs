@@ -93,6 +93,7 @@ pub enum LetterId {
     RenewalOff,
     RenewalCancelled,
     RenewalPastDue,
+    RenewalUpcoming,
     SupportReply,
     CarryoverApproved,
     CarryoverRejected,
@@ -407,7 +408,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 50] = [
+pub const CATALOG: [Spec; 51] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -1051,6 +1052,31 @@ pub const CATALOG: [Spec; 50] = [
         },
     },
     Spec {
+        id: LetterId::RenewalUpcoming,
+        group: Group::Renewal,
+        title: "Завтра платёжка спишет продление",
+        when: "За сутки до списания, если клиент включил автопродление по СБП через Antilopay",
+        vars: &[PAY_PROVIDER, AMOUNT, DATE],
+        required: &[],
+        path: &["/cabinet"],
+        ru: Texts {
+            subject: &["Скоро спишем оплату за продление"],
+            text: &[
+                "{date} {provider} спишет {amount} за продление подписки.",
+                "Если продлевать не нужно, отключите автопродление заранее: оплаченный срок сохранится.",
+            ],
+            button: "Открыть подписку",
+        },
+        en: Texts {
+            subject: &["Your renewal payment is coming up"],
+            text: &[
+                "On {date} {provider} will charge {amount} to renew your subscription.",
+                "If you don't need it, turn auto-renewal off before then: the paid time stays.",
+            ],
+            button: "Open subscription",
+        },
+    },
+    Spec {
         id: LetterId::SupportReply,
         group: Group::Support,
         title: "Ответ поддержки",
@@ -1569,6 +1595,7 @@ impl LetterId {
             LetterId::RenewalOff => "renewal_off",
             LetterId::RenewalCancelled => "renewal_cancelled",
             LetterId::RenewalPastDue => "renewal_past_due",
+            LetterId::RenewalUpcoming => "renewal_upcoming",
             LetterId::SupportReply => "support_reply",
             LetterId::CarryoverApproved => "carryover_approved",
             LetterId::CarryoverRejected => "carryover_rejected",

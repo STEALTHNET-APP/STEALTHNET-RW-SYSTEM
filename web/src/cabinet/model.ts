@@ -161,6 +161,7 @@ export type CheckoutMethod = {
   needs_email?: boolean;
   receipt_optional?: boolean;
   needs_phone?: boolean;
+  renewal?: { amount: Money; every: string; note: string };
 };
 
 export type Quote = {

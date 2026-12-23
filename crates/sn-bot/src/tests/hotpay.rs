@@ -73,7 +73,7 @@ async fn hotpay_bot(api: &MockServer) -> Option<(TestDb, Services, MockServer, B
     Some((db, services, server, ctx))
 }
 
-async fn standard(db: &TestDb) -> Tariff {
+pub(super) async fn standard(db: &TestDb) -> Tariff {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()

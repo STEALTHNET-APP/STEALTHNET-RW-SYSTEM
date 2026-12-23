@@ -369,7 +369,10 @@ impl PaymentInbox<'_> {
         let title = title_of(self.services, provider);
         let shown = format::money_exact(amount);
         let mut tx = self.services.store().begin().await?;
-        let Some(link) = renewals::lock_series(&mut tx, provider, &renewal.series).await? else {
+        let Some(link) =
+            renewals::lock_series(&mut tx, provider, &renewal.series, renewal.alias.as_deref())
+                .await?
+        else {
             tx.payment_notices()
                 .record(&NewPaymentNotice {
                     provider: provider.to_string(),
@@ -411,6 +414,16 @@ impl PaymentInbox<'_> {
             let result = self
                 .first_charge(&mut tx, provider, &link, renewal, charged, found)
                 .await?;
+            if matches!(result, AcceptResult::Accepted { .. }) {
+                for key in [
+                    renewals::opt_in::unclear_key(&link.external_id),
+                    outcome.event_key.clone(),
+                ] {
+                    tx.payment_notices()
+                        .close_credit_event(provider, &key, None, RENEWAL_CREDITED, now)
+                        .await?;
+                }
+            }
             tx.commit().await?;
             return Ok(result);
         }
@@ -563,7 +576,7 @@ impl PaymentInbox<'_> {
                     LinkStatus::Cancelled,
                     *until,
                 ),
-                RenewalEvent::Activated { series } | RenewalEvent::PastDue { series } => (
+                RenewalEvent::Activated { series, .. } | RenewalEvent::PastDue { series } => (
                     renewals::series_of_contract(&mut conn, provider, series).await?,
                     LinkStatus::Active,
                     None,
@@ -578,7 +591,18 @@ impl PaymentInbox<'_> {
             return Ok(missing());
         };
         match event {
-            RenewalEvent::Activated { .. } => {
+            RenewalEvent::Activated { alias, .. } => {
+                if alias.is_some() {
+                    sqlx::query(
+                        "UPDATE provider_subscriptions SET alias = $2, \
+                         activated_at = COALESCE(activated_at, $3), updated_at = now() WHERE id = $1",
+                    )
+                    .bind(link.id)
+                    .bind(alias.as_deref())
+                    .bind(now)
+                    .execute(tx.conn())
+                    .await?;
+                }
                 let soon = now + Duration::minutes(renewals::ACTIVATED_CHECK_MINUTES);
                 let updated = sqlx::query(
                     "UPDATE provider_subscriptions SET check_at = $2, updated_at = now() \

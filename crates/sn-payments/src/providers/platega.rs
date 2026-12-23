@@ -248,6 +248,7 @@ impl Platega {
             "CONFIRMED" => Ok(WebhookOutcome {
                 event_key: format!("{id}:CONFIRMED"),
                 payment: Some(PaymentRef::Renewal(RenewalRef {
+                    alias: None,
                     series: series.to_string(),
                     txid: id.to_string(),
                     charged_at: None,
@@ -553,6 +554,7 @@ fn subscription_state(body: &Json) -> RenewalState {
     let every = Every::from_api(field(body, "intervalUnit"), field(body, "intervalCount"));
     let currency = field(body, "currencyCode").or_else(|| field(body, "currency"));
     RenewalState {
+        alias: None,
         status: renewal_status(text(body, "status")),
         paid_until: moment(field(body, "nextChargeAt")).or_else(|| moment(metric("nextChargeAt"))),
         cancelled_at: None,
@@ -574,7 +576,10 @@ fn subscription_state(body: &Json) -> RenewalState {
 fn subscription_event(id: &str, status: &str, series: &str) -> WebhookOutcome {
     let series = series.to_string();
     let event = match status {
-        "SUBSCRIPTION_ACTIVATED" => Some(RenewalEvent::Activated { series }),
+        "SUBSCRIPTION_ACTIVATED" => Some(RenewalEvent::Activated {
+            series,
+            alias: None,
+        }),
         "SUBSCRIPTION_PAST_DUE" => Some(RenewalEvent::PastDue { series }),
         "SUBSCRIPTION_CANCELLED" => Some(RenewalEvent::Cancelled {
             contract: series,
@@ -1986,7 +1991,10 @@ mod tests {
         for (status, expected) in [
             (
                 "SUBSCRIPTION_ACTIVATED",
-                RenewalEvent::Activated { series: SUB.into() },
+                RenewalEvent::Activated {
+                    series: SUB.into(),
+                    alias: None,
+                },
             ),
             (
                 "SUBSCRIPTION_PAST_DUE",
@@ -2046,6 +2054,7 @@ mod tests {
         assert_eq!(
             outcome.payment,
             Some(PaymentRef::Renewal(RenewalRef {
+                alias: None,
                 series: SUB.into(),
                 txid: CHARGE.into(),
                 charged_at: None,

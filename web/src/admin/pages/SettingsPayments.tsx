@@ -14,6 +14,7 @@ import { needText, SettingsLayout } from './SettingsLayout';
 import { LavaSetup, lavaPlans, type LavaPlan } from './LavaSetup';
 import { ProviderFeeFields } from './ProviderFee';
 import { feeBody, feeForm, NO_FEE, type FeeForm, type ProviderFees } from './providerFees';
+import { AntilopaySetup } from './AntilopaySetup';
 import { PlategaSetup } from './PlategaSetup';
 import { TributeSetup, tributeValue, type TributeValue } from './TributeSetup';
 
@@ -959,6 +960,13 @@ export function SettingsPayments() {
               <span className="cap">{renewNote(visible.some((p) => p.id === 'lava'), visible.some((p) => p.id === 'platega'))}</span>
             </div>
           ) : null}
+          {visible.some((p) => p.id === 'antilopay') ? (
+            <div className="pay-renew">
+              <span className="cap">
+                Через Antilopay клиент может включить автопродление по СБП галочкой при оплате: это настраивается в строке Antilopay, кнопка «Настроить». Такие подписки продлевает Antilopay, с баланса за них не списывается.
+              </span>
+            </div>
+          ) : null}
         </section>
       </div>
 
@@ -1277,6 +1285,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
       {schema && withLava ? (
         <LavaSetup value={lava} onChange={setLava} busy={busy} connected={connected} currency={currency} switchedOff={values.recurring !== true} />
       ) : null}
+      {schema && provider.id === 'antilopay' ? <AntilopaySetup switchedOff={values.recurring !== true} sbpOn={rows.some((r) => r.code === 'sbp' && r.on)} /> : null}
       {schema && withPlatega ? <PlategaSetup switchedOff={values.recurring !== true} methodOn={rows.some((r) => r.code === 'subscription' && r.on)} /> : null}
       {rows.length ? (
         <div className="sf-field" style={{ maxWidth: 'none' }} role="group" aria-labelledby={`pay-m-${provider.id}`}>

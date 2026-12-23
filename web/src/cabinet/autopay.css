@@ -1,0 +1,48 @@
+.autopay {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.autopay input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.autopay span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.autopay strong {
+  font-weight: 700;
+}
+
+.autopay small {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.autopay.mini {
+  margin-top: 0;
+  padding: 4px 16px 12px;
+  border-top: 0;
+}
+
+.autopay.mini small {
+  font-size: 13px;
+}

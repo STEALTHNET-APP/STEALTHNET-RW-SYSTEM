@@ -967,6 +967,7 @@ pub(crate) async fn callback(
             apart(|| buy::summary(turn, client)).await?
         }
         "pay" => apart(|| buy::pay(turn, client, rest)).await?,
+        "autopay" => apart(|| buy::autopay(turn, client, rest)).await?,
         "rcpt" => apart(|| buy::change_receipt_email(turn, client, rest)).await?,
         buy::RECEIPT_NO => apart(|| buy::receipt_no(turn, client)).await?,
         buy::RECEIPT_YES => apart(|| buy::receipt_yes(turn, client)).await?,

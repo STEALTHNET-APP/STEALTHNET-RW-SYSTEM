@@ -1212,3 +1212,5 @@ fn смена_ключей_в_настройках_сбрасывает_разо
     assert!(provider.keys(&broken).is_err());
     assert!(provider.keys(&settings()).is_ok());
 }
+
+mod recurring;

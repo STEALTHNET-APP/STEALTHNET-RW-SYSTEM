@@ -16,13 +16,18 @@ use sn_domain::pricing::Quote;
 use sn_domain::subscription::{AutoRenewState, Subscription};
 use sn_domain::tariff::Tariff;
 use sn_payments::{
-    CheckoutMethod, Invoice, PaymentError, PaymentProvider, RenewalCancel, RenewalRef,
-    RenewalState, RenewalStatus,
+    CheckoutMethod, Invoice, PaymentError, PaymentProvider, RenewalCancel, RenewalCharge,
+    RenewalRef, RenewalState, RenewalStatus,
 };
 use sn_store::{Db, NewPaymentNotice, Tx, audit_entity};
 use std::sync::Arc;
 
+pub use opt_in::UPCOMING_TEMPLATE;
+
+#[cfg(test)]
+mod antilopay_tests;
 pub(crate) mod legacy;
+pub(crate) mod opt_in;
 #[cfg(test)]
 mod platega_tests;
 #[cfg(test)]
@@ -47,7 +52,7 @@ pub(crate) const LINK_COLUMNS: &str = "id, provider, external_id, client_id, sub
      first_payment_id, tariff_id, period_id, days, periodicity, every_text, name, \
      amount_minor, currency, email, status, cancel_source, cancel_attempts, cancel_error, \
      ended_at, paid_until, next_charge_at, created_at, legacy_invoice_id, charges_since, started_at, \
-     past_due_at";
+     past_due_at, alias, activated_at, consent_at, consent_channel, consent_text";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,6 +156,11 @@ pub(crate) struct Link {
     pub charges_since: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
     pub past_due_at: Option<DateTime<Utc>>,
+    pub alias: Option<String>,
+    pub activated_at: Option<DateTime<Utc>>,
+    pub consent_at: Option<DateTime<Utc>>,
+    pub consent_channel: Option<String>,
+    pub consent_text: Option<String>,
 }
 
 impl Link {
@@ -219,6 +229,15 @@ pub struct RenewalView {
     pub problem: Option<String>,
     pub legacy: bool,
     pub past_due_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent: Option<ConsentView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConsentView {
+    pub at: DateTime<Utc>,
+    pub channel: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -228,6 +247,7 @@ pub struct SweepReport {
     pub charges: usize,
     pub failed: usize,
     pub adopted: usize,
+    pub reminded: usize,
     pub legacy_checked: usize,
     pub legacy_skipped: Option<&'static str>,
 }
@@ -274,13 +294,17 @@ pub(crate) async fn lock_series(
     tx: &mut Tx,
     provider: &str,
     series: &str,
+    alias: Option<&str>,
 ) -> ServiceResult<Option<Link>> {
     Ok(sqlx::query_as::<_, Link>(&format!(
         "SELECT {LINK_COLUMNS} FROM provider_subscriptions \
-         WHERE provider = $1 AND lower(external_id) = lower($2) FOR UPDATE"
+         WHERE provider = $1 AND (lower(external_id) = lower($2) \
+         OR lower(alias) IN (lower($2), lower($3))) \
+         ORDER BY lower(external_id) = lower($2) DESC, id LIMIT 1 FOR UPDATE"
     ))
     .bind(provider)
     .bind(series.trim())
+    .bind(alias.map(str::trim))
     .fetch_optional(tx.conn())
     .await?)
 }
@@ -291,7 +315,8 @@ pub(crate) async fn series_of_contract(
     contract: &str,
 ) -> ServiceResult<Option<i64>> {
     Ok(sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM provider_subscriptions WHERE provider = $1 AND lower(external_id) = lower($2) \
+        "SELECT id FROM provider_subscriptions WHERE provider = $1 \
+         AND (lower(external_id) = lower($2) OR lower(alias) = lower($2)) \
          UNION ALL SELECT c.provider_subscription_id FROM provider_subscription_charges c \
          JOIN provider_subscriptions ps ON ps.id = c.provider_subscription_id \
          WHERE ps.provider = $1 AND lower(c.external_id) = lower($2) LIMIT 1",
@@ -649,6 +674,7 @@ pub(crate) async fn note_invoice(
     payment: PaymentId,
     order: &Order,
     invoice: &Invoice,
+    consent: Option<opt_in::Consent>,
     now: DateTime<Utc>,
 ) -> ServiceResult<()> {
     let Some(recurring) = invoice.payload.get("recurring") else {
@@ -692,8 +718,8 @@ pub(crate) async fn note_invoice(
     sqlx::query(
         "INSERT INTO provider_subscriptions (provider, external_id, client_id, subscription_id, \
          first_payment_id, tariff_id, period_id, days, offer_id, product_id, periodicity, \
-         every_text, name, amount_minor, currency, email, check_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+         every_text, name, amount_minor, currency, email, check_at, consent_at, consent_channel, consent_text) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) \
          ON CONFLICT (provider, external_id) DO NOTHING",
     )
     .bind(provider)
@@ -713,6 +739,9 @@ pub(crate) async fn note_invoice(
     .bind(text("currency"))
     .bind(text("email"))
     .bind(check_at)
+    .bind(consent.as_ref().map(|_| now))
+    .bind(consent.as_ref().map(|c| c.channel.as_str()))
+    .bind(consent.as_ref().map(|c| c.text.as_str()))
     .execute(db.conn())
     .await?;
     Ok(())
@@ -972,9 +1001,15 @@ impl<'a> Renewals<'a> {
         methods: Vec<CheckoutMethod>,
         cart: &RenewalCart<'_>,
     ) -> ServiceResult<Vec<CheckoutMethod>> {
+        let registry = self.services.payments();
+        let beside = |method: &CheckoutMethod| {
+            registry.get(method.provider).filter(|p| {
+                p.renewal_opt_in().is_some() && p.renewal_opt_in() == method.method.as_deref()
+            })
+        };
         if !methods
             .iter()
-            .any(|m| m.method.as_deref() == Some(RECURRING_METHOD))
+            .any(|m| m.method.as_deref() == Some(RECURRING_METHOD) || beside(m).is_some())
         {
             return Ok(methods);
         }
@@ -992,10 +1027,24 @@ impl<'a> Renewals<'a> {
             .period(cart.period)
             .and_then(|p| p.price(cart.currency));
         let days = cart.tariff.period(cart.period).map(|p| p.days);
-        let registry = self.services.payments();
         Ok(methods
             .into_iter()
             .filter_map(|mut method| {
+                if let Some(provider) = beside(&method) {
+                    let config = registry.config(method.provider);
+                    method.renewal = price
+                        .filter(|price| {
+                            !busy
+                                && cart.extra_devices == 0
+                                && cart.quote.total == *price
+                                && provider.renewals_enabled(&config)
+                        })
+                        .and_then(|price| {
+                            let term = provider.renewal_term(&config, days?, price)?;
+                            Some(opt_in::offer(price, &term.every))
+                        });
+                    return Some(method);
+                }
                 if method.method.as_deref() != Some(RECURRING_METHOD) {
                     return Some(method);
                 }
@@ -1093,7 +1142,10 @@ impl<'a> Renewals<'a> {
                 .filter(|_| link.status() == LinkStatus::Active),
             started_at: link.started_at.unwrap_or(link.created_at),
             charges,
-            email: mask_email(&link.email),
+            email: match link.email.trim() {
+                "" => String::new(),
+                email => mask_email(email),
+            },
             cancel_source: link.cancel_source.clone(),
             ended_at: link.ended_at,
             paid_until: link.paid_until,
@@ -1102,6 +1154,14 @@ impl<'a> Renewals<'a> {
             past_due_at: link
                 .past_due_at
                 .filter(|_| link.status() == LinkStatus::Active),
+            consent: link
+                .consent_at
+                .zip(link.consent_text.clone())
+                .map(|(at, text)| ConsentView {
+                    at,
+                    channel: link.consent_channel.clone().unwrap_or_default(),
+                    text,
+                }),
         }))
     }
 
@@ -1365,6 +1425,12 @@ impl<'a> Renewals<'a> {
                 tracing::warn!(error = %err, "договоры Lava.top старой панели не проверены");
             }
         }
+        match self.remind(now).await {
+            Ok(sent) => report.reminded = sent,
+            Err(err) => {
+                tracing::warn!(error = %err, "напоминания о списании по автопродлению не созданы");
+            }
+        }
         let due: Vec<Link> = {
             let mut conn = self.services.store().conn().await?;
             sqlx::query_as(&format!(
@@ -1454,6 +1520,7 @@ impl<'a> Renewals<'a> {
         let renewal = RenewalRef {
             series: link.external_id.clone(),
             txid: format!("{}#{number}", link.external_id),
+            alias: None,
             charged_at: state.last_charge_at,
             next_charge_at: state.paid_until,
         };
@@ -1479,14 +1546,19 @@ impl<'a> Renewals<'a> {
 
     async fn check_pending(&self, link: Link) -> ServiceResult<usize> {
         let now = self.services.now();
-        let stale = now - link.created_at > Duration::days(PENDING_GIVE_UP_DAYS);
+        let since = link.activated_at.unwrap_or(link.created_at);
+        let stale = now - since > Duration::days(PENDING_GIVE_UP_DAYS);
         let state = match self.state_of(&link).await {
             Ok(Some(state)) => state,
             Ok(None) => return Ok(0),
             Err(err) if stale => {
+                if !self.drop_unconfirmed(&link).await? {
+                    return Ok(0);
+                }
                 tracing::warn!(link = link.id, error = %err, "неподтверждённая подписка платёжной системы не нашлась, закрываем");
                 RenewalState {
                     status: RenewalStatus::Failed,
+                    alias: None,
                     paid_until: None,
                     cancelled_at: None,
                     charges: Vec::new(),
@@ -1502,6 +1574,14 @@ impl<'a> Renewals<'a> {
             }
             Err(err) => return Err(err),
         };
+        let activated = self.learn(&link, &state, now).await?;
+        let mut found = 0;
+        for charge in state.charges.iter().filter(|c| c.paid) {
+            found += self.credit_charge(&link, charge).await?;
+        }
+        if found > 0 {
+            return Ok(found);
+        }
         let paid = state.paid_count.unwrap_or(0);
         if paid >= 1
             && matches!(
@@ -1510,6 +1590,18 @@ impl<'a> Renewals<'a> {
             )
         {
             return self.found_charge(&link, &state, 1).await;
+        }
+        if matches!(state.status, RenewalStatus::Active | RenewalStatus::PastDue) {
+            self.note_silent(&link, activated, now).await?;
+        }
+        if stale
+            && !matches!(
+                state.status,
+                RenewalStatus::Failed | RenewalStatus::Cancelled
+            )
+            && !self.drop_unconfirmed(&link).await?
+        {
+            return Ok(0);
         }
         let mut tx = self.services.store().begin().await?;
         let Some(current) = lock_link(&mut tx, link.id).await? else {
@@ -1565,6 +1657,37 @@ impl<'a> Renewals<'a> {
         Ok(0)
     }
 
+    async fn credit_charge(&self, link: &Link, charge: &RenewalCharge) -> ServiceResult<usize> {
+        let Some(provider) = self.provider(&link.provider) else {
+            return Ok(0);
+        };
+        let config = self.services.payments().config(&link.provider);
+        let Some(outcome) = provider
+            .confirm_renewal(&config, &link.external_id, &charge.id)
+            .await?
+        else {
+            return Ok(0);
+        };
+        let result = self
+            .services
+            .inbox()
+            .apply_outcome(&link.provider, &outcome)
+            .await?;
+        if !matches!(result, crate::inbox::AcceptResult::Accepted { .. }) {
+            return Ok(0);
+        }
+        let mut conn = self.services.store().conn().await?;
+        audit(
+            &mut conn,
+            Actor::System,
+            "subscription.renewal_charge_found",
+            link,
+            serde_json::json!({ "charge": charge.id, "at": charge.at }),
+        )
+        .await?;
+        Ok(1)
+    }
+
     async fn reconcile_counted(&self, link: Link) -> ServiceResult<usize> {
         let now = self.services.now();
         let Some(provider) = self.provider(&link.provider) else {
@@ -1574,6 +1697,7 @@ impl<'a> Renewals<'a> {
         let Some(state) = self.state_of(&link).await? else {
             return Ok(0);
         };
+        self.learn(&link, &state, now).await?;
         let mut found = 0usize;
         if let Some(paid) = state.paid_count {
             let recorded = {

@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { count, days as dayCount, MINUS, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
 import { clientMoney, paymentHint } from '../cabinet/clientMoney';
+import { AutopayTick } from '../cabinet/AutopayTick';
+import { methodToPay } from '../cabinet/autopay';
 import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, startOffers, stepKey } from '../cabinet/buyAsk';
 import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
@@ -97,6 +99,7 @@ export function MiniPlans() {
   const mine = useMinePromo(promoOn && paying && tariffId !== null, tariffId);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [method, setMethod] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState<string | null>(null);
@@ -405,7 +408,7 @@ export function MiniPlans() {
           no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
-          method: chosen.method ?? undefined,
+          method: methodToPay(chosen, agreed),
         },
       });
       setBills((ids) => [...ids, res.payment_id]);
@@ -494,14 +497,17 @@ export function MiniPlans() {
               {methods.map((m) => {
                 const hint = paymentHint(site, m, me.balance, q?.stars?.total ?? null);
                 return (
-                  <button key={methodKey(m)} type="button" role="radio" aria-checked={chosen === m} className="mn-term mn-method press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
-                    <span className="mn-dot" aria-hidden="true" />
-                    <PayIcon of={m} currency={site.currency} />
-                    <span className="mn-term-text">
-                      <strong className="mn-method-name">{m.title}</strong>
-                      {hint ? <span className="mn-term-sub">{hint}</span> : null}
-                    </span>
-                  </button>
+                  <Fragment key={methodKey(m)}>
+                    <button type="button" role="radio" aria-checked={chosen === m} className="mn-term mn-method press" disabled={!!m.unavailable} onClick={() => setMethod(methodKey(m))}>
+                      <span className="mn-dot" aria-hidden="true" />
+                      <PayIcon of={m} currency={site.currency} />
+                      <span className="mn-term-text">
+                        <strong className="mn-method-name">{m.title}</strong>
+                        {hint ? <span className="mn-term-sub">{hint}</span> : null}
+                      </span>
+                    </button>
+                    {chosen === m ? <AutopayTick chosen={chosen} agreed={agreed} onChange={setAgreed} disabled={busy || paid} mini /> : null}
+                  </Fragment>
                 );
               })}
             </div>

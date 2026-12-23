@@ -45,6 +45,7 @@ const TITLES: Record<string, () => string> = {
   autorenew_failed: () => t('Продление не прошло'),
   autorenew_disabled: () => t('Автопродление выключено'),
   renewal_cancelled: () => t('Автоплатёж отменён'),
+  renewal_upcoming: () => t('Скоро списание'),
   renewal_past_due: () => t('Автоплатёж не прошёл'),
   subscription_link: () => t('Ссылка подписки'),
   carryover_approved: () => t('Перенос подписки одобрен'),

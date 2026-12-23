@@ -305,6 +305,12 @@ fn cases() -> Vec<Case> {
             Some("/plans"),
         ),
         case(
+            templates::RENEWAL_UPCOMING,
+            json!({"provider_title": "Antilopay", "amount": "299 ₽"}),
+            "subs",
+            Some(""),
+        ),
+        case(
             templates::RENEWAL_PAST_DUE,
             json!({"provider_title": "Platega", "amount": "299 ₽"}),
             "buy",

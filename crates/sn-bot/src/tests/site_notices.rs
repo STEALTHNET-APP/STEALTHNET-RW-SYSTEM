@@ -303,6 +303,7 @@ fn каждое_уведомление_каталога_находится_по_
         ("autorenew.failed", json!({})),
         ("autorenew.disabled", json!({})),
         ("renewal.cancelled", json!({})),
+        ("renewal.upcoming", json!({})),
         ("renewal.past_due", json!({})),
         ("autorenew.charged_after_off", json!({})),
         ("payment.refunded_blocked", json!({})),

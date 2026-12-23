@@ -93,6 +93,16 @@ export function renewalNote(renewal: Renewal): string {
   }
 }
 
+const CONSENT_CHANNELS: Record<string, string> = {
+  cabinet: 'в кабинете',
+  miniapp: 'в мини-приложении',
+  bot: 'в боте',
+};
+
+export function consentLine(consent: NonNullable<Renewal['consent']>): string {
+  return [`Согласие ${dateLong(consent.at)}`, CONSENT_CHANNELS[consent.channel]].filter(Boolean).join(' ') + `: «${consent.text}»`;
+}
+
 export function graceTrafficLine(traffic: GraceTraffic): string {
   const spent = trafficPair(traffic.used_bytes, traffic.limit_bytes);
   return traffic.exhausted_at ? `трафик отсрочки закончился: ${spent}` : `трафик отсрочки: ${spent}`;
@@ -458,6 +468,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
               <span className="cc-fact-v cc-renewal">
                 <span>{renewalLine(renewal)}</span>
                 <span className="muted cc-renewal-note">{renewalNote(renewal)}</span>
+                {renewal.consent ? <span className="muted cc-renewal-note">{consentLine(renewal.consent)}</span> : null}
                 {writable && liveRenewal ? (
                   <span className="cc-btns">
                     <button type="button" className="b34 hov" onClick={renewalCheck} disabled={busy}>

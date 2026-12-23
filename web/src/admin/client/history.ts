@@ -35,7 +35,7 @@ export function amountText(amount: Amount): string {
   return money({ minor: amount.minor, currency: amount.currency });
 }
 
-const PROVIDER_TITLES: Record<string, string> = { lava: 'Lava.top', platega: 'Platega' };
+const PROVIDER_TITLES: Record<string, string> = { lava: 'Lava.top', platega: 'Platega', antilopay: 'Antilopay' };
 const CRYPTO = new Set(['cryptopay', 'heleket', 'hotpay']);
 const CARD = new Set(['bank_card', 'card']);
 

@@ -559,6 +559,10 @@ const AMOUNT: Var = Var {
     name: "amount",
     hint: "сумма",
 };
+const AUTOPAY_TERMS: Var = Var {
+    name: "terms",
+    hint: "сумма, период и как отключить",
+};
 const PAY_PROVIDER: Var = Var {
     name: "provider",
     hint: "платёжная система, например Lava.top",
@@ -2353,6 +2357,34 @@ pub static CATALOG: &[Entry] = &[
         "Кнопка способа оплаты",
         "{method} — {amount}",
         &[METHOD, AMOUNT],
+    ),
+    button(
+        "buy.btn.autopay_off",
+        Buy,
+        "Галочка автопродления, не отмечена",
+        "☐ Автопродление по СБП",
+        &[],
+    ),
+    button(
+        "buy.btn.autopay_on",
+        Buy,
+        "Галочка автопродления, отмечена",
+        "✅ Автопродление по СБП",
+        &[],
+    ),
+    button(
+        "buy.btn.method_autopay",
+        Buy,
+        "Кнопка оплаты с автопродлением",
+        "{method} с автопродлением — {amount}",
+        &[METHOD, AMOUNT],
+    ),
+    line(
+        "buy.autopay_on",
+        Buy,
+        "Автопродление отмечено",
+        "<b>Автопродление по СБП включено.</b> {terms}",
+        &[AUTOPAY_TERMS],
     ),
     line(
         "buy.balance_short",
@@ -4763,6 +4795,20 @@ pub static CATALOG: &[Entry] = &[
         "Автопродление через платёжку отключено, без даты",
         "Автопродление через {provider} отключено, больше списаний не будет.",
         &[PAY_PROVIDER],
+    ),
+    text(
+        "notify.renewal_upcoming",
+        Notify,
+        "Завтра платёжка спишет продление",
+        "{date} {provider} спишет {amount} за продление подписки. Если продлевать не нужно, отключите автопродление заранее.",
+        &[DATE, PAY_PROVIDER, AMOUNT, TARIFF],
+    ),
+    text(
+        "notify.renewal_upcoming_plain",
+        Notify,
+        "Завтра платёжка спишет продление, без даты",
+        "Скоро {provider} спишет {amount} за продление подписки. Если продлевать не нужно, отключите автопродление заранее.",
+        &[PAY_PROVIDER, AMOUNT, TARIFF],
     ),
     text(
         "notify.renewal_past_due",

@@ -4,13 +4,15 @@ use crate::provider::*;
 use crate::util;
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
-use sn_domain::money::{Amount, Currency, PayCurrency};
+use sn_domain::money::{Amount, Currency, Money, PayCurrency};
 use sn_domain::payment::{NoticeKind, providers};
+use sn_domain::plan::Cycle;
 use sn_domain::settings::SettingField;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 mod keys;
+mod recurring;
 
 use keys::Keys;
 pub use keys::{signature, verify_signature};
@@ -199,6 +201,8 @@ fn create_refused(code: i64, message: &str) -> PaymentError {
         20 => Some("сумма меньше минимальной для проекта Antilopay"),
         PAYMENT_IP => Some(IP_REFUSED),
         23 | 26 => Some("превышен лимит платежей проекта Antilopay"),
+        29 => Some("Antilopay не приняла условия автопродления"),
+        30 => Some("Antilopay не разрешает проекту рекуррентные платежи: их включает её поддержка"),
         25 => Some("этот способ оплаты не подключён в проекте Antilopay"),
         31 => Some("сумма больше максимальной для проекта Antilopay"),
         32 => Some(
@@ -538,6 +542,9 @@ impl Antilopay {
         config: &ProviderConfig,
         body: &Json,
     ) -> PaymentResult<WebhookOutcome> {
+        if let Some(recurrent) = text(body, "recurrent_id") {
+            return self.recurrent_notice(config, body, recurrent).await;
+        }
         let id =
             util::safe_id(text(body, "payment_id").ok_or_else(|| util::bad("нет payment_id"))?)?;
         let order = text(body, "order_id")
@@ -551,6 +558,9 @@ impl Antilopay {
             return Err(util::bad(
                 "номер платежа в уведомлении и в Antilopay не совпал",
             ));
+        }
+        if text(&payment, "recurrent_id").is_some() {
+            return recurring::opening_outcome(&payment, order);
         }
         let outcome = payment_outcome(&payment)?;
         let claimed = text(body, "status").is_some_and(|s| s.eq_ignore_ascii_case("SUCCESS"));
@@ -665,7 +675,77 @@ impl PaymentProvider for Antilopay {
             )
             .labels(&VAT_LABELS)
             .with_default(VAT_RATES[0]),
+            SettingField::flag(
+                recurring::RECURRING,
+                "Автопродление через Antilopay",
+                "При оплате по СБП клиент увидит галочку «Автопродление по СБП». Она не отмечена, клиент включает её сам. Дальше Antilopay списывает ту же сумму каждый период. Если выключить, галочка пропадёт, а оформленные подписки продолжат продлеваться, пока их не отменят. Нужно разрешение Antilopay на рекуррентные платежи",
+            ),
         ]
+    }
+
+    fn renewals_enabled(&self, config: &ProviderConfig) -> bool {
+        config.flag(recurring::RECURRING)
+    }
+
+    fn renewal_term(
+        &self,
+        _config: &ProviderConfig,
+        days: u32,
+        price: Money,
+    ) -> Option<RenewalTerm> {
+        recurring::term(days, price)
+    }
+
+    fn renewal_cycle(&self, periodicity: &str) -> Option<Cycle> {
+        recurring::cycle(periodicity)
+    }
+
+    fn cancels_by_email(&self) -> bool {
+        false
+    }
+
+    fn first_charge_is_renewal(&self) -> bool {
+        true
+    }
+
+    fn renewal_opt_in(&self) -> Option<&'static str> {
+        Some(SBP.code)
+    }
+
+    async fn cancel_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+        _email: &str,
+    ) -> PaymentResult<RenewalCancel> {
+        self.cancel_series(config, series).await
+    }
+
+    async fn fetch_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+    ) -> PaymentResult<RenewalState> {
+        self.find_series(config, series)
+            .await?
+            .ok_or_else(|| PaymentError::Rejected("такой подписки в Antilopay нет".into()))
+    }
+
+    async fn find_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+    ) -> PaymentResult<Option<RenewalState>> {
+        self.find_series(config, series).await
+    }
+
+    async fn confirm_renewal(
+        &self,
+        config: &ProviderConfig,
+        series: &str,
+        txid: &str,
+    ) -> PaymentResult<Option<WebhookOutcome>> {
+        self.confirm_charge(config, series, txid).await
     }
 
     fn validate_settings(&self, config: &ProviderConfig) -> PaymentResult<()> {
@@ -702,12 +782,16 @@ impl PaymentProvider for Antilopay {
         request: &InvoiceRequest,
     ) -> PaymentResult<Invoice> {
         util::require_currency(request.amount, PayCurrency::Rub)?;
-        let wire = channel(request.method.as_deref())?;
+        let every = recurring::wanted(config, request)?;
+        let wire = match every {
+            Some(_) => channel(Some(SBP.code))?,
+            None => channel(request.method.as_deref())?,
+        };
         let order = request.payment_public_id.to_string();
         let mut body = Json::object([
             ("project_identificator", Json::from(project(config)?)),
             ("amount", Json::number(request.amount.units())),
-            ("order_id", Json::from(order)),
+            ("order_id", Json::from(order.clone())),
             ("currency", Json::from(PayCurrency::Rub.code())),
             (
                 "product_name",
@@ -737,6 +821,9 @@ impl PaymentProvider for Antilopay {
         if let Some(code) = wire {
             body.push("prefer_methods", Json::Array(vec![Json::from(code)]));
         }
+        if let Some(every) = every {
+            body.push("recurrent", recurring::terms(every));
+        }
         let created = match self.call(config, "/payment/create", &body).await? {
             Answer::Done(created) => created,
             Answer::Refused { code, message } => return Err(create_refused(code, &message)),
@@ -748,14 +835,18 @@ impl PaymentProvider for Antilopay {
         let pay_url = text(&created, "payment_url")
             .filter(|url| util::is_https(url))
             .ok_or_else(|| util::bad("Antilopay не вернула ссылку на оплату"))?;
+        let mut payload = serde_json::json!({
+            "payment_id": id,
+            "method": wire,
+        });
+        if let Some(every) = every {
+            payload["recurring"] = recurring::note(every, request, &order);
+        }
         Ok(Invoice {
             pay_url: pay_url.to_string(),
             external_id: Some(id.to_string()),
             expires_at: None,
-            payload: serde_json::json!({
-                "payment_id": id,
-                "method": wire,
-            }),
+            payload,
         })
     }
 
@@ -810,6 +901,9 @@ impl PaymentProvider for Antilopay {
             return Ok(None);
         };
         match self.payment(config, &order.to_string()).await? {
+            Some(payment) if text(&payment, "recurrent_id").is_some() => {
+                recurring::opening_outcome(&payment, &order.to_string()).map(Some)
+            }
             Some(payment) => payment_outcome(&payment).map(Some),
             None => Err(PaymentError::Rejected(
                 "платёж не найден в Antilopay".into(),

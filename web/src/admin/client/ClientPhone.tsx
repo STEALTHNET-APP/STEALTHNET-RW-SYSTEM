@@ -32,7 +32,7 @@ import { RemovedPhone } from './RemovedDevices';
 import { QuotaFacts } from './QuotaFacts';
 import { FreeAccess } from './FreeAccess';
 import { GuestCard } from './GuestCard';
-import { graceLine, graceTrafficLine, ownSubNote, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
+import { consentLine, graceLine, graceTrafficLine, ownSubNote, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import { PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
@@ -861,6 +861,11 @@ export function ClientPhone() {
               <span className="pc-small pc-muted" style={{ display: 'block' }}>
                 {renewalNote(details.renewal)}
               </span>
+              {details.renewal.consent ? (
+                <span className="pc-small pc-muted" style={{ display: 'block' }}>
+                  {consentLine(details.renewal.consent)}
+                </span>
+              ) : null}
               {writable && details.renewal.status === 'active' ? (
                 <button type="button" className="pc-text press" onClick={() => setDialog('renewal')}>
                   Отменить автопродление

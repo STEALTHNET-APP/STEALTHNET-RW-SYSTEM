@@ -23,6 +23,7 @@ pub fn kind_of(template: &str, params: &serde_json::Value) -> Option<&'static st
         templates::AUTORENEW_FAILED => "autorenew_failed",
         templates::AUTORENEW_DISABLED => "autorenew_disabled",
         templates::RENEWAL_CANCELLED => "renewal_cancelled",
+        templates::RENEWAL_UPCOMING => "renewal_upcoming",
         templates::RENEWAL_PAST_DUE => "renewal_past_due",
         templates::AUTORENEW_AFTER_OFF => "autorenew_charged_after_off",
         templates::REFUNDED_BLOCKED => "payment_refunded_blocked",

@@ -50,6 +50,8 @@ pub struct Cart {
     pub from_list: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_category: Option<CategoryId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autopay: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

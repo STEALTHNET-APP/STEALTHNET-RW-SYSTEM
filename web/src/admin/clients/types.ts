@@ -38,6 +38,7 @@ export type Renewal = {
   problem: string | null;
   legacy: boolean;
   past_due_at?: string | null;
+  consent?: { at: string; channel: string; text: string };
 };
 
 export type Subscription = {

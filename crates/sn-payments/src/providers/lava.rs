@@ -650,6 +650,7 @@ fn renewal_state(parsed: &Json) -> RenewalState {
         .collect();
     let periodicity = text_of(parsed, "periodicity").map(str::to_string);
     RenewalState {
+        alias: None,
         status: renewal_status(parsed.get("subscriptionStatus").and_then(Json::as_str)),
         paid_until: time_of(parsed, "expiredAt"),
         cancelled_at: time_of(parsed, "cancelledAt"),
@@ -723,6 +724,7 @@ impl Lava {
         Ok(Some(WebhookOutcome {
             event_key: format!("renewal:{id}"),
             payment: Some(PaymentRef::Renewal(RenewalRef {
+                alias: None,
                 series: series.to_string(),
                 txid: id.to_string(),
                 charged_at: time_of(&invoice, "datetime"),

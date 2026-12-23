@@ -269,6 +269,10 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "buy.summary_new" => "The subscription will run until {date}.",
         "buy.btn.method" => "{method} — {amount}",
+        "buy.btn.autopay_off" => "☐ SBP auto-renewal",
+        "buy.btn.autopay_on" => "✅ SBP auto-renewal",
+        "buy.btn.method_autopay" => "{method} with auto-renewal — {amount}",
+        "buy.autopay_on" => "<b>SBP auto-renewal is on.</b> {terms}",
         "buy.balance_short" => "Balance: {missing} short (you have {balance})",
         "buy.no_methods" => "No payment methods are available right now.",
         "buy.promo_removed" => "{error} Promo code removed.",
@@ -856,6 +860,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         }
         "notify.renewal_cancelled_plain" => {
             "Auto-renewal via {provider} is off, there will be no more charges."
+        }
+        "notify.renewal_upcoming" => {
+            "On {date} {provider} will charge {amount} to renew your subscription. If you don't need it, turn auto-renewal off before then."
+        }
+        "notify.renewal_upcoming_plain" => {
+            "{provider} will soon charge {amount} to renew your subscription. If you don't need it, turn auto-renewal off before then."
         }
         "notify.renewal_past_due" => {
             "{provider} couldn't charge {amount} for the renewal. Your subscription runs until {date}: if the charge goes through before then, it renews by itself, otherwise auto-renewal turns off. Check that your account has enough money, or renew by hand."

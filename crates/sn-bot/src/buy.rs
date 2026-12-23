@@ -20,7 +20,7 @@ use sn_domain::ids::{CategoryId, PeriodId, SubscriptionId, TariffId};
 use sn_domain::lang;
 use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
-use sn_domain::payment::providers;
+use sn_domain::payment::{RECURRING_METHOD, providers};
 use sn_domain::plan::PlanKind;
 use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, OfferPromotion, PeriodOffer, Tariff};
@@ -352,6 +352,7 @@ async fn open(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, BotError> 
         _ => {
             cart.tariff_id = None;
             cart.period_id = None;
+            cart.autopay = false;
             cart.extra_devices = 0;
             terms_screen(turn, client, &renewal).await
         }
@@ -754,6 +755,7 @@ pub async fn category(
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     cart.tariff_id = None;
     cart.period_id = None;
+    cart.autopay = false;
     cart.extra_devices = 0;
     cart.category_renew = false;
     cart.menu_category = None;
@@ -973,6 +975,7 @@ async fn tariff_screen(
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     cart.tariff_id = Some(tariff_id);
     cart.period_id = None;
+    cart.autopay = false;
     cart.extra_devices = 0;
     cart.category_renew = renew;
     let renewal = renewing(&services, client, cart, offers).await?;
@@ -1166,6 +1169,7 @@ async fn single_period(
     let c = &*content;
     let cart = turn.session.cart.get_or_insert_with(Cart::default);
     cart.period_id = Some(period_id);
+    cart.autopay = false;
     let renew = cart.category_renew;
     let target = cart.subscription_id;
     match next_step(&services, client, target, &offer.tariff).await? {
@@ -1562,6 +1566,7 @@ pub async fn period(
     }
     if let Some(cart) = turn.session.cart.as_mut() {
         cart.period_id = Some(PeriodId(period_id));
+        cart.autopay = false;
         cart.extra_devices = 0;
     }
     mark(turn, client, PurchaseStep::Picked, Some(tariff_id));
@@ -1613,6 +1618,7 @@ pub async fn change_devices(turn: &mut Turn<'_>, client: &Client) -> Result<Scre
 
 pub async fn devices(turn: &mut Turn<'_>, client: &Client, count: u32) -> Result<Screen, BotError> {
     if let Some(cart) = turn.session.cart.as_mut() {
+        cart.autopay &= cart.extra_devices == count;
         cart.extra_devices = count;
     }
     summary(turn, client).await
@@ -1783,7 +1789,41 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         ));
     }
     let mut keyboard = Keyboard::new();
+    let offer = view.methods.iter().find_map(|m| m.renewal.as_ref());
+    if let Some(offer) = offer {
+        if cart.autopay {
+            lines.blank();
+            lines.add(ui::text(
+                c,
+                "buy.autopay_on",
+                &[("terms", Text(&offer.note))],
+            ));
+        }
+        let (key, data) = if cart.autopay {
+            ("buy.btn.autopay_on", "autopay:off")
+        } else {
+            ("buy.btn.autopay_off", "autopay:on")
+        };
+        keyboard = keyboard.push(ui::button(c, key, &[], data));
+    }
     for method in &view.methods {
+        if cart.autopay
+            && let Some(offer) = &method.renewal
+        {
+            keyboard = keyboard.push(ui::button(
+                c,
+                "buy.btn.method_autopay",
+                &[
+                    ("method", Text(&method.title)),
+                    ("amount", Text(&text::money_exact(offer.amount))),
+                ],
+                format!(
+                    "pay:{}",
+                    pay_target(method.provider, Some(RECURRING_METHOD))
+                ),
+            ));
+            continue;
+        }
         match (&method.unavailable, method.amount) {
             (None, Some(amount)) => {
                 keyboard = keyboard.push(ui::button(
@@ -2301,6 +2341,17 @@ pub async fn change_receipt_email(
         .section(Section::Buy))
 }
 
+pub async fn autopay(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    state: &str,
+) -> Result<Screen, BotError> {
+    if let Some(cart) = turn.session.cart.as_mut() {
+        cart.autopay = state == "on";
+    }
+    summary(turn, client).await
+}
+
 pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<Screen, BotError> {
     let (provider, method) = split_target(target);
     let Some(cart) = turn.session.cart.clone() else {
@@ -2309,6 +2360,14 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
     let Some(cart_request) = request(&cart, turn.session.promo.clone()) else {
         return open(turn, client).await;
     };
+    let ticked = turn
+        .services()
+        .payments()
+        .get(provider)
+        .is_some_and(|p| p.renewal_opt_in().is_some());
+    if method == Some(RECURRING_METHOD) && ticked && !cart.autopay {
+        return summary(turn, client).await;
+    }
     if let Some(screen) = receipt_gate(turn, client, provider, method, "sum").await? {
         return Ok(screen);
     }

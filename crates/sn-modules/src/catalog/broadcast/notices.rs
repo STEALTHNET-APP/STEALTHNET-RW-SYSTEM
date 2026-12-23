@@ -352,6 +352,12 @@ pub const KINDS: &[Kind] = &[
         "Платёжный сервис отменил подписку",
     ),
     kind(
+        "renewal_upcoming",
+        Group::Subscription,
+        "Скоро списание по автоплатежу",
+        "Дата и сумма списания через платёжный сервис",
+    ),
+    kind(
         "renewal_past_due",
         Group::Subscription,
         "Автоплатёж просрочен",
