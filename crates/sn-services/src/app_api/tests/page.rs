@@ -5,7 +5,7 @@ use sn_domain::subscription::{Subscription, SubscriptionStatus};
 use sn_remnawave::RemnawaveApi;
 use sn_remnawave::fake::panel_time;
 
-const IP: &str = "203.0.113.5";
+pub(super) const IP: &str = "203.0.113.5";
 
 async fn page_kit() -> Option<Kit> {
     let kit = app_kit().await?;
@@ -13,7 +13,7 @@ async fn page_kit() -> Option<Kit> {
     Some(kit)
 }
 
-fn link(subscription: &Subscription) -> String {
+pub(super) fn link(subscription: &Subscription) -> String {
     let short = subscription
         .remna
         .as_ref()
@@ -31,17 +31,17 @@ async fn pay(kit: &Kit, key: &str, request: &PaymentRequest) -> AppResult<Paymen
     Box::pin(services.app_api().page_pay(key, request, &meta(IP))).await
 }
 
-async fn payment(kit: &Kit, key: &str, id: Uuid) -> AppResult<PagePayment> {
+pub(super) async fn payment(kit: &Kit, key: &str, id: Uuid) -> AppResult<PagePayment> {
     let app = kit.services.app_api();
     app.page_payment(key, &id.to_string(), &meta(IP)).await
 }
 
-async fn fresh(kit: &Kit, subscription: &Subscription) -> Subscription {
+pub(super) async fn fresh(kit: &Kit, subscription: &Subscription) -> Subscription {
     let mut conn = kit.services.store().conn().await.unwrap();
     conn.subscriptions().get(subscription.id).await.unwrap()
 }
 
-async fn close(kit: &Kit, subscription: &Subscription) {
+pub(super) async fn close(kit: &Kit, subscription: &Subscription) {
     let mut conn = kit.services.store().conn().await.unwrap();
     sqlx::query("UPDATE subscriptions SET ended_at = now() WHERE id = $1")
         .bind(subscription.id.0)
@@ -50,7 +50,7 @@ async fn close(kit: &Kit, subscription: &Subscription) {
         .unwrap();
 }
 
-async fn several(kit: &Kit, scope: RenewalScope) {
+pub(super) async fn several(kit: &Kit, scope: RenewalScope) {
     {
         let mut conn = kit.services.store().conn().await.unwrap();
         conn.settings()
@@ -66,7 +66,7 @@ async fn several(kit: &Kit, scope: RenewalScope) {
     kit.services.set_remna(Some(kit.remna.clone()));
 }
 
-async fn provision_with(
+pub(super) async fn provision_with(
     kit: &Kit,
     owner: ClientId,
     tariff: &Tariff,
@@ -559,7 +559,7 @@ async fn после_оплаты_клиент_возвращается_на_ук
     kit.db.cleanup().await;
 }
 
-async fn vanish(kit: &Kit, subscription: &Subscription) {
+pub(super) async fn vanish(kit: &Kit, subscription: &Subscription) {
     let sync = kit.services.remna_sync();
     assert!(sync.refresh_subscription(subscription.id).await.unwrap());
     let user = subscription.remna.as_ref().unwrap().user_id;

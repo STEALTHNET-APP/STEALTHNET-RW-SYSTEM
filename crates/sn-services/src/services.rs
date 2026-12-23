@@ -138,6 +138,7 @@ struct Inner {
     own_site: crate::own_site::SiteCache,
     trial_gate: crate::app_api::TrialGate,
     free_gate: crate::app_api::FreeGate,
+    page_gate: crate::app_api::PageGate,
     relay_log: crate::ext_modules::relay::RelayLog,
 }
 
@@ -217,6 +218,7 @@ impl Services {
                 own_site: crate::own_site::SiteCache::default(),
                 trial_gate: crate::app_api::TrialGate::default(),
                 free_gate: crate::app_api::FreeGate::default(),
+                page_gate: crate::app_api::PageGate::default(),
                 relay_log: crate::ext_modules::relay::RelayLog::default(),
             }),
         }
@@ -945,6 +947,10 @@ impl Services {
 
     pub(crate) fn free_gate(&self) -> &crate::app_api::FreeGate {
         &self.inner.free_gate
+    }
+
+    pub(crate) fn page_gate(&self) -> &crate::app_api::PageGate {
+        &self.inner.page_gate
     }
 
     pub(crate) fn own_site_cache(&self) -> &crate::own_site::SiteCache {

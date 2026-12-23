@@ -14,6 +14,7 @@ use std::borrow::Cow;
 
 mod account;
 mod devices;
+mod extras;
 mod free;
 mod guest;
 mod key;
@@ -26,6 +27,11 @@ mod turns;
 
 pub use account::{AccountLogin, CodeSent, LoginRequest, SignIn};
 pub use devices::{AppDeviceView, DeviceId, DeviceList, Registered, Registration};
+pub(crate) use extras::PageGate;
+pub use extras::{
+    DevicesItem, PageBonus, PageDevices, PageInvoice, PageItems, PageReason, PageTopUp,
+    PageTraffic, TopUpWay, TrafficItem,
+};
 pub(crate) use free::FreeGate;
 pub use free::{AppFreeTraffic, FREE_BATCH, FREE_BUDGET, FreeRun};
 pub(crate) use guest::TrialGate;
@@ -33,8 +39,8 @@ pub use guest::{Entered, GuestRequest};
 pub use key::{AppSession, KeyAccess, KeyRequest, Viewer};
 pub use page::{PAGE_RETURN_PATH, PagePayment, PagePlan, PagePlans, PageSubscription};
 pub use payments::{
-    AppMethod, AppOption, AppPayment, AppPlan, PaymentCreated, PaymentRequest, PaymentReturn,
-    Plans, ReturnStatus, WithExtraDevices,
+    AppMethod, AppOption, AppPayment, AppPlan, PaidFor, PaymentCreated, PaymentRequest,
+    PaymentReturn, Plans, ReturnStatus, WithExtraDevices,
 };
 pub use status::{AppStatus, AppSubscription, AppTariff, UserType, VpnProfile};
 

@@ -52,9 +52,16 @@ pub struct PagePayment {
     pub subscription: PageSubscription,
 }
 
-struct Page {
-    viewer: Viewer,
-    subscription: Subscription,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Gate {
+    Plans,
+    Extras,
+    Status,
+}
+
+pub(super) struct Page {
+    pub(super) viewer: Viewer,
+    pub(super) subscription: Subscription,
 }
 
 pub(super) struct Devices {
@@ -71,7 +78,7 @@ impl AppApi<'_> {
         let Page {
             viewer,
             subscription,
-        } = self.page(key, meta).await?;
+        } = self.page(key, meta, Gate::Plans).await?;
         let guest = self.is_guest(viewer.client_id).await?;
         let standing = self
             .standing_of(std::slice::from_ref(&subscription))
@@ -108,7 +115,7 @@ impl AppApi<'_> {
         let Page {
             viewer,
             subscription,
-        } = self.page(key, meta).await?;
+        } = self.page(key, meta, Gate::Plans).await?;
         let mut picked = self.pick(viewer, request).await?;
         let devices = self.kept_devices(&mut picked.offer, &subscription).await?;
         let basket = Basket {
@@ -130,9 +137,13 @@ impl AppApi<'_> {
         let Page {
             viewer,
             subscription,
-        } = self.page(key, meta).await?;
+        } = self.page(key, meta, Gate::Status).await?;
         let (order, payment) = self.own_payment(viewer, id).await?;
-        if order.subscription_id != Some(subscription.id) {
+        let own = order.subscription_id == Some(subscription.id) || {
+            let mut conn = self.services.store().conn().await?;
+            conn.app_page().made_for(order.id, subscription.id).await?
+        };
+        if !own {
             return Err(Refusal::not_found().into());
         }
         Ok(PagePayment {
@@ -145,8 +156,15 @@ impl AppApi<'_> {
         self.returned(order_id, self.settings().page_link).await
     }
 
-    async fn page(&self, key: &str, meta: &RequestMeta) -> AppResult<Page> {
-        if !self.settings().key_page {
+    pub(super) async fn page(&self, key: &str, meta: &RequestMeta, gate: Gate) -> AppResult<Page> {
+        let settings = self.settings();
+        let extras = settings.key_topup || settings.key_items;
+        let open = match gate {
+            Gate::Plans => settings.key_page,
+            Gate::Extras => extras,
+            Gate::Status => settings.key_page || extras,
+        };
+        if !open {
             return Err(Refusal::key_page_disabled().into());
         }
         self.pace(rules::APP_PAGE_IP, &address_key(meta.ip.as_deref()))
@@ -174,7 +192,10 @@ impl AppApi<'_> {
         })
     }
 
-    async fn page_subscription(&self, subscription: &Subscription) -> AppResult<PageSubscription> {
+    pub(super) async fn page_subscription(
+        &self,
+        subscription: &Subscription,
+    ) -> AppResult<PageSubscription> {
         let tariff = match subscription.tariff_id {
             Some(id) => {
                 let mut conn = self.services.store().conn().await?;

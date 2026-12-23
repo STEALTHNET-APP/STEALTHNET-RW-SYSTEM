@@ -49,6 +49,8 @@ pub struct Settings {
     pub guest: bool,
     pub key_login: bool,
     pub key_page: bool,
+    pub key_topup: bool,
+    pub key_items: bool,
     pub trial_days: u32,
     pub trial_traffic_gb: Option<u32>,
     pub trials_per_ip: u32,
@@ -63,6 +65,8 @@ impl Default for Settings {
             guest: true,
             key_login: false,
             key_page: false,
+            key_topup: false,
+            key_items: false,
             trial_days: TRIAL_DAYS_DEFAULT,
             trial_traffic_gb: None,
             trials_per_ip: TRIALS_PER_IP_DEFAULT,
@@ -192,6 +196,8 @@ impl Settings {
             guest: config_flag(config, "guest").unwrap_or(base.guest),
             key_login: config_flag(config, "key_login").unwrap_or(base.key_login),
             key_page: config_flag(config, "key_page").unwrap_or(base.key_page),
+            key_topup: config_flag(config, "key_topup").unwrap_or(base.key_topup),
+            key_items: config_flag(config, "key_items").unwrap_or(base.key_items),
             trial_days: number(
                 config,
                 "trial_days",
@@ -251,6 +257,16 @@ impl Module for AppApiModule {
                 "key_page",
                 "Оплата на своей странице подписки",
                 "Своя страница подписки по её ссылке показывает тарифы и выставляет счёт на продление. Бесплатный доступ и устройства не трогает. Работает и без входа по ключу",
+            ),
+            SettingField::flag(
+                "key_topup",
+                "Пополнение баланса на своей странице подписки",
+                "Своя страница подписки выставляет счёт на пополнение баланса владельца. Сам баланс страница не видит и не тратит. Работает и без оплаты продления",
+            ),
+            SettingField::flag(
+                "key_items",
+                "Трафик и устройства на своей странице подписки",
+                "Своя страница подписки продаёт пакеты трафика и доп. устройства к этой подписке. Нужен включённый модуль «Доп. опции». Работает и без оплаты продления",
             ),
             SettingField::text(
                 "page_link",
@@ -384,6 +400,28 @@ mod tests {
                 ..page
             },
             Settings::default()
+        );
+    }
+
+    #[test]
+    fn пополнение_и_опции_на_странице_включаются_по_отдельности() {
+        let old = parse(json!({ "key_page": true, "key_login": true })).unwrap();
+        assert_eq!((old.key_topup, old.key_items), (false, false));
+        let topup = parse(json!({ "key_topup": true })).unwrap();
+        assert_eq!(
+            topup,
+            Settings {
+                key_topup: true,
+                ..Settings::default()
+            }
+        );
+        let items = parse(json!({ "key_items": "true" })).unwrap();
+        assert_eq!(
+            items,
+            Settings {
+                key_items: true,
+                ..Settings::default()
+            }
         );
     }
 

@@ -18,7 +18,7 @@ use sn_domain::client::Locale;
 use sn_domain::ids::{CategoryId, SubscriptionId};
 use sn_domain::lang;
 use sn_domain::money::{Amount, Money};
-use sn_domain::order::{Order, OrderStatus, PurchaseIntent};
+use sn_domain::order::{Order, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::payment::{Payment, PaymentStatus, RECURRING_METHOD};
 use sn_domain::plan::{HeldSubscription, single_target};
 use sn_domain::subscription::{Subscription, SubscriptionKind};
@@ -139,8 +139,26 @@ impl ReturnStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaidFor {
+    Plan,
+    TopUp,
+    Items,
+}
+
+impl PaidFor {
+    const fn of(kind: OrderKind) -> Self {
+        match kind {
+            OrderKind::TopUp => PaidFor::TopUp,
+            OrderKind::Module => PaidFor::Items,
+            _ => PaidFor::Plan,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaymentReturn {
+    pub paid_for: PaidFor,
     pub status: ReturnStatus,
     pub link: Option<String>,
     pub locale: Locale,
@@ -170,7 +188,7 @@ pub fn units(amount: Amount) -> Number {
         .unwrap_or_else(|| Number::from(amount.minor / scale))
 }
 
-fn price(money: Money) -> Number {
+pub(super) fn price(money: Money) -> Number {
     units(money.into())
 }
 
@@ -215,7 +233,7 @@ fn option_not_found() -> Refusal {
     )
 }
 
-fn method_unavailable() -> Refusal {
+pub(super) fn method_unavailable() -> Refusal {
     Refusal::of(
         400,
         "payment_method_unavailable",
@@ -251,7 +269,7 @@ fn payments_unavailable() -> Refusal {
     )
 }
 
-fn explain(err: ServiceError) -> AppError {
+pub(super) fn explain(err: ServiceError) -> AppError {
     match &err {
         ServiceError::Domain(
             DomainError::PeriodNotFound(_)
@@ -330,7 +348,7 @@ pub(super) fn shown(order: &Order, payment: Option<&Payment>) -> AppPayment {
     }
 }
 
-async fn find(conn: &mut Conn, id: Uuid) -> AppResult<Option<(Order, Option<Payment>)>> {
+pub(super) async fn find(conn: &mut Conn, id: Uuid) -> AppResult<Option<(Order, Option<Payment>)>> {
     match conn.payments().by_public_id(id).await {
         Ok(payment) => {
             let order = conn.orders().get(payment.order_id).await?;
@@ -446,7 +464,7 @@ impl AppApi<'_> {
         })
     }
 
-    fn methods_for(&self, total: Money) -> Vec<CheckoutMethod> {
+    pub(super) fn methods_for(&self, total: Money) -> Vec<CheckoutMethod> {
         let registry = self.services.payments();
         let found = sn_payments::plain_methods(registry.checkout_methods(&MethodsContext {
             currency: total.currency,
@@ -579,21 +597,32 @@ impl AppApi<'_> {
             .find(|period| period.period_id.to_string() == request.price_option_id.trim())
             .cloned()
             .ok_or_else(option_not_found)?;
-        let (provider, method) = split_method(&request.method);
+        let (provider, method) = self
+            .external_method(viewer, &request.method, request.email.as_deref())
+            .await?;
+        Ok(Picked {
+            offer,
+            period,
+            provider,
+            method,
+        })
+    }
+
+    pub(super) async fn external_method(
+        &self,
+        viewer: Viewer,
+        id: &str,
+        email: Option<&str>,
+    ) -> AppResult<(String, Option<String>)> {
+        let (provider, method) = split_method(id);
         let external = self.services.payments().get(provider).is_some_and(|found| {
             found.kind() == ProviderKind::External && !found.needs_phone(method)
         });
         if !external || method == Some(RECURRING_METHOD) {
             return Err(method_unavailable().into());
         }
-        self.receipt_email(viewer, provider, method, request.email.as_deref())
-            .await?;
-        Ok(Picked {
-            offer,
-            period,
-            provider: provider.to_string(),
-            method: method.map(str::to_string),
-        })
+        self.receipt_email(viewer, provider, method, email).await?;
+        Ok((provider.to_string(), method.map(str::to_string)))
     }
 
     pub(super) async fn charge(
@@ -688,7 +717,7 @@ impl AppApi<'_> {
         Ok(())
     }
 
-    fn return_url(&self, path: &str) -> Option<String> {
+    pub(super) fn return_url(&self, path: &str) -> Option<String> {
         let settings = self.services.settings();
         let base = settings.public_url.as_deref()?.trim().trim_end_matches('/');
         (!base.is_empty()).then(|| {
@@ -768,6 +797,9 @@ impl AppApi<'_> {
             link
         });
         Ok(PaymentReturn {
+            paid_for: found
+                .as_ref()
+                .map_or(PaidFor::Plan, |(order, _)| PaidFor::of(order.kind)),
             status,
             link,
             locale: self.services.locale_of(locale),

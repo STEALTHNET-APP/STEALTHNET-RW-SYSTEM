@@ -49,7 +49,7 @@ const BY_FREE_EMAIL: [&str; 4] = [
 const HELD_SINCE: &str = "SELECT 1 FROM client_identities i JOIN clients c ON c.id = i.client_id \
      AND c.deleted_at IS NULL WHERE i.created_at <= x.deleted_at";
 
-const BY_CLIENT: [&str; 73] = [
+const BY_CLIENT: [&str; 74] = [
     "DELETE FROM client_credentials t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_consents t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_sessions t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
@@ -81,6 +81,8 @@ const BY_CLIENT: [&str; 73] = [
     "DELETE FROM traffic_exceeds t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM traffic_limit_rule_clients t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM node_quota_events t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
+    "DELETE FROM app_page_orders o USING subscriptions s \
+     WHERE o.subscription_id = s.id AND s.client_id = ANY($1)",
     "DELETE FROM node_quota_orders o USING subscriptions s \
      WHERE o.subscription_id = s.id AND s.client_id = ANY($1)",
     "DELETE FROM node_quota_counters c USING subscriptions s \

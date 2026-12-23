@@ -239,6 +239,11 @@ pub mod rules {
         limit: 60,
         window_seconds: 60,
     };
+    pub const APP_PAGE_INVOICE: RateRule = RateRule {
+        scope: "app_page_invoice",
+        limit: 20,
+        window_seconds: 600,
+    };
     pub const GUEST_BUY_IP: RateRule = RateRule {
         scope: "guest_buy_ip",
         limit: 10,

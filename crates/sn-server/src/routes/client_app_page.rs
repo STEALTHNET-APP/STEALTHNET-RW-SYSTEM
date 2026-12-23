@@ -2,7 +2,7 @@ use axum::http::{HeaderValue, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use sn_domain::bot_content::escape;
 use sn_domain::client::Locale;
-use sn_services::app_api::{PaymentReturn, ReturnStatus};
+use sn_services::app_api::{PaidFor, PaymentReturn, ReturnStatus};
 
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; \
                       form-action 'none'; frame-ancestors 'none'";
@@ -65,6 +65,52 @@ fn page_words(status: ReturnStatus, locale: Locale) -> (&'static str, &'static s
     }
 }
 
+fn topup_text(status: ReturnStatus, locale: Locale) -> Option<&'static str> {
+    match (status, locale) {
+        (ReturnStatus::Success, Locale::Ru) => {
+            Some("Деньги зачисляются на баланс. Он виден в боте и личном кабинете.")
+        }
+        (ReturnStatus::Success, Locale::En) => {
+            Some("The money is being added to the balance. See it in the bot or your account.")
+        }
+        (ReturnStatus::Pending, Locale::Ru) => {
+            Some("Деньги появятся на балансе, как только придёт подтверждение оплаты.")
+        }
+        (ReturnStatus::Pending, Locale::En) => {
+            Some("The money will be added to the balance once the payment is confirmed.")
+        }
+        (ReturnStatus::Failed, _) => None,
+    }
+}
+
+fn items_text(status: ReturnStatus, locale: Locale) -> Option<&'static str> {
+    match (status, locale) {
+        (ReturnStatus::Success, Locale::Ru) => {
+            Some("Покупка уже добавляется к подписке. Откройте свою страницу подписки.")
+        }
+        (ReturnStatus::Success, Locale::En) => {
+            Some("Your purchase is being added to the subscription. Open your subscription page.")
+        }
+        (ReturnStatus::Pending, Locale::Ru) => {
+            Some("Покупка добавится к подписке, как только придёт подтверждение оплаты.")
+        }
+        (ReturnStatus::Pending, Locale::En) => {
+            Some("Your purchase will be added to the subscription once the payment is confirmed.")
+        }
+        (ReturnStatus::Failed, _) => None,
+    }
+}
+
+fn after_page(back: &PaymentReturn) -> (&'static str, &'static str) {
+    let (title, renewal) = page_words(back.status, back.locale);
+    let own = match back.paid_for {
+        PaidFor::Plan => None,
+        PaidFor::TopUp => topup_text(back.status, back.locale),
+        PaidFor::Items => items_text(back.status, back.locale),
+    };
+    (title, own.unwrap_or(renewal))
+}
+
 pub fn page(brand: &str, back: &PaymentReturn) -> String {
     let label = match back.locale {
         Locale::Ru => "Вернуться в приложение",
@@ -107,12 +153,7 @@ pub fn response(brand: &str, back: &PaymentReturn) -> Response {
 pub fn from_page(brand: &str, back: &PaymentReturn) -> Response {
     match &back.link {
         Some(link) => sealed(Redirect::to(link)),
-        None => sealed(Html(html(
-            brand,
-            back.locale,
-            page_words(back.status, back.locale),
-            "",
-        ))),
+        None => sealed(Html(html(brand, back.locale, after_page(back), ""))),
     }
 }
 
@@ -137,6 +178,7 @@ mod tests {
 
     fn back(status: ReturnStatus, link: Option<&str>, locale: Locale) -> PaymentReturn {
         PaymentReturn {
+            paid_for: PaidFor::Plan,
             status,
             link: link.map(str::to_string),
             locale,
@@ -160,6 +202,25 @@ mod tests {
         let english = page("VPN", &back(ReturnStatus::Success, None, Locale::En));
         assert!(english.contains("<h1>Payment received</h1>"));
         assert!(english.contains("<html lang=\"en\">"));
+    }
+
+    #[test]
+    fn после_пополнения_и_покупки_опций_страница_не_говорит_о_продлении() {
+        for locale in [Locale::Ru, Locale::En] {
+            for status in [ReturnStatus::Success, ReturnStatus::Pending] {
+                let plan = after_page(&back(status, None, locale));
+                assert_eq!(plan, page_words(status, locale));
+                for paid_for in [PaidFor::TopUp, PaidFor::Items] {
+                    let other = after_page(&PaymentReturn {
+                        paid_for,
+                        ..back(status, None, locale)
+                    });
+                    assert_eq!(other.0, plan.0);
+                    assert_ne!(other.1, plan.1);
+                    assert!(!other.1.contains("срок") && !other.1.contains("renew"));
+                }
+            }
+        }
     }
 
     #[test]

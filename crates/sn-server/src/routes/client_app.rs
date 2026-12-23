@@ -40,6 +40,10 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .route("/key/plans", post(page_plans))
         .route("/key/payments", post(page_pay))
         .route("/key/payments/status", post(page_payment))
+        .route("/key/topup", post(page_topup))
+        .route("/key/topup/options", post(page_topup_options))
+        .route("/key/items", post(page_items))
+        .route("/key/items/checkout", post(page_item))
         .route("/key/payment-return", get(page_return))
         .route("/status", get(status))
         .route("/subscription/status", get(status))
@@ -499,6 +503,10 @@ struct PageBody {
     key: Option<String>,
     #[serde(alias = "paymentId", deserialize_with = "text")]
     payment_id: Option<String>,
+    #[serde(deserialize_with = "text")]
+    amount: Option<String>,
+    #[serde(alias = "itemId", deserialize_with = "text")]
+    item_id: Option<String>,
     #[serde(flatten)]
     order: PayBody,
 }
@@ -553,6 +561,80 @@ async fn page_payment(
         )
         .await?;
     Ok(answer(StatusCode::OK, fields(&payment)))
+}
+
+async fn page_topup_options(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[("key", &body.key)])?;
+    let options = state
+        .services
+        .app_api()
+        .page_topup_options(body.key.as_deref().unwrap_or_default(), &meta)
+        .await?;
+    Ok(answer(StatusCode::OK, fields(&options)))
+}
+
+async fn page_topup(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[
+        ("key", &body.key),
+        ("amount", &body.amount),
+        ("method", &body.order.method),
+    ])?;
+    let invoice = state
+        .services
+        .app_api()
+        .page_topup(
+            body.key.as_deref().unwrap_or_default(),
+            body.amount.as_deref().unwrap_or_default(),
+            body.order.method.as_deref().unwrap_or_default(),
+            &meta,
+        )
+        .await?;
+    Ok(answer(StatusCode::CREATED, fields(&invoice)))
+}
+
+async fn page_items(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[("key", &body.key)])?;
+    let items = state
+        .services
+        .app_api()
+        .page_items(body.key.as_deref().unwrap_or_default(), &meta)
+        .await?;
+    Ok(answer(StatusCode::OK, fields(&items)))
+}
+
+async fn page_item(
+    State(state): State<AppState>,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<PageBody>,
+) -> Answer {
+    required(&[
+        ("key", &body.key),
+        ("item_id", &body.item_id),
+        ("method", &body.order.method),
+    ])?;
+    let invoice = state
+        .services
+        .app_api()
+        .page_item(
+            body.key.as_deref().unwrap_or_default(),
+            body.item_id.as_deref().unwrap_or_default(),
+            body.order.method.as_deref().unwrap_or_default(),
+            &meta,
+        )
+        .await?;
+    Ok(answer(StatusCode::CREATED, fields(&invoice)))
 }
 
 async fn page_return(

@@ -1216,3 +1216,140 @@ async fn продление_с_докупленными_устройствами
     }
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn пополнение_и_опции_по_ссылке_через_http() {
+    let Some(h) = super::admin_access::access_http().await else {
+        return;
+    };
+    h.services().set_remna(Some(h.remna.clone()));
+    open(&h).await;
+    cashier(&h).await;
+    let tariff = one_device(&h).await;
+    let client = h.client(7_950).await;
+    let user = held(&h, client, start() + chrono::Duration::days(9)).await;
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query("UPDATE subscriptions SET tariff_id = $1 WHERE short_uuid = $2")
+            .bind(tariff.id.0)
+            .bind(&user.short_uuid)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    let link = user.subscription_url.clone();
+    let paths = [
+        ("/key/topup/options", "key_topup_disabled"),
+        ("/key/topup", "key_topup_disabled"),
+        ("/key/items", "key_items_disabled"),
+        ("/key/items/checkout", "key_items_disabled"),
+    ];
+    let full = json!({ "key": link, "amount": 300, "item_id": "devices:1", "method": "robokassa" });
+    configure(&h, json!({ "key_page": true, "key_login": true })).await;
+    for (path, code) in paths {
+        let reply = call(Method::POST, path).body(full.clone()).send(&h).await;
+        assert_eq!(reply.error(), (403, code.into()), "{path}");
+        let reply = call(Method::GET, path).send(&h).await;
+        assert_eq!(reply.error(), (405, "method_not_allowed".into()), "{path}");
+    }
+    let plans = async || {
+        let reply = call(Method::POST, "/key/plans")
+            .body(json!({ "key": link }))
+            .send(&h)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        reply.json()
+    };
+    let before = plans().await;
+    configure(
+        &h,
+        json!({ "key_page": true, "key_topup": true, "key_items": true }),
+    )
+    .await;
+    assert_eq!(plans().await, before, "ответ с тарифами прежний");
+
+    for (path, fields) in [
+        ("/key/topup/options", json!(["key"])),
+        ("/key/topup", json!(["key", "amount", "method"])),
+        ("/key/items", json!(["key"])),
+        ("/key/items/checkout", json!(["key", "item_id", "method"])),
+    ] {
+        let reply = call(Method::POST, path).body(json!({})).send(&h).await;
+        assert_eq!(reply.error(), (400, "invalid_request".into()), "{path}");
+        assert_eq!(reply.json()["fields"], fields, "{path}");
+    }
+
+    let reply = call(Method::POST, "/key/items")
+        .body(json!({ "key": link }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let shown = reply.json();
+    assert_eq!(shown["traffic"]["available"], json!(false));
+    assert_eq!(shown["devices"]["available"], json!(true));
+    assert_eq!(shown["devices"]["max_count"], 5);
+    assert!(!reply.text.contains(&user.short_uuid));
+    let method = shown["payment_methods"][0]["id"].clone();
+    let reply = call(Method::POST, "/key/topup/options")
+        .body(json!({ "key": link }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert!(reply.json().get("balance").is_none());
+
+    let ended = call(Method::POST, "/key/items/checkout")
+        .body(json!({ "key": link, "item_id": "devices:1", "method": method }))
+        .send(&h)
+        .await;
+    assert_eq!(ended.error(), (409, "options_unavailable".into()));
+    assert_eq!(rows(&h, "app_page_orders").await, 0);
+    {
+        let mut conn = h.services().store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE subscriptions SET expire_at = now() + interval '9 days' WHERE short_uuid = $1",
+        )
+        .bind(&user.short_uuid)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+
+    for (path, extra) in [
+        ("/key/topup", json!({ "amount": 300 })),
+        ("/key/topup", json!({ "amount": "300.00" })),
+        ("/key/items/checkout", json!({ "item_id": "devices:1" })),
+        ("/key/items/checkout", json!({ "itemId": "devices:1" })),
+    ] {
+        let mut body = json!({ "key": link, "method": method });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let reply = call(Method::POST, path).body(body).send(&h).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{path}: {}", reply.text);
+        let created = reply.json();
+        assert_eq!(created["status"], "pending");
+        assert_eq!(created["currency"], "RUB");
+        let id = created["payment_id"].as_str().unwrap();
+        assert_eq!(
+            created["payment_url"],
+            json!(format!("https://panel.example.com/api/pay/{id}"))
+        );
+        let reply = call(Method::POST, "/key/payments/status")
+            .body(json!({ "key": link, "payment_id": id }))
+            .send(&h)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        assert_eq!(reply.json()["tariff_id"], Value::Null);
+    }
+    assert_eq!(
+        rows(&h, "app_page_orders").await,
+        2,
+        "повторы без новых счетов"
+    );
+    assert_eq!(
+        rows(&h, "client_sessions").await,
+        0,
+        "страница не открывает сессий"
+    );
+    h.db.cleanup().await;
+}

@@ -310,6 +310,10 @@ pub trait Db: Send {
         AppFreeRepo::new(self.conn())
     }
 
+    fn app_page(&mut self) -> AppPageRepo<'_> {
+        AppPageRepo::new(self.conn())
+    }
+
     fn tariffs(&mut self) -> TariffsRepo<'_> {
         TariffsRepo::new(self.conn())
     }
