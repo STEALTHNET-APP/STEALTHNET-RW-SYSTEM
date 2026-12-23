@@ -671,7 +671,7 @@ async fn пароль_меняется_в_кабинете_и_выдаётся_�
 async fn шаблоны_писем_сохраняются_проверяются_и_уходят_на_проверку() {
     use crate::mail_letters::{DraftLetter, DraftTexts, LangDrafts, LettersUpdate, Saved};
     use sn_domain::client::Locale;
-    use sn_domain::mail_letters::{Group, LetterId};
+    use sn_domain::mail_letters::{CATALOG, Group, LetterId};
     let registry = ModuleRegistry::new(vec![Arc::new(MailModule)]).unwrap();
     let Some(env) = env_with(registry).await else {
         return;
@@ -680,7 +680,7 @@ async fn шаблоны_писем_сохраняются_проверяются
     let admin = owner(services).await;
     let letters = services.letters();
     let view = letters.view().await.unwrap();
-    assert_eq!(view.letters.len(), 50);
+    assert_eq!(view.letters.len(), CATALOG.len());
     assert!(!view.sends);
     let ready = |view: &crate::mail_letters::LettersView| {
         view.letters
