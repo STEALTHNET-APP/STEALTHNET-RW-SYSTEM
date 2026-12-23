@@ -56,6 +56,7 @@ pub const UNIQUE_FIELDS: &[(&str, Option<&str>)] = &[
     ("auto_broadcast_codes_promo_key", None),
     ("auto_broadcast_codes_discount_key", None),
     ("client_discounts_request_key", None),
+    ("client_discounts_invited_key", None),
     ("client_discount_uses_order_key", None),
     ("client_site_notices_origin_key", None),
     ("client_tariff_blocks_client_tariff_key", None),

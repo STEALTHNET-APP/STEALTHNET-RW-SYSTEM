@@ -13,6 +13,7 @@ pub mod referral_audit {
     pub const BALANCE_DEBITED: &str = "client.referral_debited";
     pub const PERCENT_CHANGED: &str = "client.referral_percent";
     pub const INVITED_VIEW_CHANGED: &str = "client.referral_invited_view";
+    pub const FRIENDS_CHANGED: &str = "client.referral_friends";
     pub const FROM_MAIN: &str = "client.referral_from_main";
 }
 

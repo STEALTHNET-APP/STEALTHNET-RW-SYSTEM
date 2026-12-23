@@ -254,7 +254,7 @@ impl RewardFilter {
 
 const PROMO_LINE: &str = r#"[{"kind": {"type": "adjustment", "source": {"type": "promo"}}}]"#;
 const PERSONAL_LINE: &str =
-    r#"[{"kind": {"type": "adjustment", "source": {"type": "personal_discount"}}}]"#;
+    r#"$.lines[*].kind.source ? (@.type == "personal_discount" && !(@.invitation == true))"#;
 
 pub(super) fn own_money(payment: &str) -> String {
     format!(
@@ -268,7 +268,7 @@ pub(super) fn own_money(payment: &str) -> String {
 fn purchase_sql() -> String {
     format!(
         "SELECT (p.status = 'refunded' OR o.status = 'refunded') AS refunded, \
-           (COALESCE(o.quote -> 'lines' @> $2::jsonb OR o.quote -> 'lines' @> $3::jsonb, false) \
+           (COALESCE(o.quote -> 'lines' @> $2::jsonb OR jsonb_path_exists(o.quote, $3::jsonpath), false) \
              OR EXISTS (SELECT 1 FROM promo_redemptions r \
              WHERE r.order_id = o.id AND r.status <> 'released')) AS promo \
          FROM payments p JOIN orders o ON o.id = p.order_id \

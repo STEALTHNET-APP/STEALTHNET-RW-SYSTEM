@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod first_tests;
+pub mod friend_discount;
 #[cfg(test)]
 mod gift_tests;
 pub mod invited;
@@ -14,7 +15,9 @@ pub mod terms;
 mod tests;
 pub mod welcome;
 
-use crate::catalog::{antibot, config_flag, installation_currency, module_config, start_param};
+use crate::catalog::{
+    antibot, config_flag, db_now, installation_currency, module_config, start_param,
+};
 use crate::context::{BalanceChange, ModuleContext, Notification};
 use crate::error::ModuleError;
 use crate::module::{BotEntry, Module, ModuleConfig, ScheduledTask};
@@ -33,12 +36,13 @@ use sn_domain::payment::{PaymentStatus, ProviderId, providers};
 use sn_domain::settings::{SettingField, keys};
 use sn_domain::{format, lang};
 use sn_store::{
-    ActorKind, AuditEntry, Db, ReferralLevel, StoreError, audit_entity, referral_audit,
+    ActorKind, AuditEntry, Db, ReferralLevel, StoreError, Tx, audit_entity, referral_audit,
 };
 use std::sync::LazyLock;
 use std::time::Duration;
 use uuid::Uuid;
 
+pub use friend_discount::{FriendDiscount, FriendView, InvitationOffer};
 pub use rewards::{TEMPLATE_REWARD, TEMPLATE_REWARD_WAITING};
 pub use store::{Transfer, Withdrawal, WithdrawalFilter, WithdrawalStatus};
 pub use terms::{FirstPayments, FriendBonus, Gift, Model, Terms, gift_label};
@@ -640,6 +644,8 @@ pub struct ReferralOverview {
     pub first: Option<FirstPayments>,
     pub friend: Option<FriendBonus>,
     pub welcome: Option<WelcomeOffer>,
+    pub friend_discount: Option<FriendView>,
+    pub invitation: Option<InvitationOffer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -748,7 +754,21 @@ pub async fn set_percent(
     let mut tx = ctx.store.begin().await?;
     tx.clients().get(client_id).await?;
     ensure_code(&mut tx, client_id).await?;
-    let before = store::replace_percent(&mut tx, client_id, percent).await?;
+    change_percent(&mut tx, client_id, percent, admin_id).await?;
+    tx.commit().await?;
+    let mut conn = ctx.store.conn().await?;
+    let currency = installation_currency(&mut conn).await?;
+    let offset = ctx.core.core_settings().remna_offset();
+    store::referrer(&mut conn, client_id, currency, offset).await
+}
+
+async fn change_percent(
+    tx: &mut Tx,
+    client_id: ClientId,
+    percent: Option<u8>,
+    admin_id: AdminId,
+) -> Result<(), StoreError> {
+    let before = store::replace_percent(tx, client_id, percent).await?;
     if before != percent {
         tx.audit()
             .record(&AuditEntry {
@@ -762,10 +782,7 @@ pub async fn set_percent(
             })
             .await?;
     }
-    tx.commit().await?;
-    let mut conn = ctx.store.conn().await?;
-    let currency = installation_currency(&mut conn).await?;
-    store::referrer(&mut conn, client_id, currency).await
+    Ok(())
 }
 
 pub async fn bot_invite(db: &mut impl Db, code: &str) -> Result<Option<String>, StoreError> {
@@ -782,6 +799,7 @@ pub async fn overview(
     ctx: &ModuleContext,
     client_id: ClientId,
 ) -> Result<ReferralOverview, ModuleError> {
+    friend_discount::finish_joining(ctx, client_id).await?;
     let mut conn = ctx.store.conn().await?;
     let currency = installation_currency(&mut conn).await?;
     let settings = settings(&mut conn, currency).await?;
@@ -814,9 +832,18 @@ pub async fn overview(
             Some(gift)
         }
     };
+    let now = db_now(&mut conn).await?;
+    let offset = ctx.core.core_settings().remna_offset();
+    let friend_discount = friend_discount::friend_discount(&mut conn, client_id)
+        .await?
+        .filter(|terms| terms.ends_at.is_none_or(|end| end > now))
+        .map(|terms| terms.view(offset, now));
+    let invitation = friend_discount::invitation(&mut conn, client_id, offset).await?;
     drop(conn);
     let welcome = welcome::offer(ctx, client_id).await?;
     Ok(ReferralOverview {
+        friend_discount,
+        invitation,
         code,
         bot_link,
         invited,
@@ -941,7 +968,11 @@ pub async fn link_by_start_param(
         return Ok(false);
     }
     let linked = store::link(&mut tx, client_id, referrer).await?;
+    let granted = linked && friend_discount::grant(&mut tx, referrer, client_id).await?;
     tx.commit().await?;
+    if granted {
+        friend_discount::check(ctx, client_id).await?;
+    }
     Ok(linked)
 }
 
@@ -1734,6 +1765,7 @@ async fn reward_payment(
         }
     }
     welcome::earn(ctx, payment_id, payer, amount, provider, &terms).await?;
+    friend_discount::check(ctx, payer).await?;
     Ok(())
 }
 
@@ -1745,11 +1777,8 @@ pub async fn guest_entered(
     let Some(param) = start_param::with_referral(None, Some(code)) else {
         return Ok(());
     };
-    if !link_by_start_param(ctx, client_id, &param).await? {
+    if !friend_discount::join(ctx, client_id, &param).await? {
         return Ok(());
-    }
-    if let Err(err) = tell_joined(ctx, client_id).await {
-        tracing::warn!(error = %err, "уведомление о новом реферале не поставлено");
     }
     let payments = {
         let mut conn = ctx.store.conn().await?;
@@ -1867,14 +1896,9 @@ impl Module for ReferralModule {
                 client_id,
                 start_param: Some(param),
                 ..
-            } => {
-                if link_by_start_param(ctx, *client_id, param).await?
-                    && let Err(err) = tell_joined(ctx, *client_id).await
-                {
-                    tracing::warn!(error = %err, "уведомление о новом реферале не поставлено");
-                }
-                Ok(())
-            }
+            } => friend_discount::join(ctx, *client_id, param)
+                .await
+                .map(|_| ()),
             DomainEvent::PaymentPaid {
                 payment_id,
                 client_id,

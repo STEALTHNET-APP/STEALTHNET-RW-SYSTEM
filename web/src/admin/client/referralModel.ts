@@ -1,3 +1,4 @@
+import type { FriendDiscount } from '../referral/friendModel';
 import type { Reward, RewardCounts } from '../referral/giftModel';
 
 type Money = { minor: number; currency: string };
@@ -61,6 +62,7 @@ export type ReferralSection = {
   wallet?: ReferralWallet;
   gifts?: RewardCounts & { on: boolean };
   percent?: { personal: number | null; general: number };
+  friend?: FriendDiscount;
   invited: InvitedPage;
 };
 

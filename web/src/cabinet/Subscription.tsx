@@ -10,7 +10,7 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { CabinetHighlights } from '../highlights/CabinetHighlights';
 import { QrCode } from '../lib/qr';
-import { friendBonusText, giftLabel, siteInviteLink } from '../lib/referral';
+import { friendGets, giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
 import { clientMoney } from './clientMoney';
 import { autoRenewOf } from './autorenew';
@@ -21,7 +21,7 @@ import { OtherDeviceCard } from './OtherDevice';
 import { ChannelBonusBlock } from './ChannelBonus';
 import { EmailReminderBlock } from './EmailReminder';
 import { GuestPurchasesBlock } from './GuestPurchases';
-import { WelcomeBonusBlock } from './WelcomeBonus';
+import { InvitationBlock, WelcomeBonusBlock } from './WelcomeBonus';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
@@ -654,6 +654,7 @@ export function SubscriptionPage() {
         {subCard}
         {trialCard}
         <GuestPurchasesBlock />
+        <InvitationBlock offer={referral?.invitation} />
         <WelcomeBonusBlock bonus={referral?.welcome} />
         <EmailReminderBlock />
         <TelegramReminderBlock />
@@ -689,6 +690,7 @@ export function SubscriptionPage() {
       </div>
       <div className="cb-col right">
         <GuestPurchasesBlock />
+        <InvitationBlock offer={referral?.invitation} />
         <WelcomeBonusBlock bonus={referral?.welcome} />
         <EmailReminderBlock />
         <TelegramReminderBlock />
@@ -745,7 +747,7 @@ export function SubscriptionPage() {
                     : t('Пригласите друга и получайте {percent}% от его первых оплат на баланс.', { percent: referral.first.percent })
                   : t('Пригласите друга и получайте {percent}% от его оплат на баланс.', { percent: referral.levels[0] ?? 0 })}
               {referral.gift?.skip_promo ? ` ${t('Если друг оплатит с промокодом, подарка не будет.')}` : ''}
-              {referral.friend ? ` ${friendBonusText(referral.friend)}` : ''}
+              {friendGets(referral) ? ` ${friendGets(referral)}` : ''}
             </p>
             <span className="cb-small cb-muted">{t('Ссылка на сайт')}</span>
             <div className="cb-linkrow">

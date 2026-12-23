@@ -1504,6 +1504,29 @@ async fn welcome_bonus(services: &Services, client: &Client) -> Option<String> {
     }
 }
 
+async fn friend_discount(services: &Services, client: &Client) -> Option<String> {
+    if !services
+        .modules()
+        .is_enabled(sn_domain::module::ModuleId::Referral)
+    {
+        return None;
+    }
+    let offset = services.settings().remna_offset();
+    let shown = async {
+        referral::friend_discount::finish_joining(&services.module_context(), client.id).await?;
+        let mut conn = services.store().conn().await?;
+        let offer = referral::friend_discount::invitation(&mut conn, client.id, offset).await?;
+        Ok::<_, sn_modules::ModuleError>(offer)
+    };
+    match shown.await {
+        Ok(offer) => offer.map(|offer| offer.label()),
+        Err(err) => {
+            tracing::warn!(client = client.id.0, error = %err, "скидка по приглашению не показана");
+            None
+        }
+    }
+}
+
 pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError> {
     let services = &ctx.services;
     let content = services.bot_content_in(lang::current());
@@ -1530,6 +1553,10 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     });
     if balance_line {
         shown.push("menu.balance");
+    }
+    let discount = friend_discount(services, client).await;
+    if discount.is_some() {
+        shown.push("menu.friend_discount");
     }
     if email_reminder_on(services) {
         shown.extend(MENU_EMAIL);
@@ -1622,6 +1649,14 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 });
             }
         }
+    }
+    if let Some(discount) = &discount {
+        lines.add(menu_text(
+            c,
+            "menu.friend_discount",
+            &[("friend_discount", Text(discount))],
+            &common,
+        ));
     }
     lines.add(email_reminder_line(services, c, client, &common).await?);
     let install = Install::load(services).await;

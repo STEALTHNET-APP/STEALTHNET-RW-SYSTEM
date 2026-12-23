@@ -5,8 +5,8 @@ use sn_domain::client_discount::{ClientDiscount, ClientDiscountDraft};
 use sn_domain::ids::{AdminId, ClientId, OrderId, TariffId};
 use sqlx::PgConnection;
 
-const COLUMNS: &str = "d.id, d.client_id, d.percent, d.once, d.tariff_ids, d.ends_at, d.source, \
-                       d.reason, d.created_by, d.created_at, d.revoked_at";
+const COLUMNS: &str = "d.id, d.client_id, d.percent, d.once, d.payments, d.invited_by, d.tariff_ids, \
+                       d.ends_at, d.source, d.reason, d.created_by, d.created_at, d.revoked_at";
 
 fn state(now: &str) -> String {
     format!(
@@ -33,10 +33,10 @@ pub fn discount_used(id: &str, now: &str) -> String {
 pub fn discount_live(alias: &str, now: &str) -> String {
     format!(
         "{alias}.revoked_at IS NULL AND ({alias}.ends_at IS NULL OR {alias}.ends_at > {now}) \
-         AND NOT ({alias}.once AND EXISTS ( \
-             SELECT 1 FROM client_discount_uses u JOIN orders o ON o.id = u.order_id \
+         AND NOT (({alias}.once OR {alias}.payments IS NOT NULL) AND ( \
+             SELECT count(*) FROM client_discount_uses u JOIN orders o ON o.id = u.order_id \
              WHERE u.discount_id = {alias}.id AND ({state} = 'used' \
-                 OR ({state} = 'held' AND o.channel = 'autorenew'))))",
+                 OR ({state} = 'held' AND o.channel = 'autorenew'))) >= COALESCE({alias}.payments, 1))",
         state = state(now)
     )
 }
@@ -48,6 +48,7 @@ pub enum DiscountSource {
     Auto,
     Import,
     Module,
+    Invitation,
 }
 
 impl DiscountSource {
@@ -56,7 +57,7 @@ impl DiscountSource {
             DiscountSource::Admin => "admin",
             DiscountSource::Auto => "auto",
             DiscountSource::Import => "import",
-            DiscountSource::Module => "module",
+            DiscountSource::Module | DiscountSource::Invitation => "module",
         }
     }
 
@@ -102,6 +103,7 @@ pub struct ClientDiscountRecord {
     pub client_id: ClientId,
     pub discount: ClientDiscount,
     pub source: DiscountSource,
+    pub invited_by: Option<ClientId>,
     pub reason: Option<String>,
     pub created_by: Option<AdminId>,
     pub created_at: DateTime<Utc>,
@@ -131,8 +133,8 @@ pub struct DiscountUsage {
 }
 
 impl DiscountUsage {
-    pub const fn busy(self) -> bool {
-        self.used > 0 || self.held > 0
+    pub const fn taken(self) -> u32 {
+        self.used.saturating_add(self.held)
     }
 }
 
@@ -140,6 +142,7 @@ pub struct NewClientDiscount<'a> {
     pub client_id: ClientId,
     pub draft: &'a ClientDiscountDraft,
     pub source: DiscountSource,
+    pub invited_by: Option<ClientId>,
     pub request_id: Option<&'a str>,
     pub created_by: Option<AdminId>,
 }
@@ -150,6 +153,8 @@ struct DiscountRow {
     client_id: i64,
     percent: i16,
     once: bool,
+    payments: Option<i32>,
+    invited_by: Option<i64>,
     tariff_ids: Vec<i64>,
     ends_at: Option<DateTime<Utc>>,
     source: String,
@@ -181,10 +186,16 @@ fn record_from(row: DiscountRow) -> StoreResult<ClientDiscountRecord> {
             percent: u8::try_from(row.percent)
                 .map_err(|_| StoreError::Decode("личная скидка: поле percent".into()))?,
             once: row.once,
+            payments: row.payments.and_then(|n| u32::try_from(n).ok()),
+            invitation: row.invited_by.is_some(),
             tariff_ids: row.tariff_ids.into_iter().map(TariffId).collect(),
             ends_at: row.ends_at,
         },
-        source: DiscountSource::parse(&row.source)?,
+        source: match row.invited_by {
+            Some(_) => DiscountSource::Invitation,
+            None => DiscountSource::parse(&row.source)?,
+        },
+        invited_by: row.invited_by.map(ClientId),
         reason: row.reason,
         created_by: row.created_by.map(AdminId),
         created_at: row.created_at,
@@ -239,7 +250,8 @@ impl<'c> ClientDiscountsRepo<'c> {
                        WHERE u.discount_id = d.id) x) s ON true \
              WHERE d.client_id = $1 \
              ORDER BY (d.revoked_at IS NULL AND (d.ends_at IS NULL OR d.ends_at > $2) \
-                 AND NOT (d.once AND COALESCE(s.used, 0) > 0)) DESC, d.id DESC LIMIT $3",
+                 AND NOT ((d.once OR d.payments IS NOT NULL) \
+                     AND COALESCE(s.used, 0) >= COALESCE(d.payments, 1))) DESC, d.id DESC LIMIT $3",
             state = state("$2")
         ))
         .bind(client.0)
@@ -288,13 +300,13 @@ impl<'c> ClientDiscountsRepo<'c> {
         new: &NewClientDiscount<'_>,
     ) -> StoreResult<ClientDiscountRecord> {
         let tariffs: Vec<i64> = new.draft.tariff_ids.iter().map(|id| id.0).collect();
-        let row: DiscountRow = sqlx::query_as(
+        let row: DiscountRow = sqlx::query_as(&format!(
             "INSERT INTO client_discounts AS d \
-                 (client_id, percent, once, tariff_ids, ends_at, source, reason, request_id, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             RETURNING d.id, d.client_id, d.percent, d.once, d.tariff_ids, d.ends_at, d.source, \
-                 d.reason, d.created_by, d.created_at, d.revoked_at",
-        )
+                 (client_id, percent, once, tariff_ids, ends_at, source, reason, request_id, created_by, \
+                  payments, invited_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+             RETURNING {COLUMNS}",
+        ))
         .bind(new.client_id.0)
         .bind(i16::from(new.draft.percent))
         .bind(new.draft.once)
@@ -304,6 +316,8 @@ impl<'c> ClientDiscountsRepo<'c> {
         .bind(new.draft.reason.as_deref())
         .bind(new.request_id)
         .bind(new.created_by.map(|id| id.0))
+        .bind(new.draft.payments.and_then(|n| i32::try_from(n).ok()))
+        .bind(new.invited_by.map(|id| id.0))
         .fetch_one(&mut *self.conn)
         .await?;
         record_from(row)
@@ -314,12 +328,11 @@ impl<'c> ClientDiscountsRepo<'c> {
         id: i64,
         by: Option<AdminId>,
     ) -> StoreResult<Option<ClientDiscountRecord>> {
-        let row: Option<DiscountRow> = sqlx::query_as(
+        let row: Option<DiscountRow> = sqlx::query_as(&format!(
             "UPDATE client_discounts d SET revoked_at = now(), revoked_by = $2 \
              WHERE d.id = $1 AND d.revoked_at IS NULL \
-             RETURNING d.id, d.client_id, d.percent, d.once, d.tariff_ids, d.ends_at, d.source, \
-                 d.reason, d.created_by, d.created_at, d.revoked_at",
-        )
+             RETURNING {COLUMNS}",
+        ))
         .bind(id)
         .bind(by.map(|id| id.0))
         .fetch_optional(&mut *self.conn)

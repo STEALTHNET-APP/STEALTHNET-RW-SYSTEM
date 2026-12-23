@@ -22,6 +22,11 @@ function cart(pick: BuyPick, promo: string | null) {
   return { tariff_id: pick.tariff, period_id: pick.period, ...(promo ? { promo_code: promo } : {}) };
 }
 
+function invited() {
+  const referral = storedReferral();
+  return referral ? { referral } : {};
+}
+
 export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; headingId: string }) {
   const [quote, setQuote] = useState<BuyQuote | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -41,7 +46,7 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
   useEffect(() => {
     let gone = false;
     setFailed(null);
-    api<BuyQuote>('/api/public/buy/quote', { method: 'POST', body: cart(pick, null) })
+    api<BuyQuote>('/api/public/buy/quote', { method: 'POST', body: { ...cart(pick, null), ...invited() } })
       .then((next) => !gone && setQuote(next))
       .catch((err: unknown) => !gone && setFailed(err instanceof ApiError ? err.message : t('Страница не загрузилась. Проверьте интернет и попробуйте ещё раз.')));
     return () => {
@@ -80,7 +85,7 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
     setBusy(true);
     setPromoError(null);
     try {
-      setQuote(await api<BuyQuote>('/api/public/buy/quote', { method: 'POST', body: { ...cart(pick, code || null), ...human.body } }));
+      setQuote(await api<BuyQuote>('/api/public/buy/quote', { method: 'POST', body: { ...cart(pick, code || null), ...invited(), ...human.body } }));
     } catch (err) {
       setPromoError(human.refused(err) ? t('Пройдите проверку ниже и повторите') : err instanceof ApiError ? err.message : t('Промокод не применился'));
     } finally {
@@ -153,6 +158,15 @@ export function BuyForm({ site, pick, headingId }: { site: Site; pick: BuyPick; 
           {money(quote.total)}
         </span>
       </div>
+      {quote.invitation ? (
+        <p className="by-muted">
+          {t('По приглашению новым клиентам скидка {percent}%.', { percent: quote.invitation.percent })}{' '}
+          <Link className="by-link" to={buyPath(pick, false)}>
+            {t('Зарегистрируйтесь')}
+          </Link>
+          {t(', и цена станет {price}.', { price: money(quote.invitation.total) })}
+        </p>
+      ) : null}
       <div className="by-field">
         <label htmlFor="by-email">{t('Почта')}</label>
         <input

@@ -6,9 +6,10 @@ export type Discount = {
   id: number;
   percent: number;
   once: boolean;
+  payments?: number;
   tariff_ids: number[];
   ends_at: string | null;
-  source: 'admin' | 'auto' | 'import' | 'module';
+  source: 'admin' | 'auto' | 'import' | 'module' | 'invitation';
   reason: string | null;
   admin: string | null;
   created_at: string;
@@ -123,7 +124,7 @@ export function draftBody(draft: DiscountDraft, view: Pick<DiscountsView, 'offse
 }
 
 export function termsText(discount: Discount, view: Pick<DiscountsView, 'offset_minutes' | 'now'>): string {
-  const uses = discount.once ? 'на одну оплату' : 'на все оплаты';
+  const uses = discount.once ? 'на одну оплату' : discount.payments ? `на ${count(discount.payments, 'оплату', 'оплаты', 'оплат')}` : 'на все оплаты';
   return discount.ends_at ? `${uses}, до ${lastDay(discount.ends_at, view)}` : uses;
 }
 
@@ -144,8 +145,12 @@ export function stateText(discount: Discount, view: Pick<DiscountsView, 'offset_
     case 'expired':
       return discount.ends_at ? `Срок вышел ${lastDay(discount.ends_at, view)}` : 'Срок вышел';
     default:
-      if (discount.held > 0) {
+      if (discount.held > 0 && !discount.payments) {
         return 'Стоит в неоплаченном счёте';
+      }
+      if (discount.payments) {
+        const held = discount.held > 0 ? `, в неоплаченных счетах ${discount.held}` : '';
+        return discount.used + discount.held > 0 ? `Использована ${discount.used} из ${discount.payments}${held}` : null;
       }
       return discount.used > 0 ? `Использована ${count(discount.used, 'раз', 'раза', 'раз')}` : null;
   }
@@ -155,6 +160,9 @@ export function originText(discount: Discount, view: Pick<DiscountsView, 'offset
   const at = eventDay(discount.created_at, view);
   if (discount.source === 'auto') {
     return `${discount.reason ? `Из авторассылки «${discount.reason}»` : 'Из авторассылки'}, ${at}`;
+  }
+  if (discount.source === 'invitation') {
+    return `По приглашению, ${at}`;
   }
   if (discount.source === 'import') {
     return `Из прежней панели, ${at}`;

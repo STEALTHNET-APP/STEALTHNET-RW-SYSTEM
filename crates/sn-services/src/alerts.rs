@@ -2858,8 +2858,17 @@ impl<'a> AlertsOps<'a> {
                         .get("percent")
                         .and_then(serde_json::Value::as_u64)
                         .unwrap_or_default();
+                    let limit = details
+                        .get("limit")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(1);
+                    let title = if limit > 1 {
+                        "Личная скидка использована сверх числа оплат"
+                    } else {
+                        "Разовая личная скидка использована ещё раз"
+                    };
                     vec![
-                        "<b>Разовая личная скидка использована ещё раз</b>".to_string(),
+                        format!("<b>{title}</b>"),
                         format!(
                             "Скидка {percent}%: оплатили старый счёт, заказ{order} выдан по цене счёта"
                         ),

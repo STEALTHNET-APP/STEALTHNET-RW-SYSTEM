@@ -15,6 +15,7 @@ export type BuyQuote = {
   total: Money;
   promo_code: string | null;
   methods: BuyMethod[];
+  invitation?: { percent: number; total: Money };
 };
 
 export type OrderState = 'waiting' | 'preparing' | 'ready' | 'review' | 'failed' | 'refunded' | 'closed';

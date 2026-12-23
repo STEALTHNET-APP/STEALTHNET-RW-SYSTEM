@@ -35,11 +35,11 @@
 }
 
 .rf-rrow {
-  grid-template-columns: minmax(200px, 1.8fr) 100px 120px 120px 120px 120px 170px;
+  grid-template-columns: minmax(180px, 1.5fr) 90px 104px 104px 104px 104px minmax(270px, 1.9fr);
 }
 
 .rf-rgrow {
-  grid-template-columns: minmax(200px, 2fr) 130px 160px 130px;
+  grid-template-columns: minmax(190px, 1.6fr) 110px 150px 120px minmax(260px, 1.6fr);
 }
 
 .rf-grow {
@@ -379,11 +379,95 @@
   overflow-wrap: anywhere;
 }
 
-.rf-pct-line {
+.rf-terms {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.rf-terms > .pr-cell {
+  flex: 1 1 auto;
+}
+
+.rf-terms .rf-strong {
+  color: var(--ink);
+}
+
+.rf-terms .pr-sub {
+  white-space: normal;
+}
+
+.rf-terms > button {
+  flex: 0 0 auto;
+}
+
+.rf-copy.rf-phone-edit {
+  flex: 0 0 auto;
+  height: 44px;
+  margin: 0 6px 0 0;
+  padding: 0 10px;
+  font-size: 15px;
+}
+
+.rf-cut {
+  color: var(--ink);
+}
+
+.rf-friend-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 12px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 16px;
+}
+
+.rf-friend-head.line {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.rf-label {
+  font-weight: 600;
+}
+
+.rf-segs {
+  align-self: flex-start;
+}
+
+.rf-date {
+  align-self: flex-start;
+  width: 180px;
+}
+
+.rf-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rf-check input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.rf-check .cap {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.rf-example {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
 }
 
 .rf-pitem {
@@ -540,7 +624,7 @@
   }
 
   .rf-rrow {
-    grid-template-columns: minmax(150px, 1.8fr) repeat(5, minmax(70px, 0.8fr)) minmax(120px, 1.1fr);
+    grid-template-columns: minmax(150px, 1.8fr) repeat(5, minmax(66px, 0.7fr)) minmax(230px, 2fr);
   }
 
   .rf-grow.pr-th {
@@ -579,7 +663,7 @@
 
 @container (max-width: 700px) {
   .rf-rrow {
-    grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(64px, 0.8fr)) minmax(110px, 1.1fr);
+    grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(60px, 0.7fr)) minmax(200px, 2fr);
   }
 
   .rf-rrow > :nth-child(4),

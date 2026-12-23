@@ -4,6 +4,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "menu.greeting" => "",
         "menu.no_subscription" => "No subscription yet.",
         "menu.welcome_bonus" => "Invitation bonus: {friend_bonus}.",
+        "menu.friend_discount" => "Invitation discount: {friend_discount}.",
         "menu.module_unavailable" => {
             "This section is unavailable right now. Please try again in a minute."
         }
@@ -409,6 +410,7 @@ pub fn default(key: &str) -> Option<&'static str> {
         "ref.first" => "Your share:\n{first_percent}% — {first_payments} of a friend",
         "ref.next" => "{percent}% — their next payments",
         "ref.friend" => "Your friend gets {friend_bonus}.",
+        "ref.friend_discount" => "Your friend gets {friend_discount}.",
         "ref.level2" => "{percent}% — their friends",
         "ref.level3" => "{percent}% — friends of their friends",
         "ref.link" => "<code>{link}</code>",

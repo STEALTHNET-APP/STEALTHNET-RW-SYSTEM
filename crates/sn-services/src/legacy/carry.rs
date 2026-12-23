@@ -367,6 +367,7 @@ impl<'a> People<'a> {
                     let draft = ClientDiscountDraft {
                         percent: discount.percent,
                         once: discount.once,
+                        payments: None,
                         tariff_ids: Vec::new(),
                         ends_at: None,
                         reason: Some("Личная скидка из старой панели".into()),
@@ -376,6 +377,7 @@ impl<'a> People<'a> {
                             client_id: id,
                             draft: &draft,
                             source: DiscountSource::Import,
+                            invited_by: None,
                             request_id: Some(&key),
                             created_by: admin,
                         })

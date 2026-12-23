@@ -21,13 +21,15 @@ import {
   useCopy,
   useReferral,
   WHO_BRINGS,
+  type Referrer,
   type Verdict,
   type Withdrawal,
 } from './model';
 import { GiftsPhone } from './GiftsCard';
 import { InvitedViewCard } from './InvitedView';
 import { NoticesCard } from './NoticesCard';
-import { PercentDialog } from './PercentDialog';
+import { ConditionsDialog } from './ConditionsDialog';
+import { friendTermsText, savedText } from './friendModel';
 import { TermsCard } from './TermsCard';
 import { giftTotals } from './giftModel';
 import { useRewards, useTerms } from './useGifts';
@@ -57,6 +59,11 @@ export function ReferralPhone() {
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Referrer | null>(null);
+  const close = () => {
+    setAdding(false);
+    setEditing(null);
+  };
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -121,8 +128,7 @@ export function ReferralPhone() {
   const referrers = data.referrers ?? [];
   const summary = data.queue === null ? 'Загружаем…' : queueText(data.summary, data.queue);
   const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
-  const general = data.summary ? data.summary.levels[0] : null;
-  const canAdd = can('money') && can('clients_read') && !gift && general !== null;
+  const canAdd = can('money') && can('clients_read');
   const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
   return (
@@ -358,7 +364,17 @@ export function ReferralPhone() {
                         {percent.own ? ' личный' : ''}
                       </span>
                     )}
+                    {r.friend ? (
+                      <span className="hp-note muted">
+                        друзьям <b className="rf-cut num">−{r.friend.percent}%</b>, {friendTermsText(r.friend)}
+                      </span>
+                    ) : null}
                   </Link>
+                  {can('money') ? (
+                    <button type="button" className="rf-copy rf-phone-edit press" aria-haspopup="dialog" aria-label={`Изменить условия: ${name}`} onClick={() => setEditing(r)}>
+                      Изменить
+                    </button>
+                  ) : null}
                 </li>
               );
             })}
@@ -394,14 +410,14 @@ export function ReferralPhone() {
         </section>
       ) : null}
 
-      {adding && general !== null ? (
-        <PercentDialog
-          general={general}
-          onClose={() => setAdding(false)}
-          onSaved={(id, percent, referrer) => {
-            data.applyPercent(id, percent, referrer);
-            setAdding(false);
-            setToast(percent === null ? `Действует общий процент, ${general}%` : `Личный процент ${percent}% сохранён`);
+      {adding || editing ? (
+        <ConditionsDialog
+          client={editing ? { id: editing.client_id, person: editing.client } : undefined}
+          onClose={close}
+          onSaved={(id, saved) => {
+            data.applyConditions(id, saved);
+            close();
+            setToast(savedText(saved.applied));
           }}
         />
       ) : null}

@@ -58,14 +58,24 @@ pub async fn replacement_candidates(
     let Some(record) = tx.client_discounts().find(id).await? else {
         return Ok(Vec::new());
     };
-    if !record.discount.once {
+    let Some(limit) = record.discount.limit() else {
+        return Ok(Vec::new());
+    };
+    let extra = busy(tx, id, order.id)
+        .await?
+        .taken()
+        .saturating_add(1)
+        .saturating_sub(limit);
+    if extra == 0 {
         return Ok(Vec::new());
     }
     let now = db_now(tx).await?;
-    Ok(tx
+    let mut holds = tx
         .client_discounts()
         .unpaid_holds(id, now, order.id)
-        .await?)
+        .await?;
+    holds.truncate(extra as usize);
+    Ok(holds)
 }
 
 pub async fn superseded(tx: &mut Tx, order: &Order) -> Result<Vec<OrderId>, ModuleError> {
@@ -143,7 +153,9 @@ pub async fn held(
         .await?
         .filter(|record| record.client_id == order.client_id && record.revoked_at.is_none())
         .ok_or_else(gone)?;
-    if record.discount.once && busy(tx, id, order.id).await?.busy() {
+    if let Some(limit) = record.discount.limit()
+        && busy(tx, id, order.id).await?.taken() >= limit
+    {
         return Err(gone());
     }
     tx.client_discounts()
@@ -176,15 +188,15 @@ pub async fn spent(tx: &mut Tx, order: &Order, payment: &Payment) -> Result<(), 
     if before.is_some_and(|held| held.status == DiscountUseStatus::Used) {
         return Ok(());
     }
-    let once = tx
+    let limit = tx
         .client_discounts()
         .find(id)
         .await?
-        .is_some_and(|record| record.discount.once);
-    if once {
+        .and_then(|record| record.discount.limit());
+    if let Some(limit) = limit {
         let usage = busy(tx, id, order.id).await?;
-        if usage.used > 0 {
-            tracing::warn!(order = %order.id, discount = id, "разовая личная скидка использована ещё раз поздней оплатой счёта");
+        if usage.used >= limit {
+            tracing::warn!(order = %order.id, discount = id, "личная скидка использована сверх числа оплат поздней оплатой счёта");
             tx.audit()
                 .record(&AuditEntry {
                     actor_kind: ActorKind::System,
@@ -197,6 +209,7 @@ pub async fn spent(tx: &mut Tx, order: &Order, payment: &Payment) -> Result<(), 
                         "payment_id": payment.id,
                         "percent": percent,
                         "used": usage.used,
+                        "limit": limit,
                     }),
                     ip: None,
                 })

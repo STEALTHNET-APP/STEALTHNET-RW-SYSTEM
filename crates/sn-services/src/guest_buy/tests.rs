@@ -888,3 +888,49 @@ async fn номер_для_оплаты_спрашивается_до_счёта
         );
     }
 }
+
+#[tokio::test]
+async fn гостю_по_приглашению_видна_цена_после_регистрации() {
+    let clock = Arc::new(FixedClock::new(moment(Duration::zero())));
+    let referral = Arc::new(sn_modules::catalog::referral::ReferralModule);
+    let Some(kit) = kit_clocked(vec![Arc::new(MailModule), referral], clock).await else {
+        return;
+    };
+    let tariff = standard(&kit.services).await;
+    let partner = client(&kit.services, 8_801).await;
+    let code = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        let code = sn_modules::catalog::referral::ensure_code(&mut conn, partner)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE referral_codes SET friend_percent = 10 WHERE client_id = $1")
+            .bind(partner.0)
+            .execute(sn_store::Db::conn(&mut conn))
+            .await
+            .unwrap();
+        code
+    };
+    let period = tariff.periods.iter().find(|p| p.days == 30).unwrap();
+    let full = period.price(sn_domain::money::Currency::Usd).unwrap();
+    let cart = GuestCart {
+        tariff_id: tariff.id,
+        period_id: period.id,
+        promo_code: None,
+    };
+    let buy = kit.services.guest_buy();
+    let hint = buy
+        .invitation(&cart, Some(&code), full)
+        .await
+        .unwrap()
+        .expect("подсказка о скидке");
+    assert_eq!((hint.percent, hint.total.minor), (10, 269));
+    let cheaper = sn_domain::money::Money::new(200, full.currency);
+    assert_eq!(
+        buy.invitation(&cart, Some(&code), cheaper).await.unwrap(),
+        None
+    );
+    for wrong in [None, Some("нет-такого"), Some("zzzzzz")] {
+        assert_eq!(buy.invitation(&cart, wrong, full).await.unwrap(), None);
+    }
+    kit.db.cleanup().await;
+}

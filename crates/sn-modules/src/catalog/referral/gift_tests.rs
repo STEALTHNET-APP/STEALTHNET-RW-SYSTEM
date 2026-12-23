@@ -166,6 +166,7 @@ fn quote(total: Money, promo: bool, personal: bool) -> Quote {
                 source: AdjustmentSource::PersonalDiscount {
                     discount_id: 3,
                     percent: 10,
+                    invitation: false,
                 },
             },
             label: "Личная скидка 10 %".into(),

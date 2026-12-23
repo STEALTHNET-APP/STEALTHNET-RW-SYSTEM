@@ -1082,6 +1082,7 @@ async fn потерянное_событие_оплаты_досводится_�
         source: sn_domain::pricing::AdjustmentSource::PersonalDiscount {
             discount_id: 1,
             percent: 10,
+            invitation: false,
         },
         kind: sn_domain::pricing::AdjustmentKind::Percent { percent: 10 },
         label: "Личная скидка".into(),

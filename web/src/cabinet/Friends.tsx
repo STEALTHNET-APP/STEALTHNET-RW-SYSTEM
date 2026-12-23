@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong, type Money } from '../lib/format';
 import { t } from '../lib/i18n';
-import { friendBonusText, giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
+import { friendGets, giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
 import { clientMoney } from './clientMoney';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
 import { InvitedCards } from './Invited';
@@ -270,6 +270,7 @@ export function FriendsPage() {
   const history = refHistory(data);
   const transferred = data.transferred && data.transferred.minor > 0 ? data.transferred : null;
   const gift = data.gift ?? null;
+  const gets = friendGets(data);
   const levelsTitle = data.first ? t('Ваш процент с оплат') : t('Ваш процент с каждой оплаты');
   const sheet = inviteSheet(site.brand_name, data.code, siteLink, data.bot_link);
 
@@ -301,7 +302,7 @@ export function FriendsPage() {
         <Card label={t('Подарок за друга')}>
           <h2 className="cb-h2">{t('Подарок за друга')}</h2>
           <p className="cb-ink2">{giftTerms(gift)}</p>
-          {data.friend ? <p className="cb-ink2">{friendBonusText(data.friend)}</p> : null}
+          {gets ? <p className="cb-ink2">{gets}</p> : null}
         </Card>
       ) : rows.length ? (
         <Card className="cb-levels" label={levelsTitle}>
@@ -314,11 +315,11 @@ export function FriendsPage() {
               </div>
             ))}
           </dl>
-          {data.friend ? <p className="cb-ink2">{friendBonusText(data.friend)}</p> : null}
+          {gets ? <p className="cb-ink2">{gets}</p> : null}
         </Card>
-      ) : data.friend ? (
-        <Card label={t('Бонус другу')}>
-          <p className="cb-ink2">{friendBonusText(data.friend)}</p>
+      ) : gets ? (
+        <Card label={data.friend_discount ? t('Что получит друг') : t('Бонус другу')}>
+          <p className="cb-ink2">{gets}</p>
         </Card>
       ) : null}
 

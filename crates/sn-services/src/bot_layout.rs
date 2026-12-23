@@ -462,7 +462,7 @@ pub struct LayoutUpdate {
     pub withdraw_always: Option<bool>,
 }
 
-const PREVIEW_TEXTS: [&str; 37] = [
+const PREVIEW_TEXTS: [&str; 38] = [
     "menu.title",
     "menu.greeting",
     "menu.no_subscription",
@@ -491,6 +491,7 @@ const PREVIEW_TEXTS: [&str; 37] = [
     "ref.first",
     "ref.next",
     "ref.friend",
+    "ref.friend_discount",
     "ref.level2",
     "ref.level3",
     "ref.link",

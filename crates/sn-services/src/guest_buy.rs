@@ -35,12 +35,14 @@ use std::net::IpAddr;
 use uuid::Uuid;
 
 mod enter;
+mod invitation;
 mod join;
 mod letters;
 #[cfg(test)]
 mod tests;
 
 pub use enter::Entered;
+pub use invitation::GuestInvitation;
 pub use join::{JoinOffer, JoinWay};
 pub use letters::LetterOutcome;
 
@@ -89,6 +91,8 @@ pub struct GuestQuote {
     pub total: Money,
     pub promo_code: Option<String>,
     pub methods: Vec<CheckoutMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<GuestInvitation>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -450,6 +454,7 @@ impl<'a> GuestBuy<'a> {
             total: period.price,
             promo_code: None,
             methods: self.external_methods(period.price),
+            invitation: None,
         };
         let Some(code) = promo else {
             return Ok((quote, None));

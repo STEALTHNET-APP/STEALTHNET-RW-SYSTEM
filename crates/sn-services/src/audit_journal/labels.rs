@@ -165,6 +165,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.referral_friends",
+        "Изменена скидка приглашённым",
+        Area::Clients,
+    ),
+    a(
         "client.discount_granted",
         "Выдана личная скидка",
         Area::Clients,
@@ -191,7 +196,7 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a(
         "client.discount_again",
-        "Разовая личная скидка использована ещё раз",
+        "Личная скидка использована сверх числа оплат",
         Area::Money,
     ),
     a(
@@ -2578,6 +2583,32 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.referral_percent", "to", "Стало, %"),
     ("client.referral_invited_view", "view_before", "Было"),
     ("client.referral_invited_view", "view", "Стало"),
+    ("client.referral_friends", "from", "Было"),
+    ("client.referral_friends", "to", "Стало"),
+    (
+        "client.referral_friends",
+        "invited",
+        "Применено и к уже приглашённым",
+    ),
+    (
+        "client.referral_friends",
+        "granted",
+        "Скидка выдана, клиентов",
+    ),
+    (
+        "client.referral_friends",
+        "changed",
+        "Скидка изменена, клиентов",
+    ),
+    (
+        "client.referral_friends",
+        "revoked",
+        "Скидка отозвана, клиентов",
+    ),
+    ("client.discount_granted", "payments", "Число оплат"),
+    ("client.discount_revoked", "payments", "Число оплат"),
+    ("client.discount_revoked", "invitation", "По приглашению"),
+    ("client.discount_again", "limit", "Число оплат по условиям"),
     ("client.discount_granted", "percent", "Скидка, %"),
     ("client.discount_granted", "once", "На одну оплату"),
     ("client.discount_granted", "tariffs", "Тарифы"),

@@ -10,6 +10,7 @@ fn draft(percent: u8, once: bool) -> ClientDiscountDraft {
     ClientDiscountDraft {
         percent,
         once,
+        payments: None,
         tariff_ids: Vec::new(),
         ends_at: None,
         reason: None,
@@ -22,6 +23,7 @@ async fn add(db: &mut impl Db, client: ClientId, draft: &ClientDiscountDraft) ->
             client_id: client,
             draft,
             source: DiscountSource::Admin,
+            invited_by: None,
             request_id: None,
             created_by: None,
         })
@@ -60,6 +62,7 @@ async fn личная_скидка_хранится_и_отзывается() {
     let full = ClientDiscountDraft {
         percent: 35,
         once: true,
+        payments: None,
         tariff_ids: vec![TariffId(7), TariffId(3)],
         ends_at: Some(now + Duration::days(3)),
         reason: Some("давно с нами".into()),
@@ -70,6 +73,7 @@ async fn личная_скидка_хранится_и_отзывается() {
             client_id: alice,
             draft: &full,
             source: DiscountSource::Auto,
+            invited_by: None,
             request_id: Some("auto:1"),
             created_by: None,
         })
@@ -95,6 +99,7 @@ async fn личная_скидка_хранится_и_отзывается() {
             client_id: alice,
             draft: &full,
             source: DiscountSource::Auto,
+            invited_by: None,
             request_id: Some("auto:1"),
             created_by: None,
         })

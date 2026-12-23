@@ -114,6 +114,15 @@ test('смена личного процента видна в истории', 
   assert.equal(reset.note, 'owner@example.com: было 45%');
 });
 
+test('скидка приглашённым видна в истории словами', () => {
+  const set = purse('client.referral_friends', { from: null, to: '10% на первые 3 оплаты подписки', invited: true, granted: 2, changed: 1, revoked: 0 });
+  assert.equal(set.what, 'Скидка приглашённым 10% на первые 3 оплаты подписки');
+  assert.equal(set.note, 'owner@example.com: скидки не было, изменено у приглашённых: 3');
+  assert.equal(purse('client.referral_friends', { from: '10%', to: null }).what, 'Скидка приглашённым убрана');
+  const revoked = purse('client.discount_revoked', { percent: 10, payments: 3, invitation: true, reason: 'Пригласивший изменён' });
+  assert.equal(revoked.what.replaceAll('\u00a0', ' '), 'Отозвана скидка по приглашению 10 %, на 3 оплаты');
+});
+
 test('операция с балансом нескольких клиентов и её отмена видны с суммой и причиной', () => {
   const flat = (text) => text.replaceAll('\u00a0', ' ').replaceAll('−', '-');
   const details = { amount: { minor: 50000, currency: 'RUB' }, reason: 'Сбой 12 ноября', balance: { minor: 50000, currency: 'RUB' } };

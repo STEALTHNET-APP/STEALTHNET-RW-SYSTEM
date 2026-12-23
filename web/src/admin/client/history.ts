@@ -209,7 +209,7 @@ const AUDIT_TEXT: Record<string, string> = {
   'order.cancel': 'Выдача по промокоду отменена, код можно ввести снова',
   'order.review': 'Заказ отправлен на проверку',
   'order.replaced': 'Счёт отменён: скидка перешла в новый счёт',
-  'client.discount_again': 'Разовая личная скидка использована ещё раз',
+  'client.discount_again': 'Личная скидка использована сверх числа оплат',
   'order.attached': 'Оплата зачтена в текущую подписку: у клиента может быть только одна',
 };
 
@@ -593,6 +593,13 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const before = str(details.view_before) ?? '';
           return { ...base, what: `Что видит о приглашённых: ${seen[now] ?? 'как у всех'}`, note: `${actor}: было «${seen[before] ?? 'как у всех'}»`, sum: '' };
         }
+        case 'client.referral_friends': {
+          const to = str(details.to);
+          const before = str(details.from);
+          const touched = (num(details.granted) ?? 0) + (num(details.changed) ?? 0) + (num(details.revoked) ?? 0);
+          const applied = details.invited === true ? `, изменено у приглашённых: ${touched}` : '';
+          return { ...base, what: to === null ? 'Скидка приглашённым убрана' : `Скидка приглашённым ${to}`, note: `${actor}: ${before === null ? 'скидки не было' : `было ${before}`}${applied}`, sum: '' };
+        }
         case 'client.discount_granted':
         case 'client.discount_revoked': {
           const percent = num(details.percent);
@@ -601,11 +608,12 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const until = /^\d{2}\.\d{2}\.\d{4}/.exec(str(details.ends_at) ?? '')?.[0];
           const names = Array.isArray(details.tariffs) ? details.tariffs.filter((name): name is string => typeof name === 'string') : [];
           const terms = [
-            details.once === true ? 'на одну оплату' : 'на все оплаты',
+            details.once === true ? 'на одну оплату' : num(details.payments) ? `на ${count(num(details.payments) ?? 0, 'оплату', 'оплаты', 'оплат')}` : 'на все оплаты',
             until ? `до ${until}` : null,
             names.length ? `${names.length === 1 ? 'тариф' : 'тарифы'} ${names.join(', ')}` : null,
           ].filter(Boolean);
-          const what = item.action === 'client.discount_granted' ? `Выдана личная скидка${size}` : `Отозвана личная скидка${size}`;
+          const kind = details.invitation === true ? 'скидка по приглашению' : 'личная скидка';
+          const what = item.action === 'client.discount_granted' ? `Выдана ${kind}${size}` : `Отозвана ${kind}${size}`;
           return { ...base, what: `${what}, ${terms.join(', ')}`, note: reason ? `${actor}: «${cut(reason, 70)}»` : actor, sum: '' };
         }
         case 'client.tariff_blocked':

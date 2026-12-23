@@ -1,3 +1,5 @@
+mod invitation;
+
 use super::testkit::*;
 use super::*;
 use crate::FixedClock;

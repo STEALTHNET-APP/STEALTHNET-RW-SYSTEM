@@ -1143,6 +1143,9 @@ impl<'a> Checkout<'a> {
         channel: Option<ClientChannel>,
         client_id: Option<ClientId>,
     ) -> ServiceResult<Vec<TariffOffer>> {
+        if let Some(client_id) = client_id {
+            crate::referral_links::finish_joining(self.services, client_id).await;
+        }
         let currency = self.services.settings().currency;
         let mut conn = self.services.store().conn().await?;
         let categories = conn.tariffs().categories(false).await?;
@@ -1296,6 +1299,7 @@ impl<'a> Checkout<'a> {
             ));
         }
         if promoted {
+            crate::referral_links::finish_joining(self.services, client_id).await;
             let mut conn = self.services.store().conn().await?;
             crate::client_tariff_blocks::allowed(&mut conn, client_id, cart.tariff_id).await?;
         }
