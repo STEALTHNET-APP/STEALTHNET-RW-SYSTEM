@@ -2,7 +2,7 @@ use crate::bot_content::{
     BUTTON_MAX, ButtonStyle, CAPTION_MAX, EMOJI_ID_MAX, ImageSlot, TEXT_MAX, escape,
     normalize_static_markup, placeholders, visible_len,
 };
-use crate::bot_layout::{ROW_MAX, link_url};
+use crate::bot_layout::{MENU, ROW_MAX, link_url};
 use crate::client::Locale;
 use crate::module::ModuleId;
 use crate::subscription::{AdminStatus, Subscription, admin_status};
@@ -34,6 +34,11 @@ pub const TAKEN_COMMANDS: [&str; 7] = [
 ];
 const ID_DIGITS_MAX: usize = 6;
 const FILL_SLACK: usize = 96;
+
+pub const DEVICES_KEY: &str = "sub.btn.devices";
+pub const SUPPORT_KEY: &str = "menu.btn.support";
+const MODULES_KEY: &str = "menu.btn.modules";
+const STANDARD_MARK: &str = "n";
 
 pub const VAR_TELEGRAM_ID: &str = "telegram_id";
 pub const VAR_USERNAME: &str = "telegram_username";
@@ -145,6 +150,7 @@ pub enum Action {
     SupportContact,
     SupportTicket,
     Documents,
+    Standard { button: String },
     Back,
     Menu,
 }
@@ -153,6 +159,21 @@ impl Action {
     fn exit(&self) -> bool {
         matches!(self, Action::Screen { .. } | Action::Back | Action::Menu)
     }
+}
+
+pub fn standard_keys() -> impl Iterator<Item = &'static str> {
+    MENU.iter()
+        .map(|slot| slot.key)
+        .filter(|key| *key != MODULES_KEY)
+        .chain([DEVICES_KEY])
+}
+
+fn standard_key(key: &str) -> Option<&'static str> {
+    standard_keys().find(|known| *known == key)
+}
+
+fn standard_code(key: &'static str) -> &'static str {
+    key.rsplit('.').next().unwrap_or(key)
 }
 
 fn id_number(id: &str, letter: char) -> Option<u32> {
@@ -243,6 +264,11 @@ pub enum Press {
         screen: String,
         back: Vec<String>,
     },
+    Standard {
+        rev: u64,
+        key: &'static str,
+        trail: Vec<String>,
+    },
     Broken,
 }
 
@@ -298,6 +324,12 @@ pub fn parse(data: &str) -> Option<Press> {
                 .unwrap_or(Press::Broken),
         );
     }
+    if let Some(rest) = rest
+        .strip_prefix(STANDARD_MARK)
+        .and_then(|r| r.strip_prefix(':'))
+    {
+        return Some(parse_standard(rest).unwrap_or(Press::Broken));
+    }
     let mut parts = rest.split(':');
     let (Some(rev), Some(screen)) = (parts.next(), parts.next()) else {
         return Some(Press::Broken);
@@ -327,6 +359,31 @@ pub fn parse(data: &str) -> Option<Press> {
     })
 }
 
+fn parse_standard(rest: &str) -> Option<Press> {
+    let mut parts = rest.split(':');
+    let rev = parts.next()?.parse::<u64>().ok()?;
+    let code = parts.next()?;
+    let key = standard_keys().find(|key| standard_code(key) == code)?;
+    let trail: Vec<String> = parts.next()?.split('.').map(str::to_string).collect();
+    let fits = trail.len() <= DEPTH_MAX + 1 && trail.iter().all(|id| screen_number(id).is_some());
+    (fits && parts.next().is_none()).then_some(Press::Standard { rev, key, trail })
+}
+
+fn standard_data(rev: u64, key: &'static str, trail: &[String]) -> String {
+    let mut from = trail.len().saturating_sub(DEPTH_MAX + 1);
+    loop {
+        let data = format!(
+            "{PREFIX}:{STANDARD_MARK}:{rev}:{}:{}",
+            standard_code(key),
+            trail[from..].join(".")
+        );
+        if data.len() <= CALLBACK_MAX || from + 1 >= trail.len() {
+            return data;
+        }
+        from += 1;
+    }
+}
+
 pub fn open_data(rev: u64, screen: &str, back: &[String]) -> String {
     let mut back: Vec<&str> = back.iter().map(String::as_str).collect();
     while back.len() > DEPTH_MAX {
@@ -351,8 +408,22 @@ pub struct Doc {
     pub url: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    Chat,
+    Link(String),
+    App(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standard {
+    pub caption: String,
+    pub opens: Result<Opens, Hide>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
+    pub standard: Option<BTreeMap<&'static str, Standard>>,
     pub subscribed: Option<bool>,
     pub active: Option<bool>,
     pub trial: Option<bool>,
@@ -388,6 +459,8 @@ pub enum Hide {
     DocumentMissing,
     DocumentNoLink,
     ScreenMissing,
+    StandardOff,
+    NoDevices,
     NoLabel,
 }
 
@@ -407,6 +480,8 @@ impl Hide {
             Hide::DocumentMissing => "документ удалён",
             Hide::DocumentNoLink => "у документа нет ссылки: не указан адрес сайта",
             Hide::ScreenMissing => "экрана, на который ведёт кнопка, нет",
+            Hide::StandardOff => "функция выключена или недоступна этому клиенту",
+            Hide::NoDevices => "у клиента нет подписки, у которой видны устройства",
             Hide::NoLabel => "у кнопки нет подписи",
         }
     }
@@ -417,6 +492,7 @@ impl Hide {
 pub enum Target {
     Callback(String),
     Url(String),
+    WebApp(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -467,6 +543,12 @@ fn label_in(button: &ButtonDef, locale: Locale, facts: &Facts) -> String {
             .documents
             .get(document)
             .map(|d| d.title.clone())
+            .unwrap_or_default(),
+        Action::Standard { button } => facts
+            .standard
+            .as_ref()
+            .and_then(|all| all.get(button.as_str()))
+            .map(|s| s.caption.clone())
             .unwrap_or_default(),
         _ => String::new(),
     }
@@ -539,6 +621,23 @@ fn target_of(
                 Ok(Target::Callback("docs".into()))
             } else {
                 Err(Hide::NoDocuments)
+            }
+        }
+        Action::Standard { button } => {
+            let key = standard_key(button).ok_or(Hide::StandardOff)?;
+            let mut trail = back.to_vec();
+            trail.push(screen.id.clone());
+            if key == SUPPORT_KEY
+                && let Some(root) = schema.entries.support.as_deref()
+            {
+                return Ok(Target::Callback(open_data(rev, root, &trail)));
+            }
+            let known = facts.standard.as_ref().ok_or(Hide::Unknown)?;
+            match &known.get(key).ok_or(Hide::StandardOff)?.opens {
+                Ok(Opens::Chat) => Ok(Target::Callback(standard_data(rev, key, &trail))),
+                Ok(Opens::Link(url)) => Ok(Target::Url(url.clone())),
+                Ok(Opens::App(url)) => Ok(Target::WebApp(url.clone())),
+                Err(hide) => Err(*hide),
             }
         }
         Action::Back => Ok(Target::Callback(match back.split_last() {
@@ -618,15 +717,26 @@ pub fn needs(screen: &ScreenDef) -> Needs {
         .into_iter()
         .chain(placeholders(&screen.text_en))
         .collect();
+    let standard = screen
+        .rows
+        .iter()
+        .flatten()
+        .any(|b| matches!(b.action, Action::Standard { .. }));
     let shows: Vec<Show> = screen.rows.iter().flatten().map(|b| b.show).collect();
     Needs {
         counts: names.contains(VAR_ACTIVE) || names.contains(VAR_VISIBLE),
-        subscriptions: shows.iter().any(|s| {
-            matches!(
-                s,
-                Show::Subscribed | Show::Unsubscribed | Show::Active | Show::Inactive | Show::Trial
-            )
-        }),
+        standard,
+        subscriptions: standard
+            || shows.iter().any(|s| {
+                matches!(
+                    s,
+                    Show::Subscribed
+                        | Show::Unsubscribed
+                        | Show::Active
+                        | Show::Inactive
+                        | Show::Trial
+                )
+            }),
         trial: shows.contains(&Show::Trial),
     }
 }
@@ -636,6 +746,7 @@ pub struct Needs {
     pub counts: bool,
     pub subscriptions: bool,
     pub trial: bool,
+    pub standard: bool,
 }
 
 pub fn fill(template: &str, values: &Values) -> String {
@@ -727,6 +838,7 @@ pub struct Context {
     pub tickets: bool,
     pub modules: BTreeSet<ModuleId>,
     pub taken_commands: Vec<String>,
+    pub standard_off: BTreeMap<&'static str, String>,
 }
 
 pub fn check_draft(schema: &Schema) -> Result<(), Problem> {
@@ -885,8 +997,11 @@ fn check_button(
         Ok(text) => button.text_en = text,
         Err(message) => problems.push(blocking(at, here, message)),
     }
-    let documented = matches!(raw.action, Action::Document { .. });
-    if button.text.is_empty() && !documented {
+    let named = matches!(
+        raw.action,
+        Action::Document { .. } | Action::Standard { .. }
+    );
+    if button.text.is_empty() && !named {
         problems.push(blocking(at, here, "Укажите подпись кнопки"));
     }
     button.emoji_id = match raw.emoji_id.as_deref().map(str::trim) {
@@ -950,6 +1065,17 @@ fn check_button(
             here,
             "Обращения в боте выключены: кнопка скрыта, пока их не включат",
         )),
+        Action::Standard { button } => match standard_key(button) {
+            None => problems.push(blocking(at, here, "Выберите, какую кнопку бота показать")),
+            Some(SUPPORT_KEY) if schema.entries.support.as_deref() == at => {
+                problems.push(warning(at, here, "Кнопка открывает этот же экран"))
+            }
+            Some(key) => {
+                if let Some(why) = ctx.standard_off.get(key) {
+                    problems.push(warning(at, here, format!("Кнопка скрыта. {why}")));
+                }
+            }
+        },
         Action::Documents if ctx.documents.is_empty() => {
             problems.push(warning(at, here, "Документов нет: кнопка скрыта"))
         }

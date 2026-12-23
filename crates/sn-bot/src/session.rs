@@ -63,6 +63,16 @@ pub struct WithdrawalDraft {
     pub recipient: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub root: String,
+    pub back: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
@@ -105,6 +115,8 @@ pub struct Session {
     pub leaving: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_search: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
 }
 
 impl Session {

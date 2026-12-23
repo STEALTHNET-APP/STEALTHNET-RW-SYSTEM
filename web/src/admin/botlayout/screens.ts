@@ -10,6 +10,7 @@ export type Action =
   | { kind: 'support_contact' }
   | { kind: 'support_ticket' }
   | { kind: 'documents' }
+  | { kind: 'standard'; button: string }
   | { kind: 'back' }
   | { kind: 'menu' };
 
@@ -42,6 +43,8 @@ export type Variable = { name: string; hint: string; sample: string };
 
 export type VariantId = 'new' | 'one' | 'several' | 'expired' | 'no_username' | 'modules_off';
 
+export type StandardOption = { key: string; text: string; text_en: string; when: string; off: string | null };
+
 export type Environment = {
   documents: Array<{ id: string; title: string; url: string | null }>;
   images: Array<{ slot: string; title: string }>;
@@ -52,6 +55,7 @@ export type Environment = {
   variables: Variable[];
   variants: Array<{ id: VariantId; title: string }>;
   command: string;
+  standard: StandardOption[];
 };
 
 export type ScreensView = {
@@ -72,7 +76,7 @@ export type Shown = {
   text: string;
   emoji_id?: string;
   style?: Style;
-  target: { kind: 'callback' | 'url'; value: string };
+  target: { kind: 'callback' | 'url' | 'web_app'; value: string };
 };
 
 export type Hidden = { button: string; text: string; reason: string; why: string };
@@ -93,6 +97,7 @@ export const NAME_MAX = 48;
 export const LABEL_MAX = 64;
 export const EMOJI_ID_MAX = 32;
 export const TEXT_MAX = 4096;
+export const NEW_BUTTON = 'Новая кнопка';
 
 export const ACTIONS: Array<{ kind: ActionKind; label: string }> = [
   { kind: 'screen', label: 'Открывает свой экран' },
@@ -101,6 +106,7 @@ export const ACTIONS: Array<{ kind: ActionKind; label: string }> = [
   { kind: 'documents', label: 'Открывает экран документов бота' },
   { kind: 'support_contact', label: 'Открывает ссылку поддержки' },
   { kind: 'support_ticket', label: 'Начинает обращение в боте' },
+  { kind: 'standard', label: 'Штатная кнопка бота' },
   { kind: 'back', label: 'Назад' },
   { kind: 'menu', label: 'Главное меню' },
 ];
@@ -222,7 +228,7 @@ export function addButton(schema: Schema, screenId: string, next: number): Made 
   }
   const n = firstFree(next, schema);
   const id = `b${n}`;
-  const button: ButtonDef = { id, text: 'Новая кнопка', action: { kind: 'menu' } };
+  const button: ButtonDef = { id, text: NEW_BUTTON, action: { kind: 'menu' } };
   return {
     schema: { ...schema, screens: schema.screens.map((s) => (s.id === screenId ? { ...s, rows: [...s.rows, [button]] } : s)) },
     next: n + 1,
@@ -271,9 +277,20 @@ export function defaultAction(kind: ActionKind, schema: Schema, screenId: string
       return { kind, url: '' };
     case 'document':
       return { kind, document: env.documents[0]?.id ?? '' };
+    case 'standard':
+      return { kind, button: '' };
     default:
       return { kind } as Action;
   }
+}
+
+export function standardOf(action: Action, env: Environment): StandardOption | undefined {
+  return action.kind === 'standard' ? env.standard.find((item) => item.key === action.button) : undefined;
+}
+
+export function actionPatch(kind: ActionKind, button: ButtonDef, schema: Schema, screenId: string, env: Environment): Partial<ButtonDef> {
+  const action = defaultAction(kind, schema, screenId, env);
+  return kind === 'standard' && button.text.trim() === NEW_BUTTON ? { action, text: '' } : { action };
 }
 
 function showOut(show: Show | undefined): Show | undefined {
@@ -291,6 +308,8 @@ function actionOut(action: Action): Action {
       return { kind: 'url', url: action.url };
     case 'document':
       return { kind: 'document', document: action.document };
+    case 'standard':
+      return { kind: 'standard', button: action.button };
     default:
       return { kind: action.kind } as Action;
   }
@@ -348,6 +367,10 @@ export function actionText(action: Action, schema: Schema, env: Environment): st
     case 'document': {
       const doc = env.documents.find((d) => d.id === action.document);
       return doc ? `Открывает документ «${doc.title}»` : 'Документ не выбран';
+    }
+    case 'standard': {
+      const own = standardOf(action, env);
+      return own ? `Штатная кнопка «${own.text}»` : 'Штатная кнопка не выбрана';
     }
     default:
       return ACTIONS.find((a) => a.kind === action.kind)?.label ?? '';

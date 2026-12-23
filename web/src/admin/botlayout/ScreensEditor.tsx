@@ -5,10 +5,10 @@ import { dateTime } from '../../lib/format';
 import { Switch } from '../ui';
 import { applyMove, LINK_STYLES, moveTarget, placeText, project, type Lang, type Move, type Slot } from './model';
 import {
+  actionPatch,
   ACTIONS,
   buttonCount,
   BUTTONS_MAX,
-  defaultAction,
   EMOJI_ID_MAX,
   keyRows,
   LABEL_MAX,
@@ -21,6 +21,7 @@ import {
   setSupport,
   SHOWS,
   sources,
+  standardOf,
   TEXT_MAX,
   withKeyRows,
   type ActionKind,
@@ -145,7 +146,14 @@ function labelFor(button: ButtonDef, lang: Lang, shown: Shown | undefined, hidde
   return shown?.text || own || hidden?.text || 'Без подписи';
 }
 
-function slotOf(button: ButtonDef, label: string): Slot {
+function kindOf(button: ButtonDef, shown: Shown | undefined): Slot['kind'] {
+  if (shown?.target.kind === 'web_app') {
+    return 'web_app';
+  }
+  return LINKS.includes(button.action.kind) || shown?.target.kind === 'url' ? 'link' : 'callback';
+}
+
+function slotOf(button: ButtonDef, label: string, shown: Shown | undefined): Slot {
   return {
     key: button.id,
     label,
@@ -159,7 +167,7 @@ function slotOf(button: ButtonDef, label: string): Slot {
     hideable: true,
     style: button.style ?? null,
     emoji: Boolean(button.emoji_id),
-    kind: LINKS.includes(button.action.kind) ? 'link' : 'callback',
+    kind: kindOf(button, shown),
     web: null,
     web_note: null,
     shown: [],
@@ -186,6 +194,13 @@ function actionNote(button: ButtonDef, env: Environment): { text: string; warn: 
       return env.documents.length
         ? { text: 'Обычный экран бота со списком документов', warn: false }
         : { text: 'Документов нет: кнопка будет скрыта', warn: true };
+    case 'standard': {
+      const own = standardOf(button.action, env);
+      if (!own) {
+        return { text: 'Например, «Язык» или «Вход по почте». Работает так же, как в главном меню', warn: false };
+      }
+      return own.off ? { text: `Кнопка будет скрыта. ${own.off}`, warn: true } : { text: `Видна: ${own.when.charAt(0).toLowerCase()}${own.when.slice(1)}`, warn: false };
+    }
     case 'back':
       return { text: 'Вернёт на экран, с которого пришли, а если его нет — в главное меню', warn: false };
     case 'menu':
@@ -215,6 +230,7 @@ function ButtonCard({ editor, schema, screen, button, label, english, env, where
   const when: ShowWhen = button.show?.when ?? 'always';
   const showInfo = SHOWS.find((item) => item.when === when);
   const note = actionNote(button, env);
+  const standard = standardOf(action, env);
   const others = schema.screens.filter((s) => s.id !== screen.id);
   const setWhen = (value: ShowWhen) => {
     if (value === 'module') {
@@ -241,7 +257,7 @@ function ButtonCard({ editor, schema, screen, button, label, english, env, where
           className="field"
           value={button.text}
           maxLength={LABEL_MAX}
-          placeholder={action.kind === 'document' ? 'Пусто — название документа' : 'Например, Правила сервиса'}
+          placeholder={action.kind === 'document' ? 'Пусто — название документа' : standard ? `Пусто — «${standard.text}»` : 'Например, Правила сервиса'}
           onChange={(e) => change({ text: e.target.value })}
         />
       </label>
@@ -252,7 +268,7 @@ function ButtonCard({ editor, schema, screen, button, label, english, env, where
             className="field"
             value={button.text_en ?? ''}
             maxLength={LABEL_MAX}
-            placeholder={button.text.trim() ? `Пусто — «${button.text.trim()}»` : 'Пусто — как по-русски'}
+            placeholder={button.text.trim() ? `Пусто — «${button.text.trim()}»` : standard ? `Пусто — «${standard.text_en}»` : 'Пусто — как по-русски'}
             onChange={(e) => change({ text_en: e.target.value })}
           />
         </label>
@@ -284,7 +300,7 @@ function ButtonCard({ editor, schema, screen, button, label, english, env, where
         <select
           className="field"
           value={action.kind}
-          onChange={(e) => change({ action: defaultAction(e.target.value as ActionKind, schema, screen.id, env) })}
+          onChange={(e) => change(actionPatch(e.target.value as ActionKind, button, schema, screen.id, env))}
         >
           {ACTIONS.map((item) => (
             <option key={item.kind} value={item.kind}>
@@ -330,6 +346,19 @@ function ButtonCard({ editor, schema, screen, button, label, english, env, where
             {env.documents.map((doc) => (
               <option key={doc.id} value={doc.id}>
                 {doc.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {action.kind === 'standard' ? (
+        <label className="kb-field">
+          <span className="cap">Какая кнопка</span>
+          <select className="field" value={action.button} onChange={(e) => change({ action: { kind: 'standard', button: e.target.value } })}>
+            {standard ? null : <option value={action.button}>Выберите кнопку</option>}
+            {env.standard.map((item) => (
+              <option key={item.key} value={item.key}>
+                {item.off ? `${item.text} — сейчас скрыта` : item.text}
               </option>
             ))}
           </select>
@@ -569,7 +598,7 @@ export function ScreenEditor({ editor, screenId, menuLabels, brand, phone, onOpe
   const hiddenList = shown?.rendered.hidden ?? [];
   const hiddenById = new Map(hiddenList.map((h) => [h.button, h]));
   const labels = new Map(screen.rows.flat().map((b) => [b.id, labelFor(b, lang, shownById.get(b.id), hiddenById.get(b.id))]));
-  const slots = screen.rows.map((row) => row.map((b) => slotOf(b, labels.get(b.id) ?? '')));
+  const slots = screen.rows.map((row) => row.map((b) => slotOf(b, labels.get(b.id) ?? '', shownById.get(b.id))));
   const keys = keyRows(screen);
   const projection = project(keys, () => true);
   const pick = selected ? screen.rows.flat().find((b) => b.id === selected) : undefined;

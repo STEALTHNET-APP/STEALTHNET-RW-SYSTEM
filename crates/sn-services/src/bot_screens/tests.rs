@@ -667,3 +667,49 @@ async fn предпросмотр_объясняет_скрытые_кнопки
             .any(|b| b.button == "b5")
     );
 }
+
+#[tokio::test]
+async fn штатные_кнопки_в_предпросмотре_и_списке() {
+    let Some((_db, services, _admin)) = setup().await else {
+        return;
+    };
+    let bot_id = services.primary_bot_id().unwrap();
+    let ops = services.bot_screens();
+    let options = ops.view(None).await.unwrap().environment.standard;
+    assert!(options.iter().all(|o| !o.text.is_empty()));
+    assert!(options.iter().any(|o| o.key == screens::DEVICES_KEY));
+    assert!(options.iter().all(|o| o.key != "menu.btn.modules"));
+    let native = |id: &str, key: &str| button(id, "", Action::Standard { button: key.into() });
+    let mut schema = help_schema();
+    schema.screens[0].rows.push(vec![
+        native("b20", "menu.btn.buy"),
+        native("b21", "menu.btn.subscription"),
+    ]);
+    schema.screens[0]
+        .rows
+        .push(vec![native("b22", "sub.btn.devices")]);
+    let mut seen = Vec::new();
+    for variant in [Variant::New, Variant::One] {
+        let view = ops
+            .preview(
+                bot_id,
+                &PreviewRequest {
+                    schema: schema.clone(),
+                    variant,
+                    locale: Locale::Ru,
+                },
+            )
+            .await
+            .unwrap();
+        let shown: Vec<String> = view.screens[0]
+            .rendered
+            .rows
+            .iter()
+            .flatten()
+            .filter(|b| b.button.starts_with("b2") && b.button.len() == 3)
+            .map(|b| b.button.clone())
+            .collect();
+        seen.push(shown);
+    }
+    assert_eq!(seen, [vec!["b20"], vec!["b21", "b22"]]);
+}

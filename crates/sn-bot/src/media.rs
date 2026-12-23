@@ -28,7 +28,7 @@ pub fn picture(content: &BotContent, screen: &Screen) -> Option<(ImageSlot, Stri
     }
 }
 
-pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), BotError> {
+pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<Option<i64>, BotError> {
     let content = ctx.services.bot_content_in(lang::current());
     let mut keyboard = screen.keyboard.clone();
     if screen.app {
@@ -55,7 +55,7 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
         )
         .await
         {
-            Ok(_) => return Ok(()),
+            Ok(sent) => return Ok(sent.map(|m| m.message_id).or(target.message_id)),
             Err(err) if err.is_forbidden() => return Err(err.into()),
             Err(err) => {
                 tracing::warn!(error = %err, "QR-код не отправлен, экран уйдёт текстом")
@@ -77,11 +77,11 @@ pub async fn show(ctx: &BotCtx, target: Target, screen: &Screen) -> Result<(), B
             )
             .await
         }
-        Ok(()) => {
+        Ok(shown) => {
             if custom {
                 remember_emoji(ctx, true).await;
             }
-            Ok(())
+            Ok(shown)
         }
         other => other,
     };
@@ -159,13 +159,13 @@ async fn deliver(
     text: &str,
     keyboard: &Keyboard,
     image: Option<&(ImageSlot, String)>,
-) -> Result<(), BotError> {
+) -> Result<Option<i64>, BotError> {
     let Some((slot, version)) = image else {
         return deliver_text(ctx, target, text, keyboard).await;
     };
     if let Some(file_id) = cached_file(ctx, *slot, version).await {
         match send_picture(ctx, target, PhotoInput::FileId(&file_id), text, keyboard).await {
-            Ok(_) => return Ok(()),
+            Ok(sent) => return Ok(sent.map(|m| m.message_id).or(target.message_id)),
             Err(err) if stale_file(&err) => forget_file(ctx, *slot).await,
             Err(err) => return Err(err.into()),
         }
@@ -191,7 +191,7 @@ async fn deliver(
     {
         remember_file(ctx, *slot, version, &file_id).await;
     }
-    Ok(())
+    Ok(sent.map(|m| m.message_id).or(target.message_id))
 }
 
 async fn send_picture(
@@ -225,7 +225,7 @@ async fn deliver_text(
     target: Target,
     text: &str,
     keyboard: &Keyboard,
-) -> Result<(), BotError> {
+) -> Result<Option<i64>, BotError> {
     if let Some(message_id) = target.message_id
         && !target.photo
     {
@@ -234,14 +234,15 @@ async fn deliver_text(
             .edit_message(target.chat_id, message_id, text, Some(keyboard))
             .await
         {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(Some(message_id)),
             Err(err) if err.is_forbidden() => return Err(err.into()),
             Err(err) => {
                 tracing::debug!(error = %err, "сообщение не отредактировано, отправляем новое")
             }
         }
     }
-    ctx.api
+    let sent = ctx
+        .api
         .send_message(target.chat_id, text, Some(keyboard))
         .await?;
     if let Some(message_id) = target.message_id.filter(|_| target.photo)
@@ -249,7 +250,7 @@ async fn deliver_text(
     {
         tracing::debug!(error = %err, "сообщение с картинкой не удалено");
     }
-    Ok(())
+    Ok(Some(sent.message_id))
 }
 
 fn bot_id(ctx: &BotCtx) -> Option<i64> {

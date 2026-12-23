@@ -5852,9 +5852,10 @@ impl Content {
     }
 
     pub fn button(&self, key: &str, vars: &[(&str, Value<'_>)]) -> Option<ButtonText> {
-        if self.config.hides(key) {
-            return None;
-        }
+        (!self.config.hides(key)).then(|| self.caption(key, vars))
+    }
+
+    pub fn caption(&self, key: &str, vars: &[(&str, Value<'_>)]) -> ButtonText {
         let custom = self.config.buttons.get(key);
         let template = match self.config.translation(self.locale) {
             None => self.russian_label(key, custom),
@@ -5875,11 +5876,11 @@ impl Content {
         } else {
             text
         };
-        Some(ButtonText {
+        ButtonText {
             text,
             emoji_id: custom.and_then(|c| c.emoji_id.clone()),
             style: custom.and_then(|c| c.style),
-        })
+        }
     }
 
     fn own_label(&self, key: &str) -> Option<&str> {

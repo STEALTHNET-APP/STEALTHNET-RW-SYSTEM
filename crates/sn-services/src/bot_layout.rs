@@ -233,7 +233,7 @@ impl Install {
         }
     }
 
-    fn off(&self, key: &str) -> Option<String> {
+    pub(crate) fn off(&self, key: &str) -> Option<String> {
         let module = |on: bool, id: ModuleId| {
             (!on).then(|| format!("Модуль «{}» выключен", id.info().title))
         };

@@ -83,6 +83,7 @@ fn sample() -> Schema {
 
 fn facts() -> Facts {
     Facts {
+        standard: None,
         subscribed: Some(true),
         active: Some(true),
         trial: Some(false),
@@ -109,6 +110,7 @@ fn context() -> Context {
         tickets: true,
         modules: BTreeSet::new(),
         taken_commands: Vec::new(),
+        standard_off: BTreeMap::new(),
     }
 }
 
@@ -534,4 +536,131 @@ fn прямая_кнопка_привязана_к_боту_и_отвергае�
     ] {
         assert_eq!(parse(bad), Some(Press::Broken));
     }
+}
+
+fn native(key: &str) -> Action {
+    Action::Standard { button: key.into() }
+}
+
+#[test]
+fn штатная_кнопка_влезает_в_64_байта_и_разбирается_обратно() {
+    let trail: Vec<String> = (1..=9).map(|n| format!("s99999{n}")).collect();
+    for key in standard_keys() {
+        for rev in [1, 4_000_000, u64::MAX] {
+            let data = standard_data(rev, key, &trail);
+            assert!(data.len() <= CALLBACK_MAX, "{data}");
+            match parse(&data) {
+                Some(Press::Standard {
+                    rev: read,
+                    key: found,
+                    trail: kept,
+                }) => {
+                    assert_eq!((read, found), (rev, key));
+                    assert_eq!(kept.last(), trail.last());
+                }
+                other => panic!("не разобрано: {data} {other:?}"),
+            }
+        }
+    }
+    for broken in [
+        "scr:n",
+        "scr:n:1",
+        "scr:n:1:language",
+        "scr:n:1:language:",
+        "scr:n:x:language:s1",
+        "scr:n:1:modules:s1",
+        "scr:n:1:language:s1:s2",
+        "scr:n:1:language:s1.b2",
+    ] {
+        assert_eq!(parse(broken), Some(Press::Broken), "{broken}");
+    }
+}
+
+#[test]
+fn штатная_кнопка_рисуется_по_доступности() {
+    let mut schema = sample();
+    schema.screens[1].rows = vec![
+        vec![
+            button("b10", "", native("menu.btn.language")),
+            button("b11", "Моя почта", native("menu.btn.email")),
+        ],
+        vec![button("b12", "", native("menu.btn.app"))],
+        vec![button("b13", "Помощь", native("menu.btn.support"))],
+        vec![button("b14", "Нет такой", native("menu.btn.modules"))],
+        vec![button("b6", "Назад", Action::Back)],
+    ];
+    let mut facts = facts();
+    let docs = schema.screen("s2").unwrap();
+    let back = ["s1".to_string()];
+    let unknown = render(&schema, 3, docs, &back, Locale::Ru, &facts, &values(None));
+    assert_eq!(unknown.hidden[0].reason, Hide::Unknown);
+    let item = |caption: &str, opens| Standard {
+        caption: caption.into(),
+        opens,
+    };
+    facts.standard = Some(BTreeMap::from([
+        ("menu.btn.language", item("Язык", Ok(Opens::Chat))),
+        ("menu.btn.email", item("Почта", Err(Hide::StandardOff))),
+        (
+            "menu.btn.app",
+            item(
+                "Приложение",
+                Ok(Opens::App("https://example.com/app".into())),
+            ),
+        ),
+    ]));
+    let shown = render(&schema, 3, docs, &back, Locale::Ru, &facts, &values(None));
+    assert_eq!(shown.rows[0].len(), 1);
+    assert_eq!(shown.rows[0][0].text, "Язык");
+    assert_eq!(
+        shown.rows[0][0].target,
+        Target::Callback("scr:n:3:language:s1.s2".into())
+    );
+    assert_eq!(
+        shown.rows[1][0].target,
+        Target::WebApp("https://example.com/app".into())
+    );
+    assert_eq!(
+        shown.rows[2][0].target,
+        Target::Callback("scr:3:s1:s1.s2".into())
+    );
+    let hidden: Vec<&str> = shown.hidden.iter().map(|h| h.button.as_str()).collect();
+    assert_eq!(hidden, ["b11", "b14"]);
+    assert!(needs(docs).standard && needs(docs).subscriptions);
+}
+
+#[test]
+fn проверка_черновика_знает_штатные_кнопки() {
+    let mut schema = sample();
+    schema.screens[0].rows = vec![
+        vec![button("b10", "", native("menu.btn.language"))],
+        vec![button("b11", "", native(""))],
+        vec![button("b12", "", native("menu.btn.support"))],
+        vec![button("b13", "", native("menu.btn.promo"))],
+    ];
+    let mut ctx = context();
+    ctx.standard_off
+        .insert("menu.btn.promo", "Модуль «Промокоды» выключен".into());
+    let (_, problems) = prepare(&schema, &ctx);
+    let of = |id: &str| {
+        problems
+            .iter()
+            .find(|p| p.button.as_deref() == Some(id))
+            .map(|p| (p.blocking, p.message.as_str()))
+    };
+    assert_eq!(of("b10"), None);
+    assert_eq!(
+        of("b11"),
+        Some((true, "Выберите, какую кнопку бота показать"))
+    );
+    assert_eq!(of("b12"), Some((false, "Кнопка открывает этот же экран")));
+    assert_eq!(
+        of("b13"),
+        Some((false, "Кнопка скрыта. Модуль «Промокоды» выключен"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.blocking && p.message.starts_with("Тупик"))
+    );
 }
