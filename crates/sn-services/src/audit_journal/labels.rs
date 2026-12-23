@@ -507,6 +507,21 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.renamed",
+        "Клиент назвал подписку",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.archived",
+        "Клиент убрал подписку в архив",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.unarchived",
+        "Клиент вернул подписку из архива",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.ended",
         "Подписка закончилась",
         Area::Subscriptions,
@@ -2622,6 +2637,8 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.tariff_blocked", "tariff", "Тариф"),
     ("client.tariff_unblocked", "tariff", "Тариф"),
     ("subscription.device_price", "before", "Было"),
+    ("subscription.renamed", "before", "Было"),
+    ("subscription.renamed", "after", "Стало"),
     ("subscription.device_price", "after", "Стало"),
     ("client.discount_again", "percent", "Скидка, %"),
     ("client.discount_again", "used", "Использована раньше, раз"),
@@ -2747,6 +2764,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "settings.client_access",
         "guest_buy",
         "Покупка без регистрации",
+    ),
+    (
+        "settings.client_access",
+        "self_delete",
+        "Удалять свои подписки",
     ),
     (
         "settings.multi_subscriptions",

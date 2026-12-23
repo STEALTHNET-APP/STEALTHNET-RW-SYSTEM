@@ -223,6 +223,7 @@ async fn site(State(state): State<AppState>, headers: HeaderMap) -> Response {
                 "site_login": access.site_login,
                 "devices": access.self_devices,
                 "reissue": access.self_reissue,
+                "delete": access.self_delete,
                 "locations": access.locations,
                 "site_link": access.site_link && state.services.site_open(),
                 "guest_buy": state.services.guest_buy().open(),

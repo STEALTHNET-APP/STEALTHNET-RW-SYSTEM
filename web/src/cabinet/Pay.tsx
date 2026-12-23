@@ -17,7 +17,7 @@ import { gbText, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, t
 import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
-import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from './subs';
+import { fullCategory, fullNote, NEWEST, newTargetNote, ownName, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, withAsked, type PayTarget } from './subs';
 import { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } from './renewPlans';
 import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
@@ -159,11 +159,11 @@ export function Pay() {
   const base = offerById(common, tariffId);
   const full = useMemo(() => (rule ? null : fullCategory(list, multi, base?.category)), [rule, list, multi, base]);
   const each = site.trial?.each === true;
-  const targets = useMemo(
-    () => (rule ? ruledTargets(list, common, rule, each, answer) : answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer)),
-    [rule, common, list, multi, full, each, answer],
-  );
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
+  const targets = useMemo(
+    () => withAsked(rule ? ruledTargets(list, common, rule, each, answer) : answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer), list, answer === null ? asked : null),
+    [rule, common, list, multi, full, each, answer, asked],
+  );
 
   useLayoutEffect(() => {
     if (shown && subs.list !== undefined && target === null) {
@@ -398,7 +398,7 @@ export function Pay() {
   const expire = live?.subscription.mirror.expire_at ?? null;
   const another = !live && list.length > 0;
   const title = !live ? (another ? t('Новая подписка') : t('Покупка подписки')) : fromTrial ? t('Оплата подписки') : transition ? t('Переход на другой тариф') : t('Продление подписки');
-  const currentName = live && list.length > 1 ? subName(live, list, site) : (current?.tariff.name ?? live?.tariff?.name ?? null);
+  const currentName = live && (list.length > 1 || ownName(live)) ? subName(live, list, site) : (current?.tariff.name ?? live?.tariff?.name ?? null);
   const nextName = offer?.tariff.name ?? t('новый тариф');
   const withSwitch = (text: string) => (switching ? `${text} ${t('Тариф сменится на «{name}».', { name: nextName })}` : text);
   const lead: { text: ReactNode; tone: string } = blocked

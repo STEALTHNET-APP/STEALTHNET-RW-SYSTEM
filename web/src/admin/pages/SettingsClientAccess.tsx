@@ -11,7 +11,7 @@ import { SettingsLayout } from './SettingsLayout';
 import { TelegramButtons } from './TelegramButtons';
 import { loadTelegramBonus, saveTelegramBonus, telegramBonusChanged, telegramBonusMinor, telegramBonusRaw, type TelegramBonusView } from './telegramBonus';
 
-type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean; buy_ask?: boolean; guest_buy?: boolean };
+type Access = { miniapp: boolean; miniapp_fullscreen: boolean; menu_button: boolean; site_login: boolean; self_devices: boolean; self_reissue: boolean; self_delete?: boolean; locations: boolean; access_codes?: boolean; site_link?: boolean; buy_ask?: boolean; guest_buy?: boolean };
 type Core = { settings?: { public_url?: string | null } };
 
 const LOGIN_TEXT: Record<string, string> = {
@@ -396,6 +396,17 @@ export function SettingsClientAccess() {
             on={access.self_reissue}
             busy={busy}
             onToggle={() => void flip('self_reissue')}
+          />
+          <Toggle
+            title="Удалять свои подписки"
+            text={
+              access.self_delete
+                ? 'В кабинете и мини-приложении есть «Удалить». Остаток срока пропадает, деньги не возвращаются, отключённую вами подписку клиент удалить не может.'
+                : 'Выключено: клиент может только переименовать подписку и убрать закончившуюся в архив. В боте удаления нет.'
+            }
+            on={access.self_delete === true}
+            busy={busy}
+            onToggle={() => void flip('self_delete')}
           />
         </section>
         <section className="sec" aria-labelledby="see-h">

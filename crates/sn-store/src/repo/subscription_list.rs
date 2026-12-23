@@ -561,6 +561,64 @@ impl SubscriptionsRepo<'_> {
         .await?;
         Ok(done.rows_affected() > 0)
     }
+
+    pub async fn end_by_client(
+        &mut self,
+        id: SubscriptionId,
+        at: DateTime<Utc>,
+    ) -> StoreResult<bool> {
+        let done = sqlx::query(
+            "UPDATE subscriptions SET ended_at = $2, deleted_by_client_at = $2, archived_at = NULL, \
+             autorenew_enabled = false, short_uuid = NULL WHERE id = $1 AND ended_at IS NULL",
+        )
+        .bind(id.0)
+        .bind(at)
+        .execute(&mut *self.conn)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query(
+            "DELETE FROM client_sessions WHERE id IN \
+             (SELECT session_id FROM app_key_sessions WHERE subscription_id = $1)",
+        )
+        .bind(id.0)
+        .execute(&mut *self.conn)
+        .await?;
+        for table in ["device_links", "app_links", "remna_snapshots"] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE subscription_id = $1"))
+                .bind(id.0)
+                .execute(&mut *self.conn)
+                .await?;
+        }
+        Ok(true)
+    }
+
+    pub async fn set_client_name(
+        &mut self,
+        id: SubscriptionId,
+        name: Option<&str>,
+    ) -> StoreResult<()> {
+        sqlx::query("UPDATE subscriptions SET client_name = $2 WHERE id = $1")
+            .bind(id.0)
+            .bind(name)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_archived(
+        &mut self,
+        id: SubscriptionId,
+        at: Option<DateTime<Utc>>,
+    ) -> StoreResult<()> {
+        sqlx::query("UPDATE subscriptions SET archived_at = $2 WHERE id = $1")
+            .bind(id.0)
+            .bind(at)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

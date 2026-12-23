@@ -3,9 +3,10 @@ import { t } from '../lib/i18n';
 import { readStored, writeStored } from '../lib/theme';
 import type { Site } from '../lib/types';
 import { planName, type SubscriptionView, type Tone } from './model';
-import { betterStart, byTimeLeft, listed, numbered, numberOf } from './subOrder';
+import { archived, betterStart, byTimeLeft, listed, numbered, numberOf } from './subOrder';
 
 export { useShowPressed } from '../lib/scrollRow';
+export { archived } from './subOrder';
 
 export const NEWEST = 'newest';
 
@@ -33,7 +34,15 @@ export function listStamp(list: SubscriptionView[]): string {
   return list.map((v) => `${v.subscription.id}:${v.status}`).join(' ');
 }
 
+export function ownName(view: SubscriptionView | null | undefined): string | null {
+  return view?.subscription.client_name?.trim() || null;
+}
+
 export function subName(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
+  const own = ownName(view);
+  if (own) {
+    return numbered(own, view.subscription.id, list.filter((v) => ownName(v) === own));
+  }
   if (site.appearance.subscription_names === 'number' && list.length > 1) {
     return t('Подписка №{n}', { n: numberOf(view.subscription.id, list) });
   }
@@ -41,7 +50,7 @@ export function subName(view: SubscriptionView, list: SubscriptionView[], site: 
 }
 
 export function subLabel(view: SubscriptionView, list: SubscriptionView[], site: Site): string {
-  return site.appearance.subscription_names === 'bot' ? listed(planName(view), view.subscription.id, list) : subName(view, list, site);
+  return site.appearance.subscription_names === 'bot' && !ownName(view) ? listed(planName(view), view.subscription.id, list) : subName(view, list, site);
 }
 
 export function subUntil(iso: string, site: Site): string {
@@ -49,6 +58,11 @@ export function subUntil(iso: string, site: Site): string {
 }
 
 export function subState(view: SubscriptionView, blocked: boolean, site: Site): { text: string; tone: Tone } {
+  const term = subTerm(view, blocked, site);
+  return ownName(view) ? { ...term, text: `${planName(view)} · ${term.text}` } : term;
+}
+
+export function subTerm(view: SubscriptionView, blocked: boolean, site: Site): { text: string; tone: Tone } {
   const expire = view.subscription.mirror.expire_at;
   const date = expire ? subUntil(expire, site) : '';
   if (blocked || view.status === 'blocked') {
@@ -118,8 +132,14 @@ export function payTargets(list: SubscriptionView[], multi: boolean, full: Subsc
   if (multi && each && list.filter((v) => v.subscription.kind === 'trial').length > 1) {
     return list.map((v) => v.subscription.id);
   }
-  const renewable = list.filter((v) => !(multi && v.subscription.kind === 'trial')).map((v) => v.subscription.id);
+  const hideArchive = multi || list.some((v) => !archived(v));
+  const renewable = list.filter((v) => !(hideArchive && archived(v)) && !(multi && v.subscription.kind === 'trial')).map((v) => v.subscription.id);
   return multi || renewable.length === 0 ? [...renewable, 'new'] : renewable;
+}
+
+export function withAsked(targets: PayTarget[], list: SubscriptionView[], asked: PayTarget | null): PayTarget[] {
+  const held = list.find((v) => v.subscription.id === asked);
+  return held && archived(held) && held.subscription.kind !== 'trial' && !targets.includes(held.subscription.id) ? [held.subscription.id, ...targets] : targets;
 }
 
 export function fullNote(full: SubscriptionView[] | null, category: CategoryRoom | null | undefined): string | null {

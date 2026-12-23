@@ -1,6 +1,6 @@
 import { offerById, type OfferLike } from '../lib/offers';
 import type { ClientMe, SubscriptionView } from './model';
-import { fullCategory, type CategoryRoom, type PayTarget } from './subs';
+import { archived, fullCategory, type CategoryRoom, type PayTarget } from './subs';
 
 export type BuyStep = { at: 'plain' } | { at: 'ask' } | { at: 'which' } | { at: 'plans'; answer: PayTarget };
 
@@ -19,7 +19,7 @@ export function mayAsk(me: Pick<Asker, 'buy_ask' | 'multi_subscriptions'>): bool
 }
 
 export function renewable(list: SubscriptionView[]): SubscriptionView[] {
-  return list.filter((v) => v.subscription.kind !== 'trial');
+  return list.filter((v) => v.subscription.kind !== 'trial' && !archived(v));
 }
 
 export function withRoom<T extends Roomed>(list: SubscriptionView[], offers: T[]): T[] {

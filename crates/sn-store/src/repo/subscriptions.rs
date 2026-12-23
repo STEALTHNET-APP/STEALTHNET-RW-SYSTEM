@@ -164,13 +164,16 @@ struct SubscriptionRow {
     device_limit: Option<i32>,
     device_price_minor: Option<i64>,
     device_price_currency: Option<String>,
+    client_name: Option<String>,
+    archived_at: Option<DateTime<Utc>>,
+    deleted_by_client_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str = "id, public_id, client_id, tariff_id, kind, remna_user_id, remna_username, short_uuid, extra_devices, \
                        period_started_at, period_days, autorenew_enabled, autorenew_period_id, autorenew_period_pinned, status, expire_at, \
                        traffic_used_bytes, traffic_limit_bytes, traffic_strategy, hwid_limit, devices_count, online_at, \
                        first_connected_at, last_node_uuid, remna_updated_at, synced_at, created_at, ended_at, device_limit, \
-                       device_price_minor, device_price_currency";
+                       device_price_minor, device_price_currency, client_name, archived_at, deleted_by_client_at";
 
 impl TryFrom<SubscriptionRow> for Subscription {
     type Error = StoreError;
@@ -248,6 +251,9 @@ impl TryFrom<SubscriptionRow> for Subscription {
                 }
                 _ => None,
             },
+            client_name: row.client_name,
+            archived_at: row.archived_at,
+            deleted_by_client_at: row.deleted_by_client_at,
         })
     }
 }
@@ -490,7 +496,8 @@ impl<'c> SubscriptionsRepo<'c> {
         let done = sqlx::query(
             "UPDATE subscriptions SET status = $2, expire_at = $3, traffic_used_bytes = $4, traffic_limit_bytes = $5, \
              traffic_strategy = $6, hwid_limit = $7, devices_count = COALESCE($8, devices_count), online_at = $9, \
-             first_connected_at = $10, last_node_uuid = $11, remna_updated_at = $12, synced_at = COALESCE($13, now()) \
+             first_connected_at = $10, last_node_uuid = $11, remna_updated_at = $12, synced_at = COALESCE($13, now()), \
+             archived_at = CASE WHEN $3 > COALESCE($13, now()) THEN NULL ELSE archived_at END \
              WHERE id = $1 AND ($12::timestamptz IS NULL OR remna_updated_at IS NULL OR remna_updated_at <= $12)",
         )
         .bind(id.0)
@@ -552,7 +559,7 @@ impl<'c> SubscriptionsRepo<'c> {
     ) -> StoreResult<()> {
         sqlx::query(
             "UPDATE subscriptions SET tariff_id = $2, kind = $3, extra_devices = $4, period_started_at = $5, \
-             period_days = $6, ended_at = NULL, \
+             period_days = $6, ended_at = NULL, archived_at = NULL, deleted_by_client_at = NULL, \
              device_price_minor = CASE WHEN tariff_id IS NOT DISTINCT FROM $2 THEN device_price_minor END, \
              device_price_currency = CASE WHEN tariff_id IS NOT DISTINCT FROM $2 THEN device_price_currency END \
              WHERE id = $1",
@@ -783,7 +790,7 @@ impl<'c> SubscriptionsRepo<'c> {
         let rows: Vec<(i64, i64, String, Option<DateTime<Utc>>)> = sqlx::query_as(
             "UPDATE subscriptions s SET ended_at = $2, autorenew_enabled = false WHERE s.id IN ( \
                  SELECT x.id FROM subscriptions x \
-                 WHERE x.ended_at IS NULL AND x.expire_at IS NOT NULL AND x.expire_at < $1 \
+                 WHERE x.ended_at IS NULL AND x.archived_at IS NULL AND x.expire_at IS NOT NULL AND x.expire_at < $1 \
                  AND (x.status IS NULL OR x.status IN ('expired', 'disabled')) \
                  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.subscription_id = x.id \
                      AND o.status IN ('pending', 'paid', 'review')) \

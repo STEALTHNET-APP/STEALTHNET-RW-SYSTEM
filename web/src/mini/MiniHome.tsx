@@ -8,7 +8,10 @@ import { MiniHighlights } from '../highlights/MiniHighlights';
 import { payAccepted } from '../lib/payWatch';
 import { clientMoney } from '../cabinet/clientMoney';
 import { renewPath } from '../cabinet/buyAsk';
-import { pendingTrial, subUntil } from '../cabinet/subs';
+import { ownName, pendingTrial, remember, subName, subUntil } from '../cabinet/subs';
+import { ArchiveLine } from '../ownsub/ArchiveLine';
+import { managed, nextAfter, type Changed } from '../ownsub/ownSub';
+import { OwnSubMenu } from '../ownsub/OwnSubMenu';
 import { graceOf } from '../cabinet/grace';
 import { photoUrl, planName, quotaMeter, resetWhen, trafficMeter } from '../cabinet/model';
 import {
@@ -33,7 +36,7 @@ import {
 } from './config';
 import { homeNoteOf } from './homeNote';
 import { EMPTY_TEXTS } from './labels';
-import { MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
+import { MINI_SUB_KEY, MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
 import { useExtRows } from './MiniExtModule';
 import { actionLabel, Row, rowLabel, supportTarget, trialText, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
@@ -232,7 +235,8 @@ function Ring({ left, share, size }: { left: number; share: number; size: 'big' 
 }
 
 function Subscription({ block, extras, note }: { block: SubscriptionBlock; extras: Extras; note: string | null }) {
-  const { me, site, view, lang, payments } = useMini();
+  const { me, site, subs, view, devices, lang, payments, choose, reload } = useMini();
+  const navigate = useNavigate();
   const { blocked, expired } = useStatus();
   const connect = useConnect();
   const limited = view?.status === 'limited';
@@ -301,9 +305,22 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
       : `${name} · `
     : pick(block.empty?.title, lang, t(EMPTY_TEXTS.title));
   const ringLabel = expired && expire ? t('Подписка закончилась {date}', { date: dateLong(expire, false) }) : t('Осталось {left} из {total}', { left, total });
+  const own = view && !preparing && ownName(view) ? subName(view, subs, site) : null;
+  const ownChanged = async (kind: Changed, id: number) => {
+    const next = nextAfter(kind, subs, id, view?.subscription.id ?? null);
+    if (next !== null) {
+      remember(MINI_SUB_KEY, next);
+    }
+    await reload();
+  };
+  const menu =
+    view && !preparing && managed(view, me.client.status === 'blocked') ? (
+      <OwnSubMenu key={view.subscription.id} view={view} list={subs} site={site} devices={devices?.length ?? view.subscription.mirror.devices_count ?? 0} sheet onChanged={ownChanged} />
+    ) : null;
   const lines = (
     <span className="mn-lines">
-      <strong>{title}</strong>
+      <strong>{own ?? title}</strong>
+      {own ? <span className="mn-tone os-tone">{title}</span> : null}
       {line2.text ? <span className={`mn-tone ${line2.tone}`}>{line2.text}</span> : null}
     </span>
   );
@@ -311,6 +328,17 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
   return (
     <>
       <MiniSubSwitch part="subscription" />
+      <ArchiveLine
+        list={subs}
+        site={site}
+        sheet
+        blocked={me.client.status === 'blocked'}
+        onRenew={(id) => {
+          choose(id);
+          navigate(renewPath('/app/plans', me, subs.find((v) => v.subscription.id === id)));
+        }}
+        onChanged={ownChanged}
+      />
       {compact ? (
         <section aria-label={t('Подписка')} className="mn-sub compact" data-part="subscription">
           {view ? (
@@ -319,6 +347,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
             </div>
           ) : null}
           {lines}
+          {menu}
         </section>
       ) : (
         <section aria-label={t('Подписка')} className="mn-sub" data-part="subscription">
@@ -326,6 +355,7 @@ function Subscription({ block, extras, note }: { block: SubscriptionBlock; extra
             <Ring left={shownLeft} share={share} size="big" />
           </div>
           {lines}
+          {menu}
         </section>
       )}
 

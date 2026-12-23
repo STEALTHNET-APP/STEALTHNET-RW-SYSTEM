@@ -180,6 +180,15 @@ pub(crate) async fn store_user(
     })
 }
 
+async fn gone_by_client(tx: &mut Tx, id: SubscriptionId) -> ServiceResult<bool> {
+    Ok(tx
+        .subscriptions()
+        .lock(id)
+        .await?
+        .deleted_by_client_at
+        .is_some())
+}
+
 fn remna_down(err: &ServiceError) -> bool {
     match err {
         ServiceError::RemnaNotConfigured(_) => true,
@@ -405,6 +414,10 @@ impl<'a> RemnaSync<'a> {
             tx.commit().await?;
             return Ok(());
         };
+        if gone_by_client(&mut tx, subscription.id).await? {
+            tx.commit().await?;
+            return Ok(());
+        }
         let sync = JobPayload::SyncSubscription {
             subscription_id: subscription.id,
         };
@@ -494,6 +507,10 @@ impl<'a> RemnaSync<'a> {
             tx.commit().await?;
             return Ok(false);
         };
+        if gone_by_client(&mut tx, subscription.id).await? {
+            tx.commit().await?;
+            return Ok(false);
+        }
         let stored = store_user(&mut tx, subscription.id, &user, None, self.services.now()).await?;
         tx.commit().await?;
         Ok(stored.applied)
@@ -536,6 +553,10 @@ impl<'a> RemnaSync<'a> {
         let devices = remna.user_devices(link.user_id).await?;
         let count = u32::try_from(devices.total.max(0)).unwrap_or(u32::MAX);
         let mut tx = self.services.store().begin().await?;
+        if gone_by_client(&mut tx, subscription.id).await? {
+            tx.commit().await?;
+            return Ok(Refreshed::NotLinked);
+        }
         tx.subscriptions()
             .mark_missing(subscription.id, false)
             .await?;

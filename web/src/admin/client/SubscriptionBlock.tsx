@@ -106,6 +106,15 @@ function failText(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
+export function ownSubNote(sub: Subscription): string | null {
+  const parts = [
+    sub.client_name ? `У клиента: «${sub.client_name}»` : null,
+    sub.deleted_by_client_at ? `клиент удалил ${dateLong(sub.deleted_by_client_at)}` : sub.archived_at ? 'в архиве клиента' : null,
+  ].filter((part): part is string => part !== null);
+  const text = parts.join(' · ');
+  return text ? text[0]?.toUpperCase() + text.slice(1) : null;
+}
+
 export function planTitle(sub: Subscription, tariff: TariffBrief | null): string {
   const span = periodLabel(sub.period_days);
   if (sub.kind === 'trial') {
@@ -347,6 +356,7 @@ export function SubscriptionBlock({ sub, details, tariff, clientBlocked, writabl
             <h2 id="sub-h" className="cc-plan">
               {planTitle(sub, tariff)}
             </h2>
+            {ownSubNote(sub) ? <span className="muted">{ownSubNote(sub)}</span> : null}
           </div>
           <div className="cc-btns">
             {details?.remna_page ? (

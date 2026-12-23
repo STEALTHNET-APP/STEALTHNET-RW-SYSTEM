@@ -28,6 +28,7 @@ struct SubRef {
     remna_user_id: Option<i64>,
     remna_username: Option<String>,
     short_uuid: Option<String>,
+    deleted_by_client: bool,
 }
 
 impl SubRef {
@@ -80,7 +81,8 @@ async fn lookups(db: &mut impl Db, users: &[RemnaUser]) -> ServiceResult<Lookups
         .collect();
     let names: Vec<String> = users.iter().map(|u| u.username.clone()).collect();
     let subs: Vec<SubRef> = sqlx::query_as(
-        "SELECT s.id, s.client_id, c.public_id AS client_public_id, s.remna_user_id, s.remna_username, s.short_uuid \
+        "SELECT s.id, s.client_id, c.public_id AS client_public_id, s.remna_user_id, s.remna_username, s.short_uuid, \
+         (s.deleted_by_client_at IS NOT NULL) AS deleted_by_client \
          FROM subscriptions s JOIN clients c ON c.id = s.client_id \
          WHERE s.remna_user_id = ANY($1) OR s.short_uuid = ANY($2) OR s.remna_username = ANY($3)",
     )
@@ -298,6 +300,16 @@ fn decide(user: &RemnaUser, found: &Lookups, index: &RemnaIndex, own: Option<&Ow
     if let Some(sub) = found.by_name.get(&user.username)
         && sub.remna_user_id != Some(user.id.0)
     {
+        if sub.deleted_by_client {
+            return Pull::Skip(
+                "deleted_by_client",
+                "клиент удалил эту подписку сам",
+                format!(
+                    "имя {} было у подписки №{}, клиент удалил её — если она нужна, выдайте новую",
+                    user.username, sub.id
+                ),
+            );
+        }
         let unknown_link = sub.short_uuid.as_deref().is_none_or(str::is_empty);
         if unknown_link {
             if marker(user) == Some(sub.client_public_id) {

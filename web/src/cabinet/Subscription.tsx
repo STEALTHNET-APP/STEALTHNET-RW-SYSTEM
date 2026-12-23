@@ -12,6 +12,9 @@ import { CabinetHighlights } from '../highlights/CabinetHighlights';
 import { QrCode } from '../lib/qr';
 import { friendGets, giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
+import { ArchiveLine } from '../ownsub/ArchiveLine';
+import { managed, nextAfter, type Changed } from '../ownsub/ownSub';
+import { OwnSubMenu } from '../ownsub/OwnSubMenu';
 import { clientMoney } from './clientMoney';
 import { autoRenewOf } from './autorenew';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
@@ -25,7 +28,7 @@ import { InvitationBlock, WelcomeBonusBlock } from './WelcomeBonus';
 import { TelegramReminderBlock } from './TelegramReminder';
 import { PromoBox } from './PromoBox';
 import { SubSwitch, useSubDetail, useSubs } from './SubSwitch';
-import { freshTrial, listStamp, pendingTrial, runningTrials } from './subs';
+import { archived, freshTrial, listStamp, ownName, pendingTrial, runningTrials, subName } from './subs';
 import { explanation, heldBalance, periodTitle, quotaMeter, statusWord, trafficLine, type Catalog, type Referral } from './model';
 import { lastTrialName, loadTrial, NO_TRIAL, requestTrial, trialFacts, trialPlaces, trialTitle, TRIAL_PREPARING, type TrialCheck, type TrialOffer } from './trial';
 
@@ -255,6 +258,26 @@ export function SubscriptionPage() {
   }
 
   const blocked = me.client.status === 'blocked';
+  const ownChanged = async (kind: Changed, id: number) => {
+    const next = nextAfter(kind, subs.list ?? [], id, chosenId);
+    if (next !== null) {
+      subs.choose(next);
+    }
+    await subs.reload();
+  };
+  const archiveLine = (
+    <ArchiveLine
+      list={subs.list ?? []}
+      site={site}
+      sheet={phone}
+      blocked={blocked}
+      onRenew={(id) => {
+        subs.choose(id);
+        navigate(`/cabinet/pay?sub=${id}`);
+      }}
+      onChanged={ownChanged}
+    />
+  );
   const preparing = !blocked && (pendingTrial(view) || ((!view || view.status === 'expired') && trial.preparing === true));
   const trialChoices = trial.available ? trial.variants : [];
   const trialSingle = trialChoices.length === 1 ? trialChoices[0] : null;
@@ -457,9 +480,21 @@ export function SubscriptionPage() {
     </Card>
   ) : (
     <Card className="cb-sub" label={t('Подписка')}>
-      <div className="cb-row">
-        <h1 className="cb-h1">{periodTitle(view)}</h1>
-        <span className={`cb-status ${status.tone}`}>{status.text}</span>
+      <div className="cb-row os-head">
+        <h1 className="cb-h1">
+          {ownName(view) ? (
+            <>
+              {subName(view, subs.list ?? [], site)}
+              <span className="os-plan">{periodTitle(view)}</span>
+            </>
+          ) : (
+            periodTitle(view)
+          )}
+        </h1>
+        <span className="os-side">
+          <span className={`cb-status ${status.tone}`}>{archived(view) ? t('В архиве') : status.text}</span>
+          {managed(view, blocked) ? <OwnSubMenu key={view.subscription.id} view={view} list={subs.list ?? []} site={site} devices={devices?.length ?? view.subscription.mirror.devices_count ?? 0} sheet={phone} onChanged={ownChanged} /> : null}
+        </span>
       </div>
       <div className="cb-term">
         <span className="cb-days">{expired ? days(0) : days(left)}</span>
@@ -650,6 +685,7 @@ export function SubscriptionPage() {
       <div className="cb-stack">
         {highlights}
         <SubSwitch subs={subs} />
+        {archiveLine}
         {errorLine}
         {subCard}
         {trialCard}
@@ -680,6 +716,7 @@ export function SubscriptionPage() {
     <div className="cb-cols">
       {highlights}
       <SubSwitch subs={subs} />
+      {archiveLine}
       <div className="cb-col left">
         {errorLine}
         {subCard}

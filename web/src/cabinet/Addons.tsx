@@ -11,7 +11,7 @@ import { CancelPaymentButton, CancelPaymentError } from './CancelPayment';
 import { linesOf, stars } from './model';
 import { waitTitle } from './payments';
 import { SubSwitch, useSubs } from './SubSwitch';
-import { subName } from './subs';
+import { ownName, subName } from './subs';
 import { usePayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
@@ -302,7 +302,7 @@ export function AddonsPage() {
 
   const soldOut = kind === 'devices' && devices?.can_add === 0;
   const expire = devices?.expire_at ?? trafficOffer?.expire_at ?? null;
-  const subTitle = list.length > 1 ? subName(live, list, site) : (live.tariff?.name ?? t('Подписка'));
+  const subTitle = list.length > 1 || ownName(live) ? subName(live, list, site) : (live.tariff?.name ?? t('Подписка'));
 
   return (
     <div className="cb-pay">

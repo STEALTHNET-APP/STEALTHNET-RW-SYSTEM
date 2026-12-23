@@ -7,6 +7,7 @@ import { Icon } from '../lib/icons';
 import { QrCode } from '../lib/qr';
 import { renewPath } from '../cabinet/buyAsk';
 import { appName, deviceIcon, type Device } from '../cabinet/model';
+import { ownName } from '../cabinet/subs';
 import { BackHead, MiniSubSwitch, useMini } from './MiniApp';
 import { MiniOther } from './MiniOther';
 import { MiniSteps } from './MiniSteps';
@@ -17,7 +18,7 @@ function failText(err: unknown, fallback: string): string {
 }
 
 export function MiniConnect() {
-  const { me, site, view, ready, setView, devices, setDevices } = useMini();
+  const { me, site, subs, view, ready, setView, devices, setDevices } = useMini();
   const [ask, setAsk] = useState('');
   const [reissued, setReissued] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -129,7 +130,7 @@ export function MiniConnect() {
 
   return (
     <main className="mn-page connect">
-      <BackHead title={t('Подключение')} />
+      <BackHead title={t('Подключение')} sub={subs.length < 2 ? (ownName(view) ?? undefined) : undefined} />
       <MiniSubSwitch />
       {mode === 'remnawave' ? (
         <div className="mn-card mn-remna">

@@ -145,7 +145,7 @@ async fn write(
         "client_access" => keep_absent(
             &mut body,
             &json(&ops.client_access())?,
-            &["site_link", "buy_ask", "guest_buy"],
+            &["site_link", "buy_ask", "guest_buy", "self_delete"],
         ),
         _ => {}
     }

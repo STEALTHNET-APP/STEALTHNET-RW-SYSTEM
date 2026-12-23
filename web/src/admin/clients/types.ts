@@ -54,6 +54,9 @@ export type Subscription = {
   mirror: Mirror;
   created_at: string;
   ended_at: string | null;
+  client_name?: string | null;
+  archived_at?: string | null;
+  deleted_by_client_at?: string | null;
   device_limit?: number | null;
   device_price?: Money | null;
 };

@@ -114,6 +114,7 @@ mod old_tab;
 mod onepayment;
 mod outgoing_webhooks;
 mod own_site;
+mod own_subscriptions;
 mod password_reset;
 mod payhot;
 mod payhot_sberpay;

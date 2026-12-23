@@ -231,6 +231,27 @@ pub fn by_code(code: &str) -> Option<&'static str> {
             "The subscription is blocked, so payment isn't available. Please contact support."
         }
         "subscription.ended" => "The subscription has ended.",
+        "subscription.name_long" => "The name can't be longer than 30 characters.",
+        "subscription.name_symbols" => "The name has invisible characters. Please type it again.",
+        "subscription.archive_active" => "Only an expired subscription can be archived.",
+        "subscription.delete_off" => {
+            "Deleting subscriptions is turned off. Please contact support."
+        }
+        "subscription.delete_disabled" => {
+            "This subscription is disabled, only support can delete it."
+        }
+        "subscription.delete_paying" => {
+            "A payment for this subscription is still in progress. You can delete it once the payment is finished."
+        }
+        "subscription.delete_confirm" => {
+            "The subscription is still active. Refresh the page and confirm that the remaining time will be lost."
+        }
+        "subscription.delete_renewal" => {
+            "Auto-renewal of this subscription can't be turned off from here. Contact support and they'll delete it."
+        }
+        "subscription.delete_unreachable" => {
+            "The server didn't respond, so the subscription is still there. Please try again in a minute."
+        }
         "subscription.category_full" => {
             "You can't add another subscription in this category. Renew the one you have or choose a plan from another category."
         }

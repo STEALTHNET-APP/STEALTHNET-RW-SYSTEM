@@ -75,6 +75,9 @@ pub fn routes() -> Router<AppState> {
             delete(disconnect_device),
         )
         .route("/subscriptions/{id}/reissue", post(reissue))
+        .route("/subscriptions/{id}/name", put(rename_subscription))
+        .route("/subscriptions/{id}/archive", put(archive_subscription))
+        .route("/subscriptions/{id}/delete", post(delete_subscription))
         .route("/subscriptions/{id}/app-link", post(app_link))
         .route(
             "/subscriptions/{id}/device-link",
@@ -1312,6 +1315,67 @@ async fn reissue(
         body["happ_link"] = link.into();
     }
     Ok(Json(body))
+}
+
+#[derive(Deserialize)]
+struct OwnNameBody {
+    name: String,
+}
+
+async fn rename_subscription(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<OwnNameBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    let name = state
+        .services
+        .subscriptions()
+        .rename_own(SubscriptionId(id), client.0.client_id, &body.name)
+        .await?;
+    Ok(Json(serde_json::json!({ "name": name })))
+}
+
+#[derive(Deserialize)]
+struct ArchiveBody {
+    archived: bool,
+}
+
+async fn archive_subscription(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<ArchiveBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    state
+        .services
+        .subscriptions()
+        .archive_own(SubscriptionId(id), client.0.client_id, body.archived)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct DeleteBody {
+    #[serde(default)]
+    loss_accepted: bool,
+}
+
+async fn delete_subscription(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<DeleteBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    client.require_full()?;
+    state
+        .services
+        .subscriptions()
+        .delete_own(SubscriptionId(id), client.0.client_id, body.loss_accepted)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn module_buttons(

@@ -1016,6 +1016,45 @@ async fn одноимённый_чужой_пользователь_не_при�
     env.db.cleanup().await;
 }
 
+#[tokio::test]
+async fn забор_не_возвращает_подписку_удалённую_клиентом() {
+    let Some(env) = env().await else { return };
+    let ivan = env.client(Some((111, "ivan")), None).await;
+    let subscription = env.linked(&ivan, rich_user(1, "ivan", &ivan, &[])).await;
+    let mut conn = env.db.store.conn().await.unwrap();
+    assert!(
+        conn.subscriptions()
+            .end_by_client(subscription.id, Utc::now())
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    for id in [1, 5] {
+        let restored = Arc::new(FakeRemnawave::new());
+        restored.insert_user(rich_user(id, "ivan", &ivan, &[]));
+        env.switch(&restored);
+        let pull = env.ops().check_now(Direction::Pull, None).await.unwrap();
+        let plan = pull.plan.unwrap();
+        assert_eq!(
+            plan.relink.count + plan.attach.count + plan.create.count,
+            0,
+            "{id}"
+        );
+        assert_eq!(
+            plan.skipped.iter().any(|r| r.code == "deleted_by_client"),
+            id == 5
+        );
+        env.ops().discard(pull.id).await.unwrap();
+    }
+    assert!(
+        env.subscription(subscription.id)
+            .await
+            .deleted_by_client_at
+            .is_some()
+    );
+    env.db.cleanup().await;
+}
+
 async fn share(env: &Env, squad: Uuid, remna: &Arc<FakeRemnawave>) {
     {
         let mut conn = env.db.store.conn().await.unwrap();

@@ -174,6 +174,12 @@ pub struct Subscription {
     pub device_limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_price: Option<Money>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_by_client_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -409,6 +415,9 @@ mod tests {
             ended_at: None,
             device_limit: None,
             device_price: None,
+            client_name: None,
+            archived_at: None,
+            deleted_by_client_at: None,
         }
     }
 
