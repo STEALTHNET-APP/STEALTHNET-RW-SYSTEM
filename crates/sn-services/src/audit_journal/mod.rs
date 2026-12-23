@@ -750,6 +750,9 @@ fn settings_place(action: &str) -> Option<TargetView> {
         "settings.bot_image" => ("Картинки бота", "/admin/settings/bot/images"),
         "settings.documents" => ("Документы", "/admin/settings/documents"),
         "settings.faq" => ("Частые вопросы", "/admin/settings/faq"),
+        "settings.highlights" | "settings.highlights_image" => {
+            ("Актуальное", "/admin/settings/highlights")
+        }
         "settings.landing" | "settings.landing_image" | "settings.own_site" => {
             ("Лендинг", "/admin/settings/landing")
         }

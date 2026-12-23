@@ -1,3 +1,5 @@
+import type { Highlight } from '../highlights/model';
+
 export type AdminDesign = 'side' | 'top';
 export type AdminTheme = 'dark' | 'light' | 'system';
 export type ClientDesign = 'accent' | 'mono' | 'amber';
@@ -28,6 +30,7 @@ export type Site = {
   support_ai?: { cabinet: boolean; miniapp: boolean };
   support_files?: { max_bytes: number; max_files: number } | null;
   faq?: boolean;
+  highlights?: Highlight[] | null;
   bot_username: string | null;
   appearance: Appearance;
   connect?: { mode: 'ours' | 'remnawave'; page_config: string | null };

@@ -24,6 +24,7 @@ mod delivery;
 mod documents;
 mod ext_modules;
 mod faq;
+mod highlights;
 mod import;
 mod infra;
 mod landing;
@@ -98,6 +99,7 @@ pub fn routes() -> Router<AppState> {
         .merge(bot_screens::routes())
         .merge(documents::routes())
         .merge(faq::routes())
+        .merge(highlights::routes())
         .merge(import::routes())
         .merge(remna_sync::routes())
         .merge(remna_link::routes())

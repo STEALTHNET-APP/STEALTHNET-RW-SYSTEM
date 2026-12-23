@@ -8,6 +8,7 @@ import { namedCountries } from '../lib/geo';
 import { answerOf, captchaOf, startWork, type CheckAnswer } from '../lib/humanCheck';
 import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { CabinetHighlights } from '../highlights/CabinetHighlights';
 import { QrCode } from '../lib/qr';
 import { friendBonusText, giftLabel, siteInviteLink } from '../lib/referral';
 import { supportLink, supportTickets } from '../lib/support';
@@ -642,9 +643,12 @@ export function SubscriptionPage() {
     </p>
   ) : null;
 
+  const highlights = <CabinetHighlights view={view} trial={trialChoices.length > 0 || trial.preparing === true} />;
+
   if (phone) {
     return (
       <div className="cb-stack">
+        {highlights}
         <SubSwitch subs={subs} />
         {errorLine}
         {subCard}
@@ -673,6 +677,7 @@ export function SubscriptionPage() {
 
   return (
     <div className="cb-cols">
+      {highlights}
       <SubSwitch subs={subs} />
       <div className="cb-col left">
         {errorLine}

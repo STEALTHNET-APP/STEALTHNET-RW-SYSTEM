@@ -21,6 +21,7 @@ pub mod errors_en;
 pub mod events;
 pub mod faq;
 pub mod format;
+pub mod highlights;
 pub mod ids;
 pub mod image;
 pub mod jobs;

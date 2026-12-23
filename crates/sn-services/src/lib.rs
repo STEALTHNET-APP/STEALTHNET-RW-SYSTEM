@@ -53,6 +53,7 @@ pub mod grace;
 pub mod grants;
 pub mod guest_buy;
 pub mod happ;
+pub mod highlights;
 pub mod inbox;
 pub mod infra;
 pub mod ip_book;

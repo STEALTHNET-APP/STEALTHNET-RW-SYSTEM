@@ -1034,6 +1034,16 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a("settings.documents", "Изменены документы", Area::Settings),
     a("settings.faq", "Изменены частые вопросы", Area::Settings),
+    a(
+        "settings.highlights",
+        "Изменено «Актуальное»",
+        Area::Settings,
+    ),
+    a(
+        "settings.highlights_image",
+        "Загружена картинка «Актуального»",
+        Area::Settings,
+    ),
     a("settings.landing", "Изменён лендинг", Area::Settings),
     a(
         "settings.landing_image",
@@ -2720,6 +2730,13 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("settings.faq", "enabled", "Раздел включён"),
     ("settings.faq", "questions", "Вопросов"),
     ("settings.faq", "questions_hidden", "Скрытых вопросов"),
+    ("settings.highlights", "highlights", "Подборок"),
+    (
+        "settings.highlights",
+        "highlights_hidden",
+        "Выключенных подборок",
+    ),
+    ("settings.highlights", "banners", "Баннеров"),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),
     ("settings.miniapp", "order", "Изменён порядок блоков"),

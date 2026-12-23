@@ -177,12 +177,7 @@ impl<'a> MiniAppOps<'a> {
         ReferralSettings::lenient(&config, self.services.settings().currency).levels
     }
 
-    pub async fn view(&self) -> ServiceResult<MiniAppView> {
-        let settings = self.services.settings();
-        let levels = self.friends_levels();
-        let bonuses = referral::bonus_terms(&self.services.module_context())
-            .await
-            .unwrap_or_default();
+    pub async fn sections(&self) -> Vec<SectionView> {
         let mut sections = Vec::with_capacity(Section::ALL.len());
         for key in Section::ALL {
             sections.push(SectionView {
@@ -191,12 +186,21 @@ impl<'a> MiniAppOps<'a> {
                 off: self.off(key).await,
             });
         }
+        sections
+    }
+
+    pub async fn view(&self) -> ServiceResult<MiniAppView> {
+        let settings = self.services.settings();
+        let levels = self.friends_levels();
+        let bonuses = referral::bonus_terms(&self.services.module_context())
+            .await
+            .unwrap_or_default();
         Ok(MiniAppView {
             config: settings.miniapp.with_urls(),
             styles: settings.miniapp.css.styles(),
             limits: LIMITS,
             image: ImageRulesView::landing(),
-            sections,
+            sections: self.sections().await,
             english: settings.languages.several(),
             off: miniapp_off(self.services),
             friends_percent: levels[0],

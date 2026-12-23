@@ -344,7 +344,7 @@ const rememberRoulette = (value: boolean) => {
 };
 const rouletteReady = (body: unknown) => (body as { ready?: unknown } | null)?.ready === true;
 
-function useTabs() {
+export function useTabs() {
   const { site } = useCabinet();
   const referral = useProbe('/api/client/m/referral/me', knowReferral, rememberReferral);
   const gifts = useProbe('/api/client/m/gifts/offers', knowGifts, rememberGifts);

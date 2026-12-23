@@ -4,6 +4,7 @@ import { BrandMark } from '../lib/brand';
 import { dateLong, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
+import { MiniHighlights } from '../highlights/MiniHighlights';
 import { payAccepted } from '../lib/payWatch';
 import { clientMoney } from '../cabinet/clientMoney';
 import { renewPath } from '../cabinet/buyAsk';
@@ -506,6 +507,7 @@ export function MiniHome() {
   return (
     <main className="mn-page home">
       <Header />
+      <MiniHighlights extras={extras} />
       {config.home.filter(homeOn).map((block) => (
         <Fragment key={block.kind}>{blocks(block)}</Fragment>
       ))}

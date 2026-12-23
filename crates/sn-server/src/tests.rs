@@ -89,6 +89,7 @@ mod gift_cancel;
 mod gram;
 mod guest_buy;
 mod heleket;
+mod highlights;
 mod hosts;
 mod hotpay;
 mod import;
