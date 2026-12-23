@@ -46,7 +46,7 @@ export function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-const PROVIDER_NAMES: Record<string, string> = { onepayment: '1Payment', cardlink: 'Cardlink' };
+const PROVIDER_NAMES: Record<string, string> = { onepayment: '1Payment', cardlink: 'Cardlink', anore: 'Anore' };
 
 export function methodText(provider: string, method: string | null): string {
   const m = (method ?? '').toLowerCase();
@@ -71,7 +71,7 @@ export function methodText(provider: string, method: string | null): string {
   if (CARD.has(m)) {
     return 'Карта';
   }
-  if (m === 'yoo_money' || provider === 'yoomoney') {
+  if (m === 'yoo_money' || m === 'yoomoney' || provider === 'yoomoney') {
     return 'ЮMoney';
   }
   if (m === 'sberbank' || m === 'sber_pay') {

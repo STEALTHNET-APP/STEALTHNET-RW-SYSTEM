@@ -32,6 +32,7 @@ mod admins;
 mod alert_channels;
 mod alerts;
 mod analytics;
+mod anore;
 mod antilopay;
 mod antishare;
 mod api_keys;

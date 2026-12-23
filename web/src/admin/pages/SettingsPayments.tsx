@@ -290,6 +290,7 @@ const ACCEPTS: Record<string, string> = {
   rivarapay: 'СБП, карты, криптовалюта',
   onepayment: 'СБП, карты, SberPay',
   cardlink: 'Карты и СБП',
+  anore: 'СБП, карты, ЮMoney, криптовалюта',
 };
 
 const HOOK_KINDS: Record<string, string[]> = { cloudpayments: ['check', 'pay', 'fail', 'refund'], pal24: ['', 'refund', 'chargeback'], cardlink: ['', 'refund', 'chargeback'] };
@@ -337,6 +338,8 @@ const HOOK_HINTS: Record<string, string> = {
     'В кабинете 1Payment это notify_url: «Проекты» → карандаш у проекта. Если уведомление не дойдёт, панель сама спросит 1Payment о платеже. Тестовые оплаты не засчитываются. Возвраты делаются в кабинете 1Payment: панель о них предупредит, а отметить возврат у платежа нужно вручную.',
   cardlink:
     'В настройках магазина Cardlink: первый адрес — Result URL, второй — Refund URL, третий — Chargeback URL. Success URL и Fail URL — страницы, куда вернётся покупатель, например ваш сайт или бот. Каждую оплату панель сверяет запросом к API Cardlink. Возвраты через API включает поддержка Cardlink.',
+  anore:
+    'Панель передаёт этот адрес с каждым счётом. Добавьте его и в кабинете Anore, раздел «Вебхуки», чтобы узнавать об отменах и возвратах. Оттуда же возьмите «Секрет вебхука». Каждую оплату панель сверяет запросом к API Anore. Возвраты делаются в кабинете Anore: панель о них предупредит, а отметить возврат у платежа нужно вручную.',
 };
 
 const RETURN_DOMAIN: Record<string, string> = {

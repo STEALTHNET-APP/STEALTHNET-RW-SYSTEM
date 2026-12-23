@@ -21,6 +21,7 @@ const METHODS: Record<string, PayKind> = {
   applepay: 'phone',
   googlepay: 'phone',
   yoo_money: 'wallet',
+  yoomoney: 'wallet',
   wallet: 'wallet',
   paypal: 'wallet',
   erip: 'bill',
@@ -39,6 +40,7 @@ const PROVIDERS: Record<string, PayKind> = {
   kassa_ai: 'transfer',
   freekassa: 'transfer',
   onepayment: 'transfer',
+  anore: 'transfer',
   stars: 'star',
   balance: 'balance',
 };
