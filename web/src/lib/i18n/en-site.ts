@@ -104,4 +104,12 @@ export const SITE: Record<string, string> = {
   'Комментарий': 'Comment',
   'Обязательно укажите комментарий: без него оплата не найдётся': 'Be sure to include the comment: without it, we can\'t find your payment',
   'Переводите GRAM (бывший Toncoin) в сети TON. Сумма — не меньше указанной. Обычно перевод доходит за минуту.': 'Send GRAM (formerly Toncoin) on the TON network, no less than the amount shown. Transfers usually arrive within a minute.',
+  'Перевод пока не найден. Если вы только что отправили XNO, подождите минуту: страница проверит его сама.': 'Transfer not found yet. If you just sent XNO, wait a minute: the page will check it on its own.',
+  'Узел сети Nano сейчас не ответил. Попробуйте через минуту, проверка идёт и без вас.': 'The Nano network node didn\'t respond. Try again in a minute; we keep checking without you.',
+  '{xno} XNO за {amount}. Подписка обновится в течение минуты, подтверждение придёт в бот.': '{xno} XNO for {amount}. Your subscription will update within a minute, and you\'ll get a confirmation in the bot.',
+  'Курс для этого счёта больше не действует. Если XNO ровно на эту сумму уже отправлены, мы всё равно засчитаем перевод: сеть проверяется ещё сутки, а кнопка ниже проверит сразу. Если не отправляли, оформите оплату заново.': 'The rate for this invoice is no longer valid. If you\'ve already sent XNO for exactly this amount, we\'ll still count the transfer: we keep checking the network for another 24 hours, and the button below checks right away. If you haven\'t sent it, start a new payment.',
+  'Оплата в Nano (XNO)': 'Pay with Nano (XNO)',
+  'QR-код для оплаты в кошельке Nano': 'QR code to pay in a Nano wallet',
+  'Отправьте ровно эту сумму, до последнего знака: по ней панель узнаёт ваш счёт': 'Send exactly this amount, to the last digit: it is how we match the payment to your invoice',
+  'Переводите Nano (XNO) из любого кошелька Nano, например Natrium или Nault. Комиссии в сети Nano нет, перевод обычно подтверждается за несколько секунд.': 'Send Nano (XNO) from any Nano wallet, such as Natrium or Nault. The Nano network has no fees, and a transfer is usually confirmed within seconds.',
 };

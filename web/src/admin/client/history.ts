@@ -62,6 +62,9 @@ export function methodText(provider: string, method: string | null): string {
   if (provider === 'gram') {
     return 'GRAM';
   }
+  if (provider === 'nano') {
+    return 'Nano (XNO)';
+  }
   if (CRYPTO.has(provider)) {
     return method ? `Криптовалюта, ${method.toUpperCase()}` : 'Криптовалюта';
   }

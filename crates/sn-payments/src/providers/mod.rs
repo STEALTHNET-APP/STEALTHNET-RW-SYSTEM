@@ -15,6 +15,7 @@ mod kassaai;
 mod lava;
 mod merchant;
 mod mulenpay;
+mod nano;
 mod onepayment;
 mod overpay;
 mod paritypay;
@@ -52,6 +53,7 @@ pub use hotpay::HotPay;
 pub use kassaai::{KassaAi, notice_signature as kassaai_notice_signature};
 pub use lava::Lava;
 pub use mulenpay::MulenPay;
+pub use nano::{Nano, NanoInvoice, explorer_block, format_xno};
 pub use onepayment::{OnePayment, signature as onepayment_signature};
 pub use overpay::{Overpay, hook_token as overpay_hook_token};
 pub use paritypay::{ParityPay, signature as paritypay_signature};
@@ -85,6 +87,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
     vec![
         Arc::new(CryptoPay::new()),
         Arc::new(Gram::new()),
+        Arc::new(Nano::new()),
         Arc::new(Heleket::new()),
         Arc::new(Cryptomus::new()),
         Arc::new(HotPay::new()),

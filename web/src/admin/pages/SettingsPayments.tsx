@@ -268,6 +268,7 @@ const ACCEPTS: Record<string, string> = {
   lava: 'Карты и СБП в рублях, карты и PayPal в долларах',
   stars: 'Своя цена в звёздах, задаётся в тарифе',
   gram: 'GRAM переводом на кошелёк TON',
+  nano: 'Nano (XNO) переводом на кошелёк Nano, без посредника',
   yookassa: 'Карты, СБП, SberPay, T-Pay, автопродление',
   platega: 'СБП, карты, SberPay, криптовалюта',
   yoomoney: 'Карта или кошелёк ЮMoney',

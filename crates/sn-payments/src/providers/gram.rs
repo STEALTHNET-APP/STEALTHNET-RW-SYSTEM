@@ -285,7 +285,7 @@ pub fn parse_price(raw: &str) -> Option<u128> {
     (micro > 0 && micro < PRICE_MAX_MICRO).then_some(micro)
 }
 
-fn price_from_float(value: f64) -> Option<u128> {
+pub(crate) fn price_from_float(value: f64) -> Option<u128> {
     if !value.is_finite() || value <= 0.0 {
         return None;
     }
@@ -305,7 +305,7 @@ pub fn to_nano(minor: i64, price_micro: u128) -> Option<u128> {
     Some(nano.div_ceil(STEP_NANO) * STEP_NANO)
 }
 
-fn page_url(webhook_url: &str, payment: Uuid) -> Option<String> {
+pub(crate) fn page_url(webhook_url: &str, payment: Uuid) -> Option<String> {
     let (base, _) = webhook_url.split_once("/api/webhooks/pay/")?;
     (base.starts_with("https://") || base.starts_with("http://"))
         .then(|| format!("{}/pay/{payment}", base.trim_end_matches('/')))
@@ -756,7 +756,7 @@ impl Gram {
     }
 }
 
-fn manual_rate(config: &ProviderConfig) -> Option<Result<u128, ()>> {
+pub(crate) fn manual_rate(config: &ProviderConfig) -> Option<Result<u128, ()>> {
     let raw = match config.0.get("rate") {
         None | Some(serde_json::Value::Null) => return None,
         Some(serde_json::Value::Number(number)) => number.to_string(),
