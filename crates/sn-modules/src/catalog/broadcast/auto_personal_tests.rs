@@ -86,11 +86,13 @@ async fn grant(
             draft: &ClientDiscountDraft {
                 percent,
                 once,
+                payments: None,
                 tariff_ids: tariffs,
                 ends_at,
                 reason: None,
             },
             source: DiscountSource::Admin,
+            invited_by: None,
             request_id: None,
             created_by: None,
         })

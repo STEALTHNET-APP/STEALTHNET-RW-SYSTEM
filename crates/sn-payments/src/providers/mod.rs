@@ -1,3 +1,4 @@
+mod anore;
 mod antilopay;
 mod aurapay;
 mod balance;
@@ -32,6 +33,7 @@ mod wata;
 mod yookassa;
 mod yoomoney;
 
+pub use anore::{Anore, signature as anore_signature};
 pub use antilopay::{
     Antilopay, signature as antilopay_signature, verify_signature as antilopay_verify_signature,
 };
@@ -113,6 +115,7 @@ pub fn with_telegram_api(telegram_api: &str) -> Vec<Arc<dyn PaymentProvider>> {
         Arc::new(RivaraPay::new()),
         Arc::new(OnePayment::new()),
         Arc::new(Cardlink::new()),
+        Arc::new(Anore::new()),
         Arc::new(TelegramStars::with_api_base(telegram_api)),
         Arc::new(Balance),
     ]
@@ -219,6 +222,11 @@ mod tests {
                 ),
                 ("webhook_secret", json!("whsec_k")),
             ]),
+            providers::ANORE => config(&[
+                ("api_key", json!("an_live_k")),
+                ("shop_id", json!(7)),
+                ("webhook_secret", json!("s")),
+            ]),
             providers::CARDLINK => config(&[
                 ("api_token", json!("72|abc")),
                 ("shop_id", json!("LXZv3R7Q8B")),
@@ -295,6 +303,7 @@ mod tests {
                     providers::WATA,
                     providers::CISPAY,
                     providers::CARDLINK,
+                    providers::ANORE,
                     providers::BALANCE,
                 ],
             ),
@@ -327,6 +336,7 @@ mod tests {
                     providers::RIVARAPAY,
                     providers::ONEPAYMENT,
                     providers::CARDLINK,
+                    providers::ANORE,
                     providers::BALANCE,
                 ],
             ),
@@ -392,6 +402,9 @@ mod tests {
             assert!(registry.is_available(providers::CARDLINK, Currency::Rub));
             assert!(registry.is_available(providers::CARDLINK, Currency::Usd));
             assert!(registry.accepts_webhooks(providers::CARDLINK));
+            assert!(registry.is_available(providers::ANORE, Currency::Rub));
+            assert!(registry.is_available(providers::ANORE, Currency::Usd));
+            assert!(registry.accepts_webhooks(providers::ANORE));
             assert!(registry.is_available(providers::HOTPAY, Currency::Usd));
             assert!(registry.is_available(providers::HOTPAY, Currency::Rub));
             assert!(registry.accepts_webhooks(providers::HOTPAY));
@@ -434,6 +447,7 @@ mod tests {
             providers::RIVARAPAY,
             providers::ONEPAYMENT,
             providers::CARDLINK,
+            providers::ANORE,
             providers::HOTPAY,
             providers::PAYHOT,
             providers::STARS,

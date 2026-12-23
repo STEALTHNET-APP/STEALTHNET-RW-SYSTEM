@@ -849,6 +849,7 @@ function referralMessage(view: LayoutView, lang: Lang): string {
       first_percent: firstVars?.first_percent ?? null,
       first_payments: firstVars?.first_payments ?? null,
       friend_bonus: friend,
+      friend_discount: null,
       withdrawn: payouts ? sample('withdrawn') : null,
       min_withdrawal: payouts ? (lang === 'en' ? minimum_en : minimum) : null,
       site_link: site ? sample('site_link') : null,

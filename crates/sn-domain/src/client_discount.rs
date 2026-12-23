@@ -14,11 +14,33 @@ pub const fn title(locale: Locale) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub const fn invitation_title(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Ru => "Скидка по приглашению",
+        Locale::En => "Invitation discount",
+    }
+}
+
+pub fn shown_title(name: &str, locale: Locale) -> &'static str {
+    let invitation = [Locale::Ru, Locale::En]
+        .into_iter()
+        .any(|known| name == invitation_title(known));
+    if invitation {
+        invitation_title(locale)
+    } else {
+        title(locale)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientDiscount {
     pub id: i64,
     pub percent: u8,
     pub once: bool,
+    #[serde(default)]
+    pub payments: Option<u32>,
+    #[serde(default)]
+    pub invitation: bool,
     pub tariff_ids: Vec<TariffId>,
     pub ends_at: Option<DateTime<Utc>>,
 }
@@ -27,6 +49,8 @@ pub struct ClientDiscount {
 pub struct ClientDiscountDraft {
     pub percent: u8,
     pub once: bool,
+    #[serde(default)]
+    pub payments: Option<u32>,
     pub tariff_ids: Vec<TariffId>,
     pub ends_at: Option<DateTime<Utc>>,
     pub reason: Option<String>,
@@ -41,13 +65,23 @@ impl ClientDiscount {
         self.ends_at.is_none_or(|end| now < end)
     }
 
+    pub fn limit(&self) -> Option<u32> {
+        if self.once { Some(1) } else { self.payments }
+    }
+
     pub fn terms(&self) -> PromotionTerms {
+        let name = if self.invitation {
+            invitation_title(Locale::Ru)
+        } else {
+            title(Locale::Ru)
+        };
         PromotionTerms {
             id: self.id,
-            name: title(Locale::Ru).into(),
+            name: name.into(),
             percent: self.percent,
             ends_at: self.ends_at,
             personal: true,
+            invitation: self.invitation,
         }
     }
 }
@@ -105,7 +139,7 @@ pub fn best_for(
         .min_by_key(|d| {
             (
                 std::cmp::Reverse(d.percent),
-                d.once,
+                d.limit().is_some(),
                 d.ends_at.is_none(),
                 d.ends_at,
                 d.id,
@@ -128,8 +162,7 @@ mod tests {
             id,
             percent,
             once,
-            tariff_ids: Vec::new(),
-            ends_at: None,
+            ..ClientDiscount::default()
         }
     }
 
@@ -137,6 +170,7 @@ mod tests {
         ClientDiscountDraft {
             percent: 20,
             once: true,
+            payments: None,
             tariff_ids: Vec::new(),
             ends_at: None,
             reason: Some("  давно с нами ".into()),
@@ -180,6 +214,32 @@ mod tests {
             (terms.name.as_str(), terms.percent, terms.personal),
             ("Личная скидка", 20, true)
         );
+    }
+
+    #[test]
+    fn скидка_по_приглашению_называется_своим_именем_и_считает_оплаты() {
+        let invited = ClientDiscount {
+            payments: Some(3),
+            invitation: true,
+            ..discount(5, 10, false)
+        };
+        assert_eq!(invited.limit(), Some(3));
+        assert_eq!(discount(1, 10, true).limit(), Some(1));
+        assert_eq!(discount(1, 10, false).limit(), None);
+        let terms = invited.terms();
+        assert_eq!(terms.name, "Скидка по приглашению");
+        assert!(terms.personal && terms.invitation);
+        for name in ["Скидка по приглашению", "Invitation discount"] {
+            assert_eq!(shown_title(name, Locale::En), "Invitation discount");
+            assert_eq!(shown_title(name, Locale::Ru), "Скидка по приглашению");
+        }
+        assert_eq!(
+            shown_title("Личная скидка", Locale::En),
+            "Personal discount"
+        );
+        let always = discount(9, 10, false);
+        let picked = best_for(&[invited, always], TariffId(1), at(16, 0));
+        assert_eq!(picked.unwrap().id, 9);
     }
 
     #[test]

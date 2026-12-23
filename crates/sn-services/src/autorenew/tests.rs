@@ -1422,6 +1422,9 @@ fn удалённый_срок_заменяется_ближайшим_по_дн
         ended_at: None,
         device_limit: None,
         device_price: None,
+        client_name: None,
+        archived_at: None,
+        deleted_by_client_at: None,
     };
     assert_eq!(
         renewal_period(&tariff, &subscription, Currency::Usd).map(|p| p.days),

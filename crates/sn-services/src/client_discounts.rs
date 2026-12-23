@@ -53,6 +53,8 @@ pub struct DiscountView {
     pub id: i64,
     pub percent: u8,
     pub once: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payments: Option<u32>,
     pub tariff_ids: Vec<TariffId>,
     pub ends_at: Option<DateTime<Utc>>,
     pub source: DiscountSource,
@@ -91,7 +93,7 @@ impl DiscountView {
             held,
             last_used_at,
         } = item;
-        let state = if record.discount.once && used > 0 {
+        let state = if record.discount.limit().is_some_and(|limit| used >= limit) {
             DiscountState::Used
         } else if record.revoked_at.is_some() {
             DiscountState::Revoked
@@ -104,6 +106,7 @@ impl DiscountView {
             id: record.discount.id,
             percent: record.discount.percent,
             once: record.discount.once,
+            payments: record.discount.payments,
             tariff_ids: record.discount.tariff_ids,
             ends_at: record.discount.ends_at,
             source: record.source,
@@ -198,6 +201,12 @@ impl<'a> ClientDiscounts<'a> {
             "percent": record.discount.percent,
             "once": record.discount.once,
         });
+        if let Some(payments) = record.discount.payments {
+            details["payments"] = payments.into();
+        }
+        if record.discount.invitation {
+            details["invitation"] = true.into();
+        }
         if !record.discount.tariff_ids.is_empty() {
             details["tariffs"] = names(&record.discount.tariff_ids, tariffs).into();
         }
@@ -220,6 +229,7 @@ impl<'a> ClientDiscounts<'a> {
         let draft = ClientDiscountDraft {
             percent: input.percent,
             once: input.once,
+            payments: None,
             tariff_ids: input.tariff_ids.clone(),
             ends_at: input.ends_at,
             reason: input.reason.clone(),
@@ -260,6 +270,7 @@ impl<'a> ClientDiscounts<'a> {
                 client_id: client,
                 draft: &draft,
                 source: DiscountSource::Admin,
+                invited_by: None,
                 request_id: Some(&key),
                 created_by: Some(admin),
             })

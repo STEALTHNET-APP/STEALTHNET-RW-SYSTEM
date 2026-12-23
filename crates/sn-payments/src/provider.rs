@@ -1,4 +1,5 @@
 use crate::error::{PaymentError, PaymentResult};
+use crate::payer_phone::PayerPhone;
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Duration, Utc};
@@ -150,6 +151,8 @@ pub struct InvoiceRequest {
     pub plan: Option<PlanBinding>,
     #[serde(default)]
     pub term_days: Option<u32>,
+    #[serde(skip)]
+    pub payer_phone: Option<PayerPhone>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -767,6 +770,10 @@ pub trait PaymentProvider: Send + Sync + 'static {
     }
 
     fn receipt_optional(&self, _config: &ProviderConfig) -> bool {
+        false
+    }
+
+    fn needs_phone(&self, _method: Option<&str>) -> bool {
         false
     }
 

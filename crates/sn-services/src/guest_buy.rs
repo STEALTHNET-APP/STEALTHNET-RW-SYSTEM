@@ -2,7 +2,7 @@ use crate::Actor;
 use crate::auth::{RequestMeta, new_token, token_hash};
 use crate::checkout::{
     CartRequest, Channel, CheckoutRequest, CheckoutResult, ORDER_PLACEHOLDER, PublicOffer,
-    reachable,
+    parse_payer_phone, reachable,
 };
 use crate::device_links::{DeviceLink, LinkSource};
 use crate::error::{ServiceError, ServiceResult};
@@ -29,18 +29,20 @@ use sn_domain::traffic::TrafficPolicy;
 use sn_modules::catalog::antibot::signups::Refusal;
 use sn_modules::catalog::promo;
 use sn_modules::catalog::start_param::Utm;
-use sn_payments::{CheckoutMethod, MethodsContext, ProviderKind};
+use sn_payments::{CheckoutMethod, MethodsContext, PaymentError, ProviderKind};
 use sn_store::{Db, GuestDraft, GuestPurchase, LockSpace, NewClient, StoreError, Tx};
 use std::net::IpAddr;
 use uuid::Uuid;
 
 mod enter;
+mod invitation;
 mod join;
 mod letters;
 #[cfg(test)]
 mod tests;
 
 pub use enter::Entered;
+pub use invitation::GuestInvitation;
 pub use join::{JoinOffer, JoinWay};
 pub use letters::LetterOutcome;
 
@@ -76,6 +78,7 @@ pub struct GuestCheckout {
     pub utm: Option<Utm>,
     pub referral: Option<String>,
     pub captcha: Option<String>,
+    pub phone: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -88,6 +91,8 @@ pub struct GuestQuote {
     pub total: Money,
     pub promo_code: Option<String>,
     pub methods: Vec<CheckoutMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<GuestInvitation>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -449,6 +454,7 @@ impl<'a> GuestBuy<'a> {
             total: period.price,
             promo_code: None,
             methods: self.external_methods(period.price),
+            invitation: None,
         };
         let Some(code) = promo else {
             return Ok((quote, None));
@@ -458,6 +464,7 @@ impl<'a> GuestBuy<'a> {
         let view = self
             .services
             .checkout()
+            .asks_phone()
             .quote_for(
                 purchase.client_id,
                 &self.cart(cart, Some(code.clone())),
@@ -515,12 +522,22 @@ impl<'a> GuestBuy<'a> {
                 "Этот способ оплаты сейчас недоступен. Выберите другой",
             ));
         }
+        let payer_phone = parse_payer_phone(form.phone.as_deref())?;
+        let by_phone = self
+            .services
+            .payments()
+            .get(&form.provider)
+            .is_some_and(|provider| provider.needs_phone(method));
+        if by_phone && payer_phone.is_none() {
+            return Err(PaymentError::PhoneRequired.into());
+        }
         self.admit(form.captcha.as_deref(), meta).await?;
         let (purchase, secret) = self.draft(secret, meta).await?;
         let cart = self.cart(cart, promo);
         let view = self
             .services
             .checkout()
+            .asks_phone()
             .quote_for(
                 purchase.client_id,
                 &cart,
@@ -532,9 +549,10 @@ impl<'a> GuestBuy<'a> {
             return Err(free());
         }
         self.remember(&purchase, &email, form, meta).await?;
-        if let Some((order_id, pay_url)) = self
-            .same_invoice(&purchase, &cart, &form.provider, method, view.quote.total)
-            .await?
+        if !by_phone
+            && let Some((order_id, pay_url)) = self
+                .same_invoice(&purchase, &cart, &form.provider, method, view.quote.total)
+                .await?
         {
             return Ok(GuestStarted {
                 order_id,
@@ -551,11 +569,13 @@ impl<'a> GuestBuy<'a> {
                 .base()
                 .map(|base| format!("{base}/buy/order/{ORDER_PLACEHOLDER}")),
         };
-        let started = Box::pin(self.services.checkout().forget_card(true).start_from(
-            purchase.client_id,
-            &request,
-            address(meta),
-        ))
+        let started = Box::pin(
+            self.services
+                .checkout()
+                .forget_card(true)
+                .payer_phone(payer_phone)
+                .start_from(purchase.client_id, &request, address(meta)),
+        )
         .await?;
         let CheckoutResult::Redirect {
             order_id, pay_url, ..

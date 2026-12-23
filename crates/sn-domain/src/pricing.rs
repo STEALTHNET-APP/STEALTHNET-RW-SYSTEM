@@ -26,6 +26,8 @@ pub enum AdjustmentSource {
         discount_id: i64,
         #[serde(default)]
         percent: u8,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        invitation: bool,
     },
     Promo {
         code: String,
@@ -169,8 +171,13 @@ impl QuoteLine {
                         format!("Promo code {code}")
                     }
                     AdjustmentSource::Promo { code, .. } => format!("Promo code {code}, {cut}"),
-                    AdjustmentSource::PersonalDiscount { .. } => {
-                        format!("{}, {cut}", client_discount::title(en))
+                    AdjustmentSource::PersonalDiscount { invitation, .. } => {
+                        let title = if *invitation {
+                            client_discount::invitation_title(en)
+                        } else {
+                            client_discount::title(en)
+                        };
+                        format!("{title}, {cut}")
                     }
                     AdjustmentSource::Module { .. } => format!("Discount, {cut}"),
                 }
@@ -373,6 +380,7 @@ pub fn personal_line(quote: &Quote) -> Option<(i64, u8)> {
                 AdjustmentSource::PersonalDiscount {
                     discount_id,
                     percent,
+                    ..
                 },
         } => Some((discount_id, percent)),
         _ => None,
@@ -502,6 +510,7 @@ fn priced(
                     source: AdjustmentSource::PersonalDiscount {
                         discount_id: personal.id,
                         percent: personal.percent,
+                        invitation: personal.invitation,
                     },
                 },
                 label: line_label(&personal.name, personal.percent),
@@ -1170,6 +1179,7 @@ mod tests {
                 chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 30, 21, 0, 0).unwrap(),
             ),
             personal: false,
+            invitation: false,
         }
     }
 
@@ -1258,8 +1268,7 @@ mod tests {
             id: 41,
             percent,
             once: true,
-            tariff_ids: Vec::new(),
-            ends_at: None,
+            ..Default::default()
         }
         .terms()
     }
@@ -1370,6 +1379,7 @@ mod tests {
         let line = serde_json::to_value(AdjustmentSource::PersonalDiscount {
             discount_id: 41,
             percent: 20,
+            invitation: false,
         })
         .unwrap();
         assert_eq!(
@@ -1386,7 +1396,8 @@ mod tests {
             old,
             AdjustmentSource::PersonalDiscount {
                 discount_id: 0,
-                percent: 0
+                percent: 0,
+                invitation: false,
             }
         );
     }

@@ -351,6 +351,13 @@ fn standard_referral(c: &BotContent, overview: &ReferralOverview, link: Option<&
             &[("friend_bonus", Text(&friend.label()))],
         ));
     }
+    if let Some(discount) = &overview.friend_discount {
+        lines.add(ui::text(
+            c,
+            "ref.friend_discount",
+            &[("friend_discount", Text(&discount.label()))],
+        ));
+    }
     if let Some(link) = link {
         lines.add(ui::text(c, "ref.link", &[("link", Text(link))]));
     }
@@ -412,7 +419,7 @@ fn own_referral(
     let percent = |n: usize| overview.levels[n].to_string();
     let (second_on, third_on) = (used(1, second), used(2, third));
     let payouts = overview.withdrawals_enabled;
-    let values: [(&str, Option<String>); 20] = [
+    let values: [(&str, Option<String>); 21] = [
         ("percent1", Some(percent(0))),
         (
             "first_percent",
@@ -420,6 +427,10 @@ fn own_referral(
         ),
         ("first_payments", overview.first.map(|first| first.label())),
         ("friend_bonus", overview.friend.map(|friend| friend.label())),
+        (
+            "friend_discount",
+            overview.friend_discount.as_ref().map(|view| view.label()),
+        ),
         ("invited1", Some(first.invited.to_string())),
         ("buyers", Some(details.buyers.to_string())),
         ("income1", Some(text::money_exact(first.earned))),
@@ -1363,6 +1374,7 @@ async fn addon_summary(
     let c = &*content;
     let view = match services
         .checkout()
+        .asks_phone()
         .quote_item_in(
             client.id,
             &addon.item(subscription_id),
@@ -1515,6 +1527,7 @@ pub async fn options_pay(
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
+        .payer_phone(turn.payer_phone.clone())
         .start_item_with_amount(
             client.id,
             &ItemCheckoutRequest {

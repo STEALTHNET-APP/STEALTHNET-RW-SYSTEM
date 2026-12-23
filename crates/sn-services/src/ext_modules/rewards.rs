@@ -692,6 +692,7 @@ impl ExtModulesOps<'_> {
                 let draft = ClientDiscountDraft {
                     percent,
                     once: true,
+                    payments: None,
                     tariff_ids: Vec::new(),
                     ends_at: Some(valid_until),
                     reason: Some(reason),
@@ -719,6 +720,7 @@ impl ExtModulesOps<'_> {
                                 client_id: request.client_id,
                                 draft: &draft,
                                 source: DiscountSource::Module,
+                                invited_by: None,
                                 request_id: Some(&key),
                                 created_by: None,
                             })

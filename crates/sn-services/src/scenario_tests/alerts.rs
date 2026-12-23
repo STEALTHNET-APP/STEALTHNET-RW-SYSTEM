@@ -90,7 +90,9 @@ async fn уведомления_собираются_только_о_новом_
     assert!(got.iter().all(|a| a.kind == AlertKind::Withdrawals));
     assert!(got[0].html.contains("Заявка на вывод"));
     assert!(
-        got[0].html.contains("$10.00, USDT (TRC20)"),
+        got[0]
+            .html
+            .ends_with("$10.00, USDT (TRC20)\nКошелёк: <code>TXYZ</code>"),
         "{}",
         got[0].html
     );
@@ -110,7 +112,9 @@ async fn уведомления_собираются_только_о_новом_
     let got = alerts.collect().await.unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(
-        got[0].html.contains("$7.00, PayPal &lt;почта&gt;"),
+        got[0]
+            .html
+            .ends_with("$7.00, PayPal &lt;почта&gt;\nРеквизиты: <code>me@example.com</code>"),
         "{}",
         got[0].html
     );

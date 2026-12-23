@@ -265,6 +265,11 @@ pub async fn load_core(db: &mut impl Db) -> ServiceResult<CoreSettings> {
                     settings.faq = v;
                 }
             }
+            keys::HIGHLIGHTS => {
+                if let Some(v) = parse::<sn_domain::highlights::Highlights>(&key, value) {
+                    settings.highlights = v;
+                }
+            }
             keys::CABINET_CSS => {
                 if let Some(v) = parse::<CabinetCss>(&key, value) {
                     settings.cabinet_css = v;

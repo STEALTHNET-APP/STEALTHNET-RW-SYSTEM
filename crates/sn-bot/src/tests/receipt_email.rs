@@ -116,7 +116,7 @@ async fn lava_bot(lava: &MockServer) -> Option<(TestDb, Services, MockServer, Bo
     Some((db, services, server, ctx))
 }
 
-async fn standard(db: &TestDb) -> Tariff {
+pub(super) async fn standard(db: &TestDb) -> Tariff {
     let mut tx = db.store.begin().await.unwrap();
     let category = tx
         .tariffs()

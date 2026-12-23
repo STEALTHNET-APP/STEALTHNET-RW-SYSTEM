@@ -160,6 +160,16 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Clients,
     ),
     a(
+        "client.referral_invited_view",
+        "Изменено, что клиент видит о приглашённых",
+        Area::Clients,
+    ),
+    a(
+        "client.referral_friends",
+        "Изменена скидка приглашённым",
+        Area::Clients,
+    ),
+    a(
         "client.discount_granted",
         "Выдана личная скидка",
         Area::Clients,
@@ -186,7 +196,7 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a(
         "client.discount_again",
-        "Разовая личная скидка использована ещё раз",
+        "Личная скидка использована сверх числа оплат",
         Area::Money,
     ),
     a(
@@ -494,6 +504,21 @@ pub const ACTIONS: &[ActionLabel] = &[
     a(
         "subscription.deleted",
         "Подписка удалена",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.renamed",
+        "Клиент назвал подписку",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.archived",
+        "Клиент убрал подписку в архив",
+        Area::Subscriptions,
+    ),
+    a(
+        "subscription.unarchived",
+        "Клиент вернул подписку из архива",
         Area::Subscriptions,
     ),
     a(
@@ -1029,6 +1054,16 @@ pub const ACTIONS: &[ActionLabel] = &[
     ),
     a("settings.documents", "Изменены документы", Area::Settings),
     a("settings.faq", "Изменены частые вопросы", Area::Settings),
+    a(
+        "settings.highlights",
+        "Изменено «Актуальное»",
+        Area::Settings,
+    ),
+    a(
+        "settings.highlights_image",
+        "Загружена картинка «Актуального»",
+        Area::Settings,
+    ),
     a("settings.landing", "Изменён лендинг", Area::Settings),
     a(
         "settings.landing_image",
@@ -2561,6 +2596,34 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.balance_debit_undone", "balance", "Стало на балансе"),
     ("client.referral_percent", "from", "Было, %"),
     ("client.referral_percent", "to", "Стало, %"),
+    ("client.referral_invited_view", "view_before", "Было"),
+    ("client.referral_invited_view", "view", "Стало"),
+    ("client.referral_friends", "from", "Было"),
+    ("client.referral_friends", "to", "Стало"),
+    (
+        "client.referral_friends",
+        "invited",
+        "Применено и к уже приглашённым",
+    ),
+    (
+        "client.referral_friends",
+        "granted",
+        "Скидка выдана, клиентов",
+    ),
+    (
+        "client.referral_friends",
+        "changed",
+        "Скидка изменена, клиентов",
+    ),
+    (
+        "client.referral_friends",
+        "revoked",
+        "Скидка отозвана, клиентов",
+    ),
+    ("client.discount_granted", "payments", "Число оплат"),
+    ("client.discount_revoked", "payments", "Число оплат"),
+    ("client.discount_revoked", "invitation", "По приглашению"),
+    ("client.discount_again", "limit", "Число оплат по условиям"),
     ("client.discount_granted", "percent", "Скидка, %"),
     ("client.discount_granted", "once", "На одну оплату"),
     ("client.discount_granted", "tariffs", "Тарифы"),
@@ -2574,6 +2637,8 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("client.tariff_blocked", "tariff", "Тариф"),
     ("client.tariff_unblocked", "tariff", "Тариф"),
     ("subscription.device_price", "before", "Было"),
+    ("subscription.renamed", "before", "Было"),
+    ("subscription.renamed", "after", "Стало"),
     ("subscription.device_price", "after", "Стало"),
     ("client.discount_again", "percent", "Скидка, %"),
     ("client.discount_again", "used", "Использована раньше, раз"),
@@ -2701,6 +2766,11 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
         "Покупка без регистрации",
     ),
     (
+        "settings.client_access",
+        "self_delete",
+        "Удалять свои подписки",
+    ),
+    (
         "settings.multi_subscriptions",
         "enabled",
         "Несколько подписок у клиента",
@@ -2713,6 +2783,13 @@ const ACTION_FIELDS: &[(&str, &str, &str)] = &[
     ("settings.faq", "enabled", "Раздел включён"),
     ("settings.faq", "questions", "Вопросов"),
     ("settings.faq", "questions_hidden", "Скрытых вопросов"),
+    ("settings.highlights", "highlights", "Подборок"),
+    (
+        "settings.highlights",
+        "highlights_hidden",
+        "Выключенных подборок",
+    ),
+    ("settings.highlights", "banners", "Баннеров"),
     ("settings.miniapp", "screens", "Экраны"),
     ("settings.miniapp", "blocks", "Изменены блоки"),
     ("settings.miniapp", "order", "Изменён порядок блоков"),
@@ -2962,6 +3039,14 @@ const NUMBERED: &[(&str, &str)] = &[
 ];
 
 const VALUES: &[(&str, &str, &str)] = &[
+    ("view_before", "general", "Как у всех"),
+    ("view_before", "none", "Ничего нового"),
+    ("view_before", "summary", "Сводка"),
+    ("view_before", "list", "Сводка и список"),
+    ("view", "general", "Как у всех"),
+    ("view", "none", "Ничего нового"),
+    ("view", "summary", "Сводка"),
+    ("view", "list", "Сводка и список"),
     ("texts", "bot", "Описание для бота"),
     ("texts", "site", "Описание для сайта"),
     ("texts", "locations", "Локации"),

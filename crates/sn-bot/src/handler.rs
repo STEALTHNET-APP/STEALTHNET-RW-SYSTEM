@@ -29,6 +29,7 @@ use sn_modules::catalog::utm::clicks::ClickChannel;
 use sn_modules::catalog::{
     antibot, broadcast, gifts as gift_module, options, promo, promolinks, referral,
 };
+use sn_payments::PayerPhone;
 use sn_payments::providers::{StarsPayment, StarsPaymentEvent, StarsPreCheckout};
 use sn_services::Services;
 use sn_services::bot_content::{BotContent, Document};
@@ -125,7 +126,7 @@ pub struct Target {
 
 impl BotCtx {
     pub async fn show(&self, target: Target, screen: &Screen) -> Result<(), BotError> {
-        media::show(self, target, screen).await
+        media::show(self, target, screen).await.map(|_| ())
     }
 }
 
@@ -151,6 +152,7 @@ pub struct Turn<'a> {
     pub data: Option<String>,
     pub follow: Option<Screen>,
     pub no_receipt: bool,
+    pub payer_phone: Option<PayerPhone>,
 }
 
 impl Turn<'_> {
@@ -309,7 +311,7 @@ async fn forget(ctx: &BotCtx, chat_id: i64, message_id: i64) -> bool {
     match ctx.api.delete_message(chat_id, message_id).await {
         Ok(_) => true,
         Err(err) => {
-            tracing::warn!(error = %err, "сообщение с паролем или кодом не удалилось из чата");
+            tracing::warn!(error = %err, "сообщение с личными данными не удалилось из чата");
             false
         }
     }
@@ -404,8 +406,14 @@ async fn run_with(
         data: None,
         follow: None,
         no_receipt: false,
+        payer_phone: None,
     };
+    let typed = matches!(action, Action::Input(..));
     let screen = lang::scope(locale, process(&mut turn, action)).await?;
+    let screen = lang::scope(locale, async {
+        crate::screens::returning(&mut turn, screen, typed)
+    })
+    .await;
     if screen.spare {
         if let Err(err) = ctx.api.send_spare(target.chat_id, &screen.text).await {
             tracing::debug!(error = %err, "ответ при наплыве не отправлен");
@@ -413,7 +421,10 @@ async fn run_with(
         return Ok(());
     }
     if !screen.text.is_empty() {
-        lang::scope(locale, ctx.show(target, &screen)).await?;
+        let shown = lang::scope(locale, media::show(ctx, target, &screen)).await?;
+        if let Some(origin) = turn.session.origin.as_mut() {
+            origin.message = shown;
+        }
     }
     if let Some(follow) = turn.follow.take() {
         let below = Target {
@@ -497,7 +508,7 @@ async fn process(turn: &mut Turn<'_>, action: Action) -> Result<Screen, BotError
             None => gated_menu(turn, &client).await,
         },
         Action::Callback(data) if sn_domain::bot_screens::is_press(&data) => {
-            crate::screens::press(turn, &client, &data).await
+            apart(|| crate::screens::press(turn, &client, &data)).await
         }
         Action::Callback(data) => apart(|| callback(turn, &client, &data)).await,
         Action::File(file) => match crate::support_files::receive(turn, &client, file).await? {
@@ -814,6 +825,7 @@ async fn input(
         Awaiting::EmailCode => email::code_entered(turn, client, text).await,
         Awaiting::SitePassword => email::password_entered(turn, client, text).await,
         Awaiting::ReceiptEmail => buy::receipt_email_entered(turn, client, text).await,
+        Awaiting::PayerPhone => buy::payer_phone_entered(turn, client, text).await,
         Awaiting::LeavingWords => leaving::entered(turn, client, text).await,
     }
 }
@@ -1156,7 +1168,7 @@ pub(crate) async fn trial_available(
     Ok(!conn.trials().was_claimed(client.id, &identities).await?)
 }
 
-async fn trials_left(
+pub(crate) async fn trials_left(
     services: &Services,
     client: &Client,
     subscribed: bool,
@@ -1243,6 +1255,27 @@ async fn module_screen(
     }
 }
 
+pub(crate) fn menu_data(key: &str) -> Option<String> {
+    let entry = |name: &str| Some(format!("x:{name}"));
+    match key {
+        "menu.btn.subscription" => Some("subs".into()),
+        "menu.btn.connect" => Some(connect::MENU.into()),
+        "menu.btn.trial" => Some("trial".into()),
+        "menu.btn.buy" | "menu.btn.extend" => Some("buy".into()),
+        "menu.btn.balance" => Some("bal".into()),
+        "menu.btn.promo" => entry(promo::BOT_ENTRY),
+        "menu.btn.options" => entry(options::BOT_ENTRY),
+        "menu.btn.gifts" => entry(gift_module::BOT_ENTRY),
+        "menu.btn.referral" => entry(referral::BOT_ENTRY),
+        "menu.btn.contests" => entry(sn_modules::catalog::contests::BOT_ENTRY),
+        "menu.btn.documents" => Some("docs".into()),
+        "menu.btn.support" => Some("sup".into()),
+        "menu.btn.email" => Some(email::CALLBACK.into()),
+        "menu.btn.language" => Some("lang".into()),
+        _ => None,
+    }
+}
+
 fn menu_button(c: &BotContent, install: &Install, key: &'static str) -> Option<Button> {
     if key == "menu.btn.support" && install.support_screen {
         return ui::button(c, key, &[], sn_domain::bot_screens::SUPPORT_PRESS);
@@ -1250,30 +1283,12 @@ fn menu_button(c: &BotContent, install: &Install, key: &'static str) -> Option<B
     if let Some(url) = install.app_url(key) {
         return ui::web_app(c, key, url);
     }
-    let entry = |name: &str| format!("x:{name}");
-    match key {
-        "menu.btn.app" | "menu.btn.roulette" => None,
-        "menu.btn.subscription" => ui::button(c, key, &[], "subs"),
-        "menu.btn.connect" => ui::button(c, key, &[], connect::MENU),
-        "menu.btn.trial" => ui::button(c, key, &[], "trial"),
-        "menu.btn.buy" | "menu.btn.extend" => ui::button(c, key, &[], "buy"),
-        "menu.btn.balance" => ui::button(c, key, &[], "bal"),
-        "menu.btn.promo" => ui::button(c, key, &[], entry(promo::BOT_ENTRY)),
-        "menu.btn.options" => ui::button(c, key, &[], entry(options::BOT_ENTRY)),
-        "menu.btn.gifts" => ui::button(c, key, &[], entry(gift_module::BOT_ENTRY)),
-        "menu.btn.referral" => ui::button(c, key, &[], entry(referral::BOT_ENTRY)),
-        "menu.btn.contests" => {
-            ui::button(c, key, &[], entry(sn_modules::catalog::contests::BOT_ENTRY))
-        }
-        "menu.btn.documents" => ui::button(c, key, &[], "docs"),
-        "menu.btn.support" => match &install.support {
-            Some(url) => ui::link(c, key, &[], url.clone()),
-            None => ui::button(c, key, &[], "sup"),
-        },
-        "menu.btn.email" => ui::button(c, key, &[], email::CALLBACK),
-        "menu.btn.language" => ui::button(c, key, &[], "lang"),
-        _ => None,
+    if key == "menu.btn.support"
+        && let Some(url) = &install.support
+    {
+        return ui::link(c, key, &[], url.clone());
     }
+    ui::button(c, key, &[], menu_data(key)?)
 }
 
 async fn first_name(services: &Services, client: &Client) -> String {
@@ -1346,7 +1361,7 @@ async fn email_reminder_line(
     })
 }
 
-async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotError> {
+pub(crate) async fn has_balance(services: &Services, client: &Client) -> Result<bool, BotError> {
     Ok(balance_of(services, client).await?.minor > 0)
 }
 
@@ -1489,6 +1504,29 @@ async fn welcome_bonus(services: &Services, client: &Client) -> Option<String> {
     }
 }
 
+async fn friend_discount(services: &Services, client: &Client) -> Option<String> {
+    if !services
+        .modules()
+        .is_enabled(sn_domain::module::ModuleId::Referral)
+    {
+        return None;
+    }
+    let offset = services.settings().remna_offset();
+    let shown = async {
+        referral::friend_discount::finish_joining(&services.module_context(), client.id).await?;
+        let mut conn = services.store().conn().await?;
+        let offer = referral::friend_discount::invitation(&mut conn, client.id, offset).await?;
+        Ok::<_, sn_modules::ModuleError>(offer)
+    };
+    match shown.await {
+        Ok(offer) => offer.map(|offer| offer.label()),
+        Err(err) => {
+            tracing::warn!(client = client.id.0, error = %err, "скидка по приглашению не показана");
+            None
+        }
+    }
+}
+
 pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError> {
     let services = &ctx.services;
     let content = services.bot_content_in(lang::current());
@@ -1515,6 +1553,10 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
     });
     if balance_line {
         shown.push("menu.balance");
+    }
+    let discount = friend_discount(services, client).await;
+    if discount.is_some() {
+        shown.push("menu.friend_discount");
     }
     if email_reminder_on(services) {
         shown.extend(MENU_EMAIL);
@@ -1607,6 +1649,14 @@ pub async fn main_menu(ctx: &BotCtx, client: &Client) -> Result<Screen, BotError
                 });
             }
         }
+    }
+    if let Some(discount) = &discount {
+        lines.add(menu_text(
+            c,
+            "menu.friend_discount",
+            &[("friend_discount", Text(discount))],
+            &common,
+        ));
     }
     lines.add(email_reminder_line(services, c, client, &common).await?);
     let install = Install::load(services).await;

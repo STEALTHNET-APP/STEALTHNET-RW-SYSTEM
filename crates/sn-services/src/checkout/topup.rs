@@ -1,4 +1,4 @@
-use super::{Channel, Checkout, CheckoutResult, reachable, telegram_linked};
+use super::{Channel, Checkout, CheckoutResult, telegram_linked};
 use crate::error::{ServiceError, ServiceResult};
 use serde::Serialize;
 use sn_domain::ids::ClientId;
@@ -42,6 +42,8 @@ pub struct TopUpMethod {
     pub needs_email: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub receipt_optional: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_phone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,7 +97,8 @@ impl Checkout<'_> {
             balance: None,
             channel: channel.client(),
         }));
-        let methods = reachable(registry, found, telegram)
+        let methods = self
+            .reachable(found, telegram)
             .into_iter()
             .filter(|method| method.kind == ProviderKind::External && method.unavailable.is_none())
             .filter_map(|method| {
@@ -124,6 +127,7 @@ impl Checkout<'_> {
                     provider: method.provider,
                     needs_email: method.needs_email,
                     receipt_optional: method.receipt_optional,
+                    needs_phone: method.needs_phone,
                     method: method.method,
                     title: method.title,
                     hint: method.hint,

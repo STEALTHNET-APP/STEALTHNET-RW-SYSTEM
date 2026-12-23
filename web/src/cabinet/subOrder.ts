@@ -1,11 +1,15 @@
 import type { SubscriptionView } from './model';
 
-type Held = Pick<SubscriptionView, 'status'> & { subscription: { id: number; mirror: { expire_at: string | null } } };
+type Held = Pick<SubscriptionView, 'status'> & { subscription: { id: number; archived_at?: string | null; mirror: { expire_at: string | null } } };
 
 const RANK: Partial<Record<SubscriptionView['status'], number>> = { limited: 1, blocked: 2, expired: 3 };
 
+export function archived(view: Held): boolean {
+  return !!view.subscription.archived_at && view.status === 'expired';
+}
+
 function rank(view: Held): number {
-  return RANK[view.status] ?? 0;
+  return archived(view) ? 4 : RANK[view.status] ?? 0;
 }
 
 function endsAt(view: Held): number {
@@ -38,5 +42,5 @@ export function listed(base: string, id: number, list: Held[]): string {
 export function betterStart(list: Held[], kept: number | string | null): number | null {
   const own = list.find((v) => v.subscription.id === kept);
   const best = list[0];
-  return own && best && own.status === 'expired' && best.status !== 'expired' ? best.subscription.id : null;
+  return own && best && rank(own) > rank(best) && own.status === 'expired' && (best.status !== 'expired' || archived(own)) ? best.subscription.id : null;
 }

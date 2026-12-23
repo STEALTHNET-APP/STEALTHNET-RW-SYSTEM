@@ -9,9 +9,9 @@ export function recipientText(w: Withdrawal, s: Summary | null): { text: string;
   return asked ? { text: 'Банк и имя не указаны', known: false } : null;
 }
 
-export function putReferrer(list: Referrer[], id: number, percent: number | null, referrer: Referrer | null): Referrer[] {
+export function putReferrer(list: Referrer[], id: number, referrer: Referrer | null): Referrer[] {
   if (list.some((x) => x.client_id === id)) {
-    return list.map((x) => (x.client_id === id ? { ...x, ...referrer, personal_percent: percent } : x));
+    return list.map((x) => (x.client_id === id ? (referrer ?? { ...x, personal_percent: null, friend: null }) : x));
   }
   return referrer ? [referrer, ...list] : list;
 }

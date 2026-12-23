@@ -9,7 +9,7 @@ import type { Term } from '../lib/offers';
 import { subscriptionTitle } from '../lib/planTerm';
 import type { OfferPromotion, QuotePromotion } from '../lib/promo';
 import type { LeftoverNote, MovedNote } from '../lib/renewalRules';
-import type { FirstPayments, FriendBonus, FriendGift, WelcomeBonus } from '../lib/referral';
+import type { FirstPayments, FriendBonus, FriendDiscount, FriendGift, Invitation, WelcomeBonus } from '../lib/referral';
 import type { RenewalPlans } from './renewPlans';
 import type { Currency } from '../lib/types';
 
@@ -159,6 +159,7 @@ export type CheckoutMethod = {
   unavailable: null | { type: 'insufficient_balance'; balance: Money; missing: Money } | { type: 'no_stars_price' };
   needs_email?: boolean;
   receipt_optional?: boolean;
+  needs_phone?: boolean;
 };
 
 export type Quote = {
@@ -241,6 +242,8 @@ export type Referral = {
   first?: FirstPayments | null;
   friend?: FriendBonus | null;
   welcome?: WelcomeBonus | null;
+  friend_discount?: FriendDiscount | null;
+  invitation?: Invitation | null;
 };
 
 export const GB = 1024 ** 3;

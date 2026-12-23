@@ -23,6 +23,7 @@ import { ConsentGate } from './Consent';
 import { DevicesPage } from './Devices';
 import { ExtModulePage } from './ExtModule';
 import { FriendsPage } from './Friends';
+import { InvitedListPage } from './Invited';
 import { GiftsPage } from './Gifts';
 import { HelpPage } from './Help';
 import { Login } from './Login';
@@ -256,6 +257,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
             <Route path="security" element={<SecurityPage />} />
             <Route path="devices" element={<DevicesPage />} />
             <Route path="friends" element={<FriendsPage />} />
+            <Route path="friends/list" element={<InvitedListPage />} />
             <Route path="gifts" element={<GiftsPage />} />
             <Route path="roulette" element={<RoulettePage />} />
             <Route path="m/:module" element={<ExtModulePage />} />
@@ -342,7 +344,7 @@ const rememberRoulette = (value: boolean) => {
 };
 const rouletteReady = (body: unknown) => (body as { ready?: unknown } | null)?.ready === true;
 
-function useTabs() {
+export function useTabs() {
   const { site } = useCabinet();
   const referral = useProbe('/api/client/m/referral/me', knowReferral, rememberReferral);
   const gifts = useProbe('/api/client/m/gifts/offers', knowGifts, rememberGifts);

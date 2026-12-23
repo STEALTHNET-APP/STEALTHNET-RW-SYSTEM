@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod digest;
 mod managers;
 mod pay_watch;
+pub(crate) mod payout;
 mod revenue_watch;
 #[cfg(test)]
 mod tests;
@@ -522,6 +523,19 @@ fn amount_text(amount: Amount) -> String {
             format::plural_ru(amount.minor.unsigned_abs(), "звезда", "звезды", "звёзд")
         ),
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct WithdrawalRow {
+    id: i64,
+    client_id: i64,
+    amount_minor: i64,
+    currency: String,
+    method: String,
+    method_title: Option<String>,
+    details: String,
+    bank: Option<String>,
+    recipient: Option<String>,
 }
 
 fn payout_method(method: &str, title: Option<&str>) -> String {
@@ -2844,8 +2858,17 @@ impl<'a> AlertsOps<'a> {
                         .get("percent")
                         .and_then(serde_json::Value::as_u64)
                         .unwrap_or_default();
+                    let limit = details
+                        .get("limit")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(1);
+                    let title = if limit > 1 {
+                        "Личная скидка использована сверх числа оплат"
+                    } else {
+                        "Разовая личная скидка использована ещё раз"
+                    };
                     vec![
-                        "<b>Разовая личная скидка использована ещё раз</b>".to_string(),
+                        format!("<b>{title}</b>"),
                         format!(
                             "Скидка {percent}%: оплатили старый счёт, заказ{order} выдан по цене счёта"
                         ),
@@ -3403,23 +3426,35 @@ impl<'a> AlertsOps<'a> {
                 }
             }
             AlertKind::Withdrawals => {
-                let rows: Vec<(i64, i64, i64, String, String, Option<String>)> = sqlx::query_as(
-                    "SELECT id, client_id, amount_minor, currency, method, method_title FROM referral_withdrawals \
+                let rows: Vec<WithdrawalRow> = sqlx::query_as(
+                    "SELECT id, client_id, amount_minor, currency, method, method_title, details, bank, recipient \
+                     FROM referral_withdrawals \
                      WHERE status IN ('holding', 'pending') ORDER BY id LIMIT $1",
                 )
                 .bind(SCAN_LIMIT)
                 .fetch_all(conn.conn())
                 .await?;
-                for (id, client, amount, currency, method, title) in rows {
-                    let method = payout_method(&method, title.as_deref());
+                for row in rows {
+                    let id = row.id;
+                    let method = payout_method(&row.method, row.method_title.as_deref());
                     let mut lines = vec![
                         format!("<b>Заявка на вывод №{id}</b>"),
-                        format!("Клиент: {}", escape(&client_label(&mut conn, client).await)),
+                        format!(
+                            "Клиент: {}",
+                            escape(&client_label(&mut conn, row.client_id).await)
+                        ),
                     ];
-                    match money(amount, &currency) {
+                    match money(row.amount_minor, &row.currency) {
                         Some(sum) => lines.push(format!("Сумма: {sum}, {}", escape(&method))),
                         None => lines.push(format!("Способ: {}", escape(&method))),
                     }
+                    lines.push(payout::line(payout::Payout {
+                        method: &row.method,
+                        title: &method,
+                        details: &row.details,
+                        bank: row.bank.as_deref(),
+                        recipient: row.recipient.as_deref(),
+                    }));
                     items.push(Item {
                         id,
                         html: lines.join("\n"),

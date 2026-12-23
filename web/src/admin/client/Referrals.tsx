@@ -7,7 +7,9 @@ import { FromMainDialog } from './FromMain';
 import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
-import { PercentDialog } from '../referral/PercentDialog';
+import { ConditionsDialog } from '../referral/ConditionsDialog';
+import { friendCardText } from '../referral/friendModel';
+import { InvitedViewRow } from '../referral/InvitedView';
 import { useSession } from '../session';
 import {
   askSetText,
@@ -64,7 +66,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const [qrOpen, setQrOpen] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [percentOpen, setPercentOpen] = useState(false);
+  const [conditionsOpen, setConditionsOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -87,7 +89,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
     setQrOpen(false);
     setAdjusting(false);
     setMoving(false);
-    setPercentOpen(false);
+    setConditionsOpen(false);
     void load();
   }, [load]);
 
@@ -419,28 +421,34 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
     </>
   ) : null;
   const percent = can('money') ? section.percent : undefined;
-  const percentRow = percent ? (
+  const friend = can('money') ? section.friend : undefined;
+  const conditions = can('money') && section.module_enabled;
+  const conditionsRow = conditions ? (
     <>
-      <h3 className={capClass}>Реферальный процент</h3>
+      <h3 className={capClass}>Условия участника</h3>
       <div className={phone ? 'pc-rf-row' : 'cc-rf-row'}>
         <span className={phone ? 'pc-rf-who' : 'cc-rf-who'}>
-          <span className="cc-rfb-sum num">{percent.personal ?? percent.general}%</span>
-          <span className={small}>{percent.personal === null ? 'общий, с оплат приглашённых' : `личный, вместо общих ${percent.general}%`}</span>
+          <span className="cc-rfb-sum num">
+            {percent ? `${percent.personal ?? percent.general}% с оплат, ` : ''}
+            {friend ? `друзьям скидка ${friend.percent}%` : percent ? 'друзьям скидки нет' : 'Друзьям скидки нет'}
+          </span>
+          {percent ? <span className={small}>{percent.personal === null ? 'Процент общий' : `Процент личный, вместо общих ${percent.general}%`}</span> : null}
+          {friend ? <span className={small}>{friendCardText(friend)}</span> : null}
         </span>
-        <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-haspopup="dialog" aria-label="Изменить реферальный процент" onClick={() => setPercentOpen(true)}>
+        <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-haspopup="dialog" aria-label="Изменить условия участника" onClick={() => setConditionsOpen(true)}>
           Изменить
         </button>
       </div>
     </>
   ) : null;
-  const percentDialog =
-    percent && percentOpen ? (
-      <PercentDialog
-        general={percent.general}
-        client={{ id: clientId, percent: percent.personal }}
-        onClose={() => setPercentOpen(false)}
+  const viewRow = section.module_enabled && can('money') ? <InvitedViewRow clientId={clientId} phone={phone} onChanged={onChanged} /> : null;
+  const conditionsDialog =
+    conditions && conditionsOpen ? (
+      <ConditionsDialog
+        client={{ id: clientId }}
+        onClose={() => setConditionsOpen(false)}
         onSaved={() => {
-          setPercentOpen(false);
+          setConditionsOpen(false);
           void load();
           onChanged?.();
         }}
@@ -477,7 +485,8 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <>
           <p className={phone ? 'pc-rf-lead' : 'cc-rf-lead'}>{leadText(section, FMT, !purse)}</p>
           {purseRow}
-          {percentRow}
+          {conditionsRow}
+          {viewRow}
           <h3 className={capClass}>Пригласивший</h3>
           {inviterBlock}
         </>
@@ -485,7 +494,8 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       {empty && !picking ? (
         <>
           {purseRow}
-          {percentRow}
+          {conditionsRow}
+          {viewRow}
         </>
       ) : null}
       {pick}
@@ -523,7 +533,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
           {body}
           {purseDialog}
           {moveDialog}
-          {percentDialog}
+          {conditionsDialog}
           {linked ? (
             <span className="pc-rf-qr">
               <Link to={`/admin/clients/network/${clientId}`} state={netBack} className="pc-text press cc-rf-net">
@@ -565,7 +575,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       {body}
       {purseDialog}
       {moveDialog}
-      {percentDialog}
+      {conditionsDialog}
       {qrDialog}
     </section>
   );

@@ -579,7 +579,7 @@ fn unspent(promo: &str, now: &str) -> String {
 fn covered(client: &str, percent: &str, days: &str, once: &str, now: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM client_discounts cd WHERE cd.client_id = {client} \
-         AND cd.percent >= {percent} AND cardinality(cd.tariff_ids) = 0 AND (NOT cd.once OR {once}) \
+         AND cd.percent >= {percent} AND cardinality(cd.tariff_ids) = 0 AND ((NOT cd.once AND cd.payments IS NULL) OR {once}) \
          AND (cd.ends_at IS NULL OR ({days} > 0 AND cd.ends_at >= {now} + make_interval(days => {days}))) \
          AND {live})",
         live = discount_live("cd", now)
@@ -1034,6 +1034,7 @@ async fn give_personal(
     let draft = ClientDiscountDraft {
         percent: u8::try_from(row.percent).unwrap_or_default(),
         once: row.once,
+        payments: None,
         tariff_ids: Vec::new(),
         ends_at: until,
         reason: row.trigger().map(|trigger| trigger.title().to_string()),
@@ -1046,6 +1047,7 @@ async fn give_personal(
             client_id: client,
             draft: &draft,
             source: DiscountSource::Auto,
+            invited_by: None,
             request_id: None,
             created_by: None,
         })

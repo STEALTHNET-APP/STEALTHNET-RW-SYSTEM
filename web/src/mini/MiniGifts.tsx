@@ -15,6 +15,7 @@ import { codeDaysText, failText, firstTarget, giftItem, giftName, giftState, gif
 import { periodGb, stars, termsTraffic } from '../cabinet/model';
 import { BackHead, useMini } from './MiniApp';
 import { openExternal, webApp } from './telegram';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePayWatch } from '../lib/usePayWatch';
 import { usePlainPay } from '../lib/themeStyles';
@@ -210,6 +211,7 @@ export function MiniGifts() {
   const { me, reload, site } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
   const [offers, setOffers] = useState<GiftOffers | null>(null);
@@ -315,7 +317,8 @@ export function MiniGifts() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const phone = payer.take(chosen);
+    if (email === false || phone === false) {
       return;
     }
     setBusy(true);
@@ -324,7 +327,7 @@ export function MiniGifts() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: giftItem(offer.tariff.id, periodOffer.period_id), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, phone: phone ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: giftItem(offer.tariff.id, periodOffer.period_id), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       setBills((ids) => [...ids, res.payment_id]);
       followPayment(res.payment_id, res.type === 'completed');
@@ -345,7 +348,7 @@ export function MiniGifts() {
       }
       void reload();
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -496,6 +499,7 @@ export function MiniGifts() {
             ) : null}
           </div>
           {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
+          {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
           <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || paid || !chosen || !q}>
             {paid ? t('Оплачено') : busy ? t('Открываем оплату…') : inTelegramWallet ? t('Подарить за {amount} в Telegram', { amount: totalText }) : t('Подарить за {amount}', { amount: totalText })}
           </button>

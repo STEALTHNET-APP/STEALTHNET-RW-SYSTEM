@@ -39,7 +39,8 @@ impl<'c> TrialsRepo<'c> {
                  OR EXISTS (SELECT 1 FROM app_devices d WHERE d.client_id = $3 AND d.trial_started_at IS NOT NULL) \
                  OR EXISTS (SELECT 1 FROM trial_variant_claims v JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
                      ON v.kind = i.kind AND v.value = i.value) \
-                 OR EXISTS (SELECT 1 FROM trial_variant_claims v WHERE v.client_id = $3)",
+                 OR EXISTS (SELECT 1 FROM trial_variant_claims v WHERE v.client_id = $3) \
+                 OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.client_id = $3 AND s.deleted_by_client_at IS NOT NULL)",
         )
         .bind(&kinds)
         .bind(&values)

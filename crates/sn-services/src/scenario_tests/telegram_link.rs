@@ -958,6 +958,13 @@ async fn пустой_аккаунт_telegram_присоединяется_а_н
     )
     .await;
     let client = by_email(services, "alexey@mail.example").await;
+    used(
+        services,
+        "INSERT INTO referral_aliases (client_id, referrer_id, alias) \
+         SELECT $1, max(id), 4827 FROM clients",
+        empty,
+    )
+    .await;
     let (_, me) = cabinet(services, client).await;
     let start = begin(services, &me).await;
     assert_eq!(

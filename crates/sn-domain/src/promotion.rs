@@ -49,6 +49,8 @@ pub struct PromotionTerms {
     pub ends_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub personal: bool,
+    #[serde(default)]
+    pub invitation: bool,
 }
 
 impl PromotionDraft {
@@ -129,6 +131,7 @@ impl Promotion {
             percent: self.percent,
             ends_at: Some(self.ends_at),
             personal: false,
+            invitation: false,
         }
     }
 }

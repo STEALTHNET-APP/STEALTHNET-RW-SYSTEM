@@ -16,8 +16,8 @@ import { useScrollRow } from '../lib/scrollRow';
 import { designOf, readStored, useSurface, useSystemTheme, writeStored, type Theme } from '../lib/theme';
 import { useThemeStyles } from '../lib/themeStyles';
 import type { Site } from '../lib/types';
-import type { ClientMe, Device, SubscriptionView } from '../cabinet/model';
-import { liveSubs, pickSub, readRemembered, remember as rememberSub, subLabel, subState, takeBetterStart, useShowPressed } from '../cabinet/subs';
+import { planName, type ClientMe, type Device, type SubscriptionView } from '../cabinet/model';
+import { archived, liveSubs, ownName, pickSub, readRemembered, remember as rememberSub, subLabel, subTerm, takeBetterStart, useShowPressed } from '../cabinet/subs';
 import { initData, launchData, loadTelegram, openExternal, paintTelegram, telegramLanguage, telegramName, telegramUsername, webApp, type WebApp } from './telegram';
 import { backTarget } from './back';
 import { currentTab, normalizeConfig, pick, SECTION_ICONS, sectionPath, type MiniConfig } from './config';
@@ -28,6 +28,7 @@ import { MiniConsent } from './Consent';
 import { MiniConnect } from './MiniConnect';
 import { MiniFaq } from './MiniFaq';
 import { MiniFriends } from './MiniFriends';
+import { MiniInvited } from './MiniInvited';
 import { MiniHome } from './MiniHome';
 import { MiniPayments } from './MiniPayments';
 import { MiniAddons } from './MiniAddons';
@@ -460,6 +461,7 @@ export function MiniApp() {
           <Route path="connect" element={<MiniConnect />} />
           <Route path="profile" element={<MiniProfile />} />
           <Route path="friends" element={<MiniFriends />} />
+          <Route path="friends/list" element={<MiniInvited />} />
           <Route path="profile/email" element={<MiniEmail />} />
           <Route path="profile/password" element={<MiniPassword />} />
           <Route path="profile/totp" element={<MiniTotp />} />
@@ -596,19 +598,21 @@ export function MiniSubSwitch({ part }: { part?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const row = useScrollRow(box);
   const chosenId = view?.subscription.id ?? null;
-  useShowPressed(box, `${chosenId}:${subs.length}`);
-  if (subs.length < 2) {
+  const tiles = subs.filter((v) => !archived(v));
+  useShowPressed(box, `${chosenId}:${tiles.length}`);
+  if (tiles.length < 2 && !(tiles.length === 1 && view && archived(view))) {
     return null;
   }
   const blocked = me.client.status === 'blocked';
   return (
     <div ref={row} role="group" aria-label={t('Подписки')} className="mn-subs" data-part={part}>
-      {subs.map((v) => {
+      {tiles.map((v) => {
         const on = v.subscription.id === chosenId;
-        const state = subState(v, blocked, site);
+        const state = subTerm(v, blocked, site);
         return (
           <button key={v.subscription.id} type="button" className="mn-subs-item press" aria-pressed={on} onClick={() => !on && choose(v.subscription.id)}>
             <strong>{subLabel(v, subs, site)}</strong>
+            {ownName(v) ? <span className="mn-subs-plan">{planName(v)}</span> : null}
             <span className={`mn-tone ${state.tone}`}>{state.text}</span>
           </button>
         );

@@ -22,6 +22,8 @@ pub enum PaymentError {
     Transport(String),
     #[error("для оплаты этим способом нужна почта покупателя")]
     EmailRequired,
+    #[error("для оплаты этим способом нужен номер телефона")]
+    PhoneRequired,
 }
 
 pub const INVOICE_FAILED: &str = "Счёт не выставлен";

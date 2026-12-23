@@ -6,11 +6,12 @@ import { t } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { clientMoney } from '../cabinet/clientMoney';
 import type { Referral } from '../cabinet/model';
-import { friendBonusText, giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
+import { friendGets, giftTerms, inviteShareUrl, levelRows, siteInviteLink } from '../lib/referral';
 import { pick, profileBlock, profileOn, sectionPath, withPercent } from './config';
 import { FRIENDS_TEXTS } from './labels';
 import { InviteQr } from './InviteQr';
 import { BackHead, useMini } from './MiniApp';
+import { MiniInvitedCards } from './MiniInvited';
 import { openExternal } from './telegram';
 
 export function useReferral(): Referral | null | undefined {
@@ -79,7 +80,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
   const rows = levelRows(referral.levels, referral.first);
   const line = rows.length ? text(referral.levels[0] ?? 0, Boolean(referral.first)) : '';
   const gift = referral.gift ?? null;
-  const friend = referral.friend ? friendBonusText(referral.friend) : null;
+  const friend = friendGets(referral);
   return (
     <>
       <section className="mn-card mn-pad mn-share" aria-label={t('Ваша ссылка')} data-part={part}>
@@ -135,6 +136,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
         )}
         <RefMoney referral={referral} />
       </section>
+      <MiniInvitedCards part={part} />
       {gift ? (
         <section className="mn-card mn-pad" aria-label={t('Подарок за друга')} data-part={part}>
           <p>{giftTerms(gift)}</p>

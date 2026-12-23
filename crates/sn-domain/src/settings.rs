@@ -779,6 +779,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub faq: crate::faq::Faq,
     #[serde(default)]
+    pub highlights: crate::highlights::Highlights,
+    #[serde(default)]
     pub cabinet_css: CabinetCss,
     #[serde(default)]
     pub multi_subscriptions: bool,
@@ -1252,6 +1254,8 @@ pub struct ClientAccess {
     pub buy_ask: bool,
     #[serde(default)]
     pub guest_buy: bool,
+    #[serde(default)]
+    pub self_delete: bool,
 }
 
 const fn enabled() -> bool {
@@ -1272,6 +1276,7 @@ impl Default for ClientAccess {
             site_link: false,
             buy_ask: false,
             guest_buy: false,
+            self_delete: false,
         }
     }
 }
@@ -1302,6 +1307,7 @@ impl Default for CoreSettings {
             landing: LandingConfig::standard(),
             miniapp: MiniAppConfig::standard(),
             faq: crate::faq::Faq::default(),
+            highlights: crate::highlights::Highlights::default(),
             cabinet_css: CabinetCss::default(),
             multi_subscriptions: false,
             renewal_scope: RenewalScope::Any,
@@ -1431,6 +1437,7 @@ pub mod keys {
     pub const THEMES: &str = "core.themes";
     pub const MINIAPP: &str = "core.miniapp";
     pub const FAQ: &str = "core.faq";
+    pub const HIGHLIGHTS: &str = "core.highlights";
     pub const CABINET_CSS: &str = "core.cabinet_css";
     pub const LANGUAGES: &str = "core.languages";
     pub const BOT_CONTENT: &str = "bot.content";
@@ -1770,6 +1777,7 @@ mod tests {
                 site_link: false,
                 buy_ask: false,
                 guest_buy: false,
+                self_delete: false,
             }
         );
         let empty: ClientAccess = serde_json::from_value(serde_json::json!({})).unwrap();

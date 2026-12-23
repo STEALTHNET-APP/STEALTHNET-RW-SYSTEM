@@ -133,7 +133,7 @@ pub(crate) fn method_title(
         AUTORENEW_METHOD | REPEAT_METHOD | "free" => base,
         "sbp" => lang::pick("СБП", "SBP").into(),
         "bank_card" | "card" => lang::pick("Банковская карта", "Bank card").into(),
-        "yoo_money" => lang::pick("ЮMoney", "YooMoney").into(),
+        "yoo_money" | "yoomoney" => lang::pick("ЮMoney", "YooMoney").into(),
         "sberbank" | "sber_pay" => "SberPay".into(),
         _ if matches!(
             provider,

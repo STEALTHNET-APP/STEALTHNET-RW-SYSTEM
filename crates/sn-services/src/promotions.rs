@@ -146,7 +146,7 @@ pub fn note(
 
 fn shown_name(name: &str, personal: bool) -> String {
     if personal {
-        client_discount::title(lang::current()).into()
+        client_discount::shown_title(name, lang::current()).into()
     } else {
         name.into()
     }

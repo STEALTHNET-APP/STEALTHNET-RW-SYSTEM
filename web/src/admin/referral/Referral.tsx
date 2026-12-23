@@ -12,7 +12,6 @@ import {
   failText,
   HISTORY,
   methodName,
-  parsePercent,
   percentText,
   queueText,
   recentText,
@@ -29,8 +28,10 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsCard } from './GiftsCard';
+import { InvitedViewCard } from './InvitedView';
 import { NoticesCard } from './NoticesCard';
-import { PercentDialog } from './PercentDialog';
+import { ConditionsCell } from './ConditionsCell';
+import { ConditionsDialog } from './ConditionsDialog';
 import { ReferralPhone } from './ReferralPhone';
 import { TermsCard } from './TermsCard';
 import { giftTotals } from './giftModel';
@@ -76,83 +77,7 @@ function Details({ w, summary, copied, onCopy }: { w: Withdrawal; summary: Summa
 
 type Ask = { id: number; verdict: Verdict };
 
-function PercentEditor({
-  r,
-  general,
-  onSave,
-  onClose,
-}: {
-  r: Referrer;
-  general: number | null;
-  onSave: (p: number | null) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [raw, setRaw] = useState(r.personal_percent === null ? '' : String(r.personal_percent));
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    const value = parsePercent(raw);
-    if (value === 'bad') {
-      setError('Целое число от 0 до 100 или пусто');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave(value);
-      onClose();
-    } catch (err) {
-      setError(failText(err, 'Процент не сохранился'));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const name = personName(r.client, r.client_id);
-  return (
-    <form
-      className="pr-ask rf-ask"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <span>
-        <b>Личный процент: {name}.</b> Действует вместо общих {general ?? '—'}% на оплаты тех, кого пригласил этот участник. Пусто — общий процент.
-      </span>
-      <span className="rf-ask-tools">
-        <span className="pf-unit rf-percent">
-          <input
-            className="field num"
-            inputMode="numeric"
-            value={raw}
-            onChange={(e) => setRaw(e.target.value)}
-            maxLength={4}
-            aria-label={`Личный процент: ${name}`}
-            aria-invalid={error ? true : undefined}
-            disabled={busy}
-            autoFocus
-          />
-          <span className="muted">%</span>
-        </span>
-        <span className="pr-ask-btns">
-          <button type="submit" className="b34 on-surface hov" disabled={busy}>
-            {busy ? 'Сохраняем…' : 'Сохранить'}
-          </button>
-          <button type="button" className="b34 on-surface hov" disabled={busy} onClick={onClose}>
-            Отменить
-          </button>
-        </span>
-      </span>
-      {error ? (
-        <span className="err rf-ask-err" role="alert">
-          {error}
-        </span>
-      ) : null}
-    </form>
-  );
-}
-
-function GiftReferrers({ referrers }: { referrers: Referrer[] }) {
+function GiftReferrers({ referrers, onEdit }: { referrers: Referrer[]; onEdit: ((r: Referrer) => void) | null }) {
   return (
     <div role="table" aria-label="Участники программы">
       <div role="row" className="rf-row rf-rgrow pr-th">
@@ -166,6 +91,7 @@ function GiftReferrers({ referrers }: { referrers: Referrer[] }) {
         <span role="columnheader" className="pr-right">
           На балансе
         </span>
+        <span role="columnheader">Скидка приглашённым</span>
       </div>
       {referrers.map((r) => (
         <div key={r.client_id} role="row" className="rf-row rf-rgrow">
@@ -181,6 +107,7 @@ function GiftReferrers({ referrers }: { referrers: Referrer[] }) {
           <span role="cell" className={r.balance.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
             {money(r.balance)}
           </span>
+          <ConditionsCell r={r} percent={null} name={personName(r.client, r.client_id)} onEdit={onEdit ? () => onEdit(r) : null} />
         </div>
       ))}
     </div>
@@ -203,7 +130,7 @@ function ReferralDesk() {
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [done, setDone] = useState<{ head: string; text: string } | null>(null);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Referrer | null>(null);
   const [adding, setAdding] = useState(false);
 
   if (!data.allowed) {
@@ -260,9 +187,8 @@ function ReferralDesk() {
   const queue = data.queue ?? [];
   const history = data.history ?? [];
   const referrers = data.referrers ?? [];
-  const general = data.summary ? data.summary.levels[0] : null;
   const canPercent = can('money');
-  const canAdd = canPercent && can('clients_read') && !gift && general !== null;
+  const canAdd = canPercent && can('clients_read');
   const showQueue = !gift || queue.length > 0 || (data.summary?.balance.minor ?? 0) > 0;
   const showHistory = !gift || history.length > 0 || data.filter !== 'decided';
 
@@ -297,6 +223,8 @@ function ReferralDesk() {
       {data.full ? (
         <>
           <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} currency={data.summary?.earned.currency ?? null} />
+
+          <InvitedViewCard />
 
           <NoticesCard gift={gift} />
         </>
@@ -507,7 +435,7 @@ function ReferralDesk() {
         {data.referrers !== null && referrers.length === 0 ? (
           <p className="muted pr-pad">Участников пока нет: они появятся, когда клиенты начнут приглашать друзей</p>
         ) : null}
-        {gift && referrers.length ? <GiftReferrers referrers={referrers} /> : null}
+        {gift && referrers.length ? <GiftReferrers referrers={referrers} onEdit={canPercent ? setEditing : null} /> : null}
         {!gift && referrers.length ? (
           <div role="table" aria-label="Участники программы">
             <div role="row" className="rf-row rf-rrow pr-th">
@@ -527,60 +455,33 @@ function ReferralDesk() {
               <span role="columnheader" className="pr-right">
                 На балансе
               </span>
-              <span role="columnheader">Процент</span>
+              <span role="columnheader">Условия</span>
             </div>
             {referrers.map((r) => {
               const percent = percentText(r, data.summary);
               const name = personName(r.client, r.client_id);
               return (
-                <Fragment key={r.client_id}>
-                  <div role="row" className="rf-row rf-rrow">
-                    <span role="cell" className="pr-cell">
-                      <Who id={r.client_id} person={r.client} />
-                    </span>
-                    <span role="cell" className={r.invited ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
-                      {count(r.invited, 'друг', 'друга', 'друзей')}
-                    </span>
-                    <span role="cell" className={r.earned.minor ? 'pr-cell pr-right num rf-strong' : 'pr-cell pr-right num muted'}>
-                      {money(r.earned)}
-                    </span>
-                    <span role="cell" className={r.paid_out.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
-                      {money(r.paid_out)}
-                    </span>
-                    <span role="cell" className={r.transferred?.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
-                      {money(r.transferred ?? { minor: 0, currency: r.balance.currency })}
-                    </span>
-                    <span role="cell" className={r.balance.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
-                      {money(r.balance)}
-                    </span>
-                    <span role="cell" className="pr-cell rf-pct">
-                      <span className="rf-pct-line">
-                        <span className={percent.own ? 'rf-strong' : 'muted'}>
-                          {percent.text}
-                          {percent.own ? '' : ', общий'}
-                        </span>
-                        {canPercent ? (
-                          <button
-                            type="button"
-                            className="rf-copy hov"
-                            aria-expanded={editing === r.client_id}
-                            aria-label={`Изменить процент: ${name}`}
-                            onClick={() => setEditing(editing === r.client_id ? null : r.client_id)}
-                          >
-                            Изменить
-                          </button>
-                        ) : null}
-                      </span>
-                    </span>
-                  </div>
-                  {editing === r.client_id ? (
-                    <div role="row" className="pr-ask-row">
-                      <div role="cell">
-                        <PercentEditor r={r} general={general} onSave={(p) => data.setPercent(r, p)} onClose={() => setEditing(null)} />
-                      </div>
-                    </div>
-                  ) : null}
-                </Fragment>
+                <div key={r.client_id} role="row" className="rf-row rf-rrow">
+                  <span role="cell" className="pr-cell">
+                    <Who id={r.client_id} person={r.client} />
+                  </span>
+                  <span role="cell" className={r.invited ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+                    {count(r.invited, 'друг', 'друга', 'друзей')}
+                  </span>
+                  <span role="cell" className={r.earned.minor ? 'pr-cell pr-right num rf-strong' : 'pr-cell pr-right num muted'}>
+                    {money(r.earned)}
+                  </span>
+                  <span role="cell" className={r.paid_out.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+                    {money(r.paid_out)}
+                  </span>
+                  <span role="cell" className={r.transferred?.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+                    {money(r.transferred ?? { minor: 0, currency: r.balance.currency })}
+                  </span>
+                  <span role="cell" className={r.balance.minor ? 'pr-cell pr-right num' : 'pr-cell pr-right num muted'}>
+                    {money(r.balance)}
+                  </span>
+                  <ConditionsCell r={r} percent={percent} name={name} onEdit={canPercent ? () => setEditing(r) : null} />
+                </div>
               );
             })}
           </div>
@@ -593,13 +494,22 @@ function ReferralDesk() {
           </div>
         ) : null}
       </section>
-      {adding && general !== null ? (
-        <PercentDialog
-          general={general}
+      {adding ? (
+        <ConditionsDialog
           onClose={() => setAdding(false)}
-          onSaved={(id, percent, referrer) => {
-            data.applyPercent(id, percent, referrer);
+          onSaved={(id, saved) => {
+            data.applyConditions(id, saved);
             setAdding(false);
+          }}
+        />
+      ) : null}
+      {editing ? (
+        <ConditionsDialog
+          client={{ id: editing.client_id, person: editing.client }}
+          onClose={() => setEditing(null)}
+          onSaved={(id, saved) => {
+            data.applyConditions(id, saved);
+            setEditing(null);
           }}
         />
       ) : null}

@@ -1,6 +1,10 @@
+mod standard;
+
+pub use standard::{StandardOption, standard_facts};
+
 use crate::Actor;
 use crate::bot_content::{DOCUMENTS_KEY, Document, with_ids};
-use crate::bot_layout::link_button;
+use crate::bot_layout::{Install, link_button};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
@@ -180,6 +184,7 @@ pub fn enabled_modules(services: &Services) -> BTreeSet<ModuleId> {
 pub fn base_facts(services: &Services, locale: Locale) -> Facts {
     let documents = documents_of(services, locale);
     Facts {
+        standard: None,
         subscribed: None,
         active: None,
         trial: None,
@@ -191,7 +196,7 @@ pub fn base_facts(services: &Services, locale: Locale) -> Facts {
     }
 }
 
-pub fn context(services: &Services) -> Context {
+fn context(services: &Services, install: &Install) -> Context {
     let content = services.bot_content();
     Context {
         documents: documents_of(services, Locale::Ru),
@@ -201,6 +206,7 @@ pub fn context(services: &Services) -> Context {
         tickets: services.settings().support_tickets(),
         modules: enabled_modules(services),
         taken_commands: TAKEN_COMMANDS.iter().map(|c| c.to_string()).collect(),
+        standard_off: standard::off(install),
     }
 }
 
@@ -338,6 +344,7 @@ pub struct Environment {
     pub variables: Vec<Variable>,
     pub variants: Vec<VariantOption>,
     pub command: &'static str,
+    pub standard: Vec<StandardOption>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -583,7 +590,7 @@ impl<'a> BotScreensOps<'a> {
         }
     }
 
-    fn environment(&self) -> Environment {
+    fn environment(&self, install: &Install) -> Environment {
         let services = self.services;
         let content = services.bot_content();
         let modules = services.modules();
@@ -625,6 +632,7 @@ impl<'a> BotScreensOps<'a> {
                 })
                 .collect(),
             command: SUPPORT_COMMAND,
+            standard: standard::options(services, install),
         }
     }
 
@@ -640,7 +648,8 @@ impl<'a> BotScreensOps<'a> {
             .unwrap_or(false);
         drop(conn);
         let schema = stored.draft_schema();
-        let (_, problems) = screens::prepare(&schema, &context(self.services));
+        let install = Install::load(self.services).await;
+        let (_, problems) = screens::prepare(&schema, &context(self.services, &install));
         let changed = match &stored.live {
             Some(live) => live.schema != schema,
             None => !schema.screens.is_empty(),
@@ -674,7 +683,7 @@ impl<'a> BotScreensOps<'a> {
                 .collect(),
             next_number: stored.known_top() + 1,
             problems,
-            environment: self.environment(),
+            environment: self.environment(&install),
         })
     }
 
@@ -775,6 +784,7 @@ impl<'a> BotScreensOps<'a> {
         admin: AdminId,
     ) -> ServiceResult<ScreensView> {
         let (bot_id, _) = self.known(Some(bot_id)).await?;
+        let install = Install::load(self.services).await;
         let (mut tx, stored) = self.locked(bot_id).await?;
         let version = stored.draft.as_ref().map_or(0, |d| d.version);
         let rev = stored.live.as_ref().map_or(0, |l| l.rev);
@@ -786,7 +796,8 @@ impl<'a> BotScreensOps<'a> {
         let Some(draft) = stored.draft.clone() else {
             return Err(invalid("Сначала сохраните черновик"));
         };
-        let (cleaned, problems) = screens::prepare(&draft.schema, &context(self.services));
+        let (cleaned, problems) =
+            screens::prepare(&draft.schema, &context(self.services, &install));
         let errors: Vec<&Problem> = problems.iter().filter(|p| p.blocking).collect();
         if let Some(first) = errors.first() {
             let more = if errors.len() > 1 {
@@ -978,7 +989,9 @@ impl<'a> BotScreensOps<'a> {
     ) -> ServiceResult<PreviewView> {
         self.known(Some(bot_id)).await?;
         screens::check_draft(&request.schema).map_err(|p| invalid(p.message))?;
-        let (schema, problems) = screens::prepare(&request.schema, &context(self.services));
+        let install = Install::load(self.services).await;
+        let (schema, problems) =
+            screens::prepare(&request.schema, &context(self.services, &install));
         let locale = self.services.locale_of(request.locale);
         let base = base_facts(self.services, locale);
         let trial = {
@@ -987,7 +1000,14 @@ impl<'a> BotScreensOps<'a> {
                 .variant
                 .trial(&settings.trial, settings.multi_subscriptions)
         };
-        let (facts, mut values) = request.variant.facts(&base, trial);
+        let (mut facts, mut values) = request.variant.facts(&base, trial);
+        facts.standard = Some(standard::preview(
+            self.services,
+            locale,
+            &install,
+            request.variant,
+            &facts,
+        ));
         values.unavailable = self
             .services
             .bot_content_in(locale)

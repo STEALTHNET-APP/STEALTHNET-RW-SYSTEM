@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = join(root, 'src');
-const areas = ['cabinet', 'mini', 'site', 'pay', 'verify', 'open', 'buy', 'lib'].map((dir) => join(src, dir));
+const areas = ['cabinet', 'mini', 'site', 'pay', 'verify', 'open', 'buy', 'highlights', 'lib'].map((dir) => join(src, dir));
 const dictDir = join(src, 'lib', 'i18n');
 const strict = !process.argv.includes('--report');
 const showLoose = process.argv.includes('--loose');

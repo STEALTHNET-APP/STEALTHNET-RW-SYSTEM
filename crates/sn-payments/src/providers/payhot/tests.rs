@@ -273,7 +273,7 @@ fn способы_оплаты_payhot_зависят_от_валюты() {
     };
     assert_eq!(
         codes(Currency::Rub),
-        ["sbp", "card", "crypto", "applepay", "googlepay"]
+        ["sbp", "card", "crypto", "applepay", "googlepay", "sberpay"]
     );
     assert_eq!(codes(Currency::Usd), ["card", "applepay", "googlepay"]);
     assert_eq!(provider.currencies(), [Currency::Rub, Currency::Usd]);
@@ -295,7 +295,7 @@ fn способы_оплаты_payhot_зависят_от_валюты() {
         assert!(crate::english::text(label.hint).is_some(), "{}", label.hint);
         for method in provider.methods(currency) {
             assert!(
-                crate::english::text(method.title).is_some() || method.title.ends_with(" Pay"),
+                crate::english::text(method.title).is_some() || method.title.ends_with("Pay"),
                 "{}",
                 method.title
             );
@@ -397,7 +397,8 @@ async fn способ_не_из_списка_отклоняется_без_за�
         .mount(&server)
         .await;
     for (amount, choice) in [
-        (rub(150_000), "sberpay"),
+        (rub(150_000), "erip"),
+        (usd(1_500), "sberpay"),
         (usd(1_500), "sbp"),
         (usd(1_500), "crypto"),
     ] {
@@ -1196,4 +1197,159 @@ async fn проверка_напоминает_про_секрет_часы_и_�
     assert!(all.contains("Адрес панели не задан"), "{all}");
     assert!(all.contains("31 мин"), "{all}");
     assert!(!all.contains("signing-secret-without-prefix"), "{all}");
+}
+
+const PHONE: &str = "+79991234567";
+
+async fn by_phone(
+    server: &MockServer,
+    config: &ProviderConfig,
+    choice: &str,
+    phone: Option<&str>,
+) -> PaymentResult<Invoice> {
+    let mut request = invoice(rub(150_000), None);
+    request.method = Some(choice.into());
+    request.payer_phone = phone.and_then(PayerPhone::parse);
+    PayHot::with_api_base(server.uri())
+        .create_invoice(config, &request)
+        .await
+}
+
+#[tokio::test]
+async fn sberpay_передаёт_номер_и_подтверждение_через_банк() {
+    for (config, target, url, sandboxed) in [
+        (settings(), "/api/v2/payments", CHECKOUT, false),
+        (
+            sandbox(),
+            "/api/v2/sandbox/payments",
+            SANDBOX_CHECKOUT,
+            true,
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(target))
+            .and(body_json(json!({
+                "merchant_order_reference": order(),
+                "amount_minor": "150000",
+                "currency": "RUB",
+                "payment_method": "sberpay",
+                "customer": {
+                    "id": CLIENT.to_string(),
+                    "phone": PHONE,
+                    "sberpay": {"front_type": "back2app"}
+                },
+                "success_return_url": RETURN,
+                "failure_return_url": RETURN
+            })))
+            .respond_with(created(&order(), "150000", "RUB", "sberpay", url))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let invoice = by_phone(&server, &config, "sberpay", Some("8 999 123-45-67"))
+            .await
+            .unwrap();
+        assert_eq!(invoice.pay_url, url);
+        assert_eq!(
+            invoice.payload,
+            json!({"payment_id": PAY, "method": "sberpay", "sandbox": sandboxed})
+        );
+    }
+}
+
+#[tokio::test]
+async fn sberpay_без_номера_не_доходит_до_payhot() {
+    let server = MockServer::start().await;
+    let err = by_phone(&server, &settings(), "sberpay", None)
+        .await
+        .unwrap_err();
+    assert_eq!(err, PaymentError::PhoneRequired);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn другие_способы_номер_не_получают() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(created(&order(), "150000", "RUB", "sbp", CHECKOUT))
+        .mount(&server)
+        .await;
+    by_phone(&server, &settings(), "sbp", Some(PHONE))
+        .await
+        .unwrap();
+    let sent = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(body["customer"], json!({"id": CLIENT.to_string()}));
+}
+
+#[test]
+fn номер_нужен_только_sberpay_и_он_не_первый_в_списке() {
+    let payhot = PayHot::new();
+    let codes = |currency| -> Vec<&str> {
+        payhot
+            .methods(currency)
+            .iter()
+            .map(|method| method.code)
+            .collect()
+    };
+    assert_eq!(
+        codes(Currency::Rub),
+        ["sbp", "card", "crypto", "applepay", "googlepay", "sberpay"]
+    );
+    assert!(!codes(Currency::Usd).contains(&"sberpay"));
+    assert!(payhot.needs_phone(Some("sberpay")));
+    for method in [None, Some("sbp"), Some("card"), Some("crypto")] {
+        assert!(!payhot.needs_phone(method), "{method:?}");
+    }
+}
+
+#[tokio::test]
+async fn отказ_payhot_не_уносит_номер_в_журнал() {
+    for (code, message, shown) in [
+        (
+            "customer_phone_invalid",
+            format!("Phone {PHONE} is not valid"),
+            "PayHot отклонил номер телефона клиента (customer_phone_invalid)",
+        ),
+        (
+            "invalid_79991234567",
+            "Phone 8 (999) 123-45-67 is not valid".to_string(),
+            "PayHot отклонил номер телефона клиента",
+        ),
+        (
+            "payment_method_unavailable",
+            "SberPay is off".to_string(),
+            "SberPay is off (request_id req-1)",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(422).set_body_json(json!({"error": {
+                "code": code, "message": message, "details": {}, "request_id": "req-1"
+            }})))
+            .mount(&server)
+            .await;
+        let err = by_phone(&server, &settings(), "sberpay", Some(PHONE))
+            .await
+            .unwrap_err();
+        assert_eq!(err, PaymentError::Rejected(shown.into()));
+        assert!(!err.invoice_failure().contains("999"));
+    }
+}
+
+#[tokio::test]
+async fn оплата_sberpay_засчитывается_по_сумме_а_номер_из_уведомления_не_берётся() {
+    let mut paid = data("succeeded", "sberpay", "150000", Some("150000"), "RUB");
+    paid["payer"] = json!({"phone": PHONE, "full_name": "Иван Петров"});
+    let outcome = delivered("payment.succeeded", paid).await;
+    assert_eq!(outcome.status, ProviderStatus::Paid);
+    assert_eq!(outcome.amount, Some(rub(150_000)));
+    let debug = format!("{outcome:?}");
+    assert!(!debug.contains("999") && !debug.contains("Иван"), "{debug}");
+
+    let short = data("succeeded", "sberpay", "150000", Some("100"), "RUB");
+    assert_eq!(
+        delivered("payment.succeeded", short).await.status,
+        ProviderStatus::Underpaid { received: rub(100) }
+    );
 }

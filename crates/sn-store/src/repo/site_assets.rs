@@ -9,6 +9,13 @@ pub struct SiteAsset {
     pub sha256: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteAssetInfo {
+    pub name: String,
+    pub content_type: String,
+    pub size: i64,
+}
+
 pub struct SiteAssetsRepo<'c> {
     conn: &'c mut PgConnection,
 }
@@ -77,6 +84,24 @@ impl<'c> SiteAssetsRepo<'c> {
                 .fetch_all(&mut *self.conn)
                 .await?,
         )
+    }
+
+    pub async fn described(&mut self, names: &[String]) -> StoreResult<Vec<SiteAssetInfo>> {
+        let rows: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT name, content_type, octet_length(bytes)::bigint FROM site_assets \
+             WHERE name = ANY($1)",
+        )
+        .bind(names)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, content_type, size)| SiteAssetInfo {
+                name,
+                content_type,
+                size,
+            })
+            .collect())
     }
 
     pub async fn count_prefix(&mut self, prefix: &str) -> StoreResult<i64> {

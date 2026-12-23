@@ -1,5 +1,5 @@
 use super::{PayoutMethod, PayoutTarget, payout_title};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use serde::Serialize;
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::ledger::Wallet;
@@ -219,6 +219,7 @@ pub struct Referrer {
     pub client: Option<ClientPerson>,
     pub code: Option<String>,
     pub personal_percent: Option<u8>,
+    pub friend: Option<super::FriendView>,
     pub invited: u32,
     pub earned: Money,
     pub paid_out: Money,
@@ -232,6 +233,10 @@ struct ReferrerRow {
     client_id: i64,
     code: Option<String>,
     percent: Option<i32>,
+    friend_percent: Option<i16>,
+    friend_payments: Option<i32>,
+    friend_days: Option<i32>,
+    friend_until: Option<DateTime<Utc>>,
     invited: i64,
     earned: i64,
     paid_out: i64,
@@ -960,30 +965,36 @@ pub async fn referrers(
     db: &mut impl Db,
     currency: Currency,
     by_gifts: bool,
+    offset: FixedOffset,
     page: PageRequest,
 ) -> StoreResult<Page<Referrer>> {
-    referrers_where(db, currency, by_gifts, None, page).await
+    referrers_where(db, currency, by_gifts, offset, None, page).await
 }
 
 pub async fn referrer(
     db: &mut impl Db,
     client_id: ClientId,
     currency: Currency,
+    offset: FixedOffset,
 ) -> StoreResult<Option<Referrer>> {
     let page = PageRequest::new(Some(1), None);
-    Ok(referrers_where(db, currency, false, Some(client_id), page)
-        .await?
-        .items
-        .pop())
+    Ok(
+        referrers_where(db, currency, false, offset, Some(client_id), page)
+            .await?
+            .items
+            .pop(),
+    )
 }
 
 async fn referrers_where(
     db: &mut impl Db,
     currency: Currency,
     by_gifts: bool,
+    zone: FixedOffset,
     only: Option<ClientId>,
     page: PageRequest,
 ) -> StoreResult<Page<Referrer>> {
+    let now = Utc::now();
     let offset = page.after.unwrap_or(0).max(0);
     let found: Vec<ReferrerRow> = sqlx::query_as(
         "WITH ids AS ( \
@@ -991,7 +1002,7 @@ async fn referrers_where(
              UNION SELECT referrer_id FROM referral_credits \
              UNION SELECT referrer_id FROM legacy_referral_credits \
              UNION SELECT client_id FROM referral_transfers \
-             UNION SELECT client_id FROM referral_codes WHERE percent IS NOT NULL), \
+             UNION SELECT client_id FROM referral_codes WHERE percent IS NOT NULL OR friend_percent IS NOT NULL), \
          inv AS (SELECT referrer_id AS client_id, count(*) AS invited FROM referral_links GROUP BY referrer_id), \
          earn AS (SELECT client_id, sum(earned)::bigint AS earned FROM ( \
              SELECT referrer_id AS client_id, amount_minor - reversed_minor AS earned FROM referral_credits \
@@ -1004,7 +1015,8 @@ async fn referrers_where(
              WHERE currency = $1 GROUP BY client_id), \
          given AS (SELECT referrer_id AS client_id, count(*) AS gifts FROM referral_rewards \
              WHERE status = 'issued' AND NOT for_friend GROUP BY referrer_id) \
-         SELECT ids.client_id, rc.code, rc.percent, COALESCE(inv.invited, 0) AS invited, \
+         SELECT ids.client_id, rc.code, rc.percent, rc.friend_percent, rc.friend_payments, rc.friend_days, \
+             rc.friend_until, COALESCE(inv.invited, 0) AS invited, \
              COALESCE(earn.earned, 0)::bigint AS earned, COALESCE(paid.paid_out, 0)::bigint AS paid_out, \
              COALESCE(moved.transferred, 0)::bigint AS transferred, \
              COALESCE(b.amount_minor, 0) AS balance, COALESCE(given.gifts, 0) AS gifts \
@@ -1036,6 +1048,13 @@ async fn referrers_where(
             client: None,
             code: row.code,
             personal_percent: row.percent.and_then(|p| u8::try_from(p).ok()),
+            friend: super::FriendDiscount::from_row((
+                row.friend_percent,
+                row.friend_payments,
+                row.friend_days,
+                row.friend_until,
+            ))
+            .map(|terms| terms.view(zone, now)),
             invited: count(row.invited),
             earned: Money::new(row.earned, currency),
             paid_out: Money::new(row.paid_out, currency),

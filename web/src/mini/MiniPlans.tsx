@@ -7,7 +7,7 @@ import { clientMoney, paymentHint } from '../cabinet/clientMoney';
 import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, startOffers, stepKey } from '../cabinet/buyAsk';
 import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
-import { fullCategory, fullNote, NEWEST, newTargetNote, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, type PayTarget } from '../cabinet/subs';
+import { fullCategory, fullNote, NEWEST, newTargetNote, ownName, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, withAsked, type PayTarget } from '../cabinet/subs';
 import { freshPlans, plansFor, ruledFlat, ruledTargets } from '../cabinet/renewPlans';
 import { useWayBack } from '../cabinet/useWayBack';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
@@ -20,6 +20,7 @@ import { payTaken, stageOf } from '../lib/payWatch';
 import { promoCut, promoOf, promoQuoteNote, promoTitle } from '../lib/promo';
 import { leftoverText, momentText, movedText, pausedUntil } from '../lib/renewalRules';
 import { categoryOffers, categoryPick, deviceChoice, devicesNow, firstPick, flatFirst, flatPlans, flatTerm, forSale, offerById, offerCategories, offeredDevices, ownOf, plansNote, renewsCurrent, SHORT_PERIOD_DAYS, tariffPick, targetPick, termNote, type OfferPick } from '../lib/offers';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote, TgSpan } from '../lib/TgText';
 import { usePlainPay } from '../lib/themeStyles';
@@ -51,6 +52,7 @@ export function MiniPlans() {
   const { me, site, subs, view: shown, choose, payments, followPayment } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
@@ -70,12 +72,13 @@ export function MiniPlans() {
   const base = offerById(common, tariffId);
   const full = useMemo(() => (rule ? null : fullCategory(subs, multi, base?.category)), [rule, subs, multi, base]);
   const each = site.trial?.each === true;
+  const asked = (asking ? askedSub(location.search) : null) ?? shown?.subscription.id ?? null;
   const targets = useMemo(
-    () => (rule ? ruledTargets(subs, common, rule, each, answer) : answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer)),
-    [rule, common, subs, multi, full, each, answer],
+    () => withAsked(rule ? ruledTargets(subs, common, rule, each, answer) : answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer), subs, answer === null ? asked : null),
+    [rule, common, subs, multi, full, each, answer, asked],
   );
   const taken = answer !== null && picked !== null && !targets.includes(picked) ? null : picked;
-  const wanted = taken ?? answer ?? (asking ? askedSub(location.search) : null) ?? shown?.subscription.id ?? null;
+  const wanted = taken ?? answer ?? asked;
   const target = full ? (wanted !== null && targets.includes(wanted) ? wanted : (targets[0] ?? 'new')) : resolveTarget(targets, subs, multi, wanted);
   const view = targetView(subs, target, multi);
   const plain = useMemo(() => plansFor(common, rule, target, subs), [common, rule, target, subs]);
@@ -325,7 +328,7 @@ export function MiniPlans() {
   const switching = sameCategory === true && !fromTrial && !!current && !!offer && current.tariff.id !== offer.tariff.id;
   const change = !!view && !!offer && (fromTrial || (sameCategory === null ? quote?.kind === 'change' : !sameCategory));
   const transition = change && !fromTrial;
-  const currentName = view && subs.length > 1 ? subName(view, subs, site) : (current?.tariff.name ?? view?.tariff?.name ?? null);
+  const currentName = view && (subs.length > 1 || ownName(view)) ? subName(view, subs, site) : (current?.tariff.name ?? view?.tariff?.name ?? null);
   const limitBytes = offer ? periodLimit(offer, periodOffer) : 0;
   const extraMonthly: Money | null = extra && catalog ? { minor: catalog.currency === 'RUB' ? (extra.monthly.rub ?? 0) : (extra.monthly.usd ?? 0), currency: catalog.currency } : null;
   const limitNote = answer !== null && answer === target ? null : fullNote(full, offer?.category);
@@ -382,7 +385,8 @@ export function MiniPlans() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const phone = payer.take(chosen);
+    if (email === false || phone === false) {
       return;
     }
     setBusy(true);
@@ -397,6 +401,7 @@ export function MiniPlans() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          phone: phone ?? undefined,
           no_receipt: receipt.declined(chosen) || undefined,
           cart: { tariff_id: offer.tariff.id, period_id: periodOffer.period_id, extra_devices: Math.max(0, devices - free), subscription_id: subscriptionId, promo_code: promo },
           provider: chosen.provider,
@@ -421,7 +426,7 @@ export function MiniPlans() {
         setNote(t('Оплата открылась в новом окне. Когда она пройдёт, подписка обновится сама.'));
       }
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -563,6 +568,7 @@ export function MiniPlans() {
           </div>
         ) : null}
         {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
+        {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
         {problem && catalog ? <p className="mn-error">{problem}</p> : null}
         {status ? (
           <p role="status" className="mn-note">

@@ -101,6 +101,36 @@ export function friendBonusText(bonus: FriendBonus): string {
     : t('Другу тоже бонус: {percent}% на баланс с каждой из первых {count} оплат.', { percent: bonus.percent, count: bonus.payments });
 }
 
+export type FriendDiscount = { percent: number; payments: number | null; days: number | null; until: string | null };
+export type Invitation = { percent: number; left: number | null; until: string | null };
+
+export function friendDiscountText(discount: FriendDiscount): string {
+  const values = { percent: discount.percent, count: discount.payments ?? 0 };
+  const main =
+    discount.payments === null
+      ? t('Друг получит скидку {percent}% на все оплаты подписки', values)
+      : discount.payments === 1
+        ? t('Друг получит скидку {percent}% на первую оплату подписки', values)
+        : discount.payments < 5
+          ? t('Друг получит скидку {percent}% на первые {count} оплаты подписки', values)
+          : t('Друг получит скидку {percent}% на первые {count} оплат подписки', values);
+  const term = discount.days !== null ? t('{days} с регистрации', { days: days(discount.days) }) : discount.until;
+  return `${term ? `${main}, ${term}` : main}.`;
+}
+
+export function invitationText(offer: Invitation): string {
+  const main =
+    offer.left === null
+      ? t('Скидка {percent}% на все оплаты подписки', { percent: offer.percent })
+      : t('Скидка {percent}% ещё на {payments} подписки', { percent: offer.percent, payments: count(offer.left, 'оплату', 'оплаты', 'оплат') });
+  return `${offer.until ? `${main}, ${offer.until}` : main}. ${t('Уже учтена в ценах.')}`;
+}
+
+export function friendGets(referral: { friend?: FriendBonus | null; friend_discount?: FriendDiscount | null }): string | null {
+  const parts = [referral.friend_discount ? friendDiscountText(referral.friend_discount) : null, referral.friend ? friendBonusText(referral.friend) : null].filter(Boolean);
+  return parts.length ? parts.join(' ') : null;
+}
+
 export function welcomeText(bonus: WelcomeBonus): string {
   if (bonus.kind === 'days') {
     return t('Вас пригласил друг. После первой покупки подписки добавим к ней {days}.', { days: days(bonus.days) });

@@ -1,0 +1,54 @@
+.rf-view-card {
+  display: grid;
+  gap: 10px;
+  padding: 4px 20px 18px;
+}
+
+.hp-card.rf-view-card {
+  padding: 14px 16px;
+}
+
+.rf-views {
+  display: grid;
+  gap: 14px;
+  max-width: 760px;
+}
+
+.rf-views label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.rf-views input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.rf-views label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rf-views .cap {
+  font-weight: 400;
+}
+
+.rf-view-title {
+  font-weight: 600;
+}
+
+.rf-view-note {
+  max-width: 760px;
+  margin: 0;
+  line-height: 1.45;
+}
+
+.rf-view-note.warn {
+  color: var(--warn);
+}

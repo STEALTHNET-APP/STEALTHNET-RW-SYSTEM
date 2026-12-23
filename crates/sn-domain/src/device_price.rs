@@ -86,6 +86,9 @@ mod tests {
             ended_at: None,
             device_limit: None,
             device_price: price,
+            client_name: None,
+            archived_at: None,
+            deleted_by_client_at: None,
         }
     }
 

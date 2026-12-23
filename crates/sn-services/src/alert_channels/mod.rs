@@ -1028,6 +1028,7 @@ pub struct Tap {
     linked: bool,
     wants: BTreeMap<AlertKind, Vec<(i64, Option<Quiet>)>>,
     widened: BTreeSet<AlertKind>,
+    groups: BTreeSet<i64>,
 }
 
 impl Tap {
@@ -1039,7 +1040,11 @@ impl Tap {
         let routes = store::routes(&mut conn).await?;
         drop(conn);
         let mut wants: BTreeMap<AlertKind, Vec<(i64, Option<Quiet>)>> = BTreeMap::new();
+        let mut groups = BTreeSet::new();
         for route in routes {
+            if ChannelType::parse(&route.kind) == Some(ChannelType::Telegram) {
+                groups.insert(route.id);
+            }
             let quiet = Quiet::of(route.quiet_from, route.quiet_to);
             for kind in route.kinds.iter().filter_map(|k| AlertKind::parse(k)) {
                 wants.entry(kind).or_default().push((route.id, quiet));
@@ -1055,6 +1060,7 @@ impl Tap {
             linked,
             wants,
             widened,
+            groups,
         })
     }
 
@@ -1112,8 +1118,15 @@ impl Tap {
         }
         let now = services.now();
         let offset = services.settings().remna_offset();
+        let public: Vec<Option<String>> = alerts
+            .iter()
+            .map(|alert| {
+                (alert.kind == AlertKind::Withdrawals)
+                    .then(|| crate::alerts::payout::without_details(&alert.html))
+            })
+            .collect();
         let mut rows = Vec::new();
-        for alert in &alerts {
+        for (alert, public) in alerts.iter().zip(&public) {
             let Some(targets) = self.wants.get(&alert.kind) else {
                 continue;
             };
@@ -1122,7 +1135,10 @@ impl Tap {
                 rows.push(store::NewItem {
                     channel_id: *channel_id,
                     kind: alert.kind.as_str(),
-                    html: &alert.html,
+                    html: public
+                        .as_deref()
+                        .filter(|_| !self.groups.contains(channel_id))
+                        .unwrap_or(&alert.html),
                     path: &alert.path,
                     held: hold.is_some(),
                     next_at: hold.map_or(now, |q| q.ends_after(now, offset)),

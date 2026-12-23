@@ -12,7 +12,9 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_modules::catalog::referral::rewards::{self, Reward, RewardCounts};
-use sn_modules::catalog::referral::{self, Model, PersonalPercent, terms};
+use sn_modules::catalog::referral::{
+    self, FriendView, Model, PersonalPercent, friend_discount, terms,
+};
 use sn_modules::catalog::start_param;
 use sn_store::{
     ClientFilter, ClientPerson, Db, InvitedClient, LockSpace, ReferralLink, StoreError,
@@ -126,6 +128,8 @@ pub struct ReferralSection {
     pub gifts: Option<ReferralGifts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percent: Option<PersonalPercent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friend: Option<FriendView>,
     pub invited: Page<Invited>,
 }
 
@@ -246,6 +250,15 @@ fn someone(id: ClientId) -> ClientPerson {
     }
 }
 
+pub(crate) async fn finish_joining(services: &Services, client: ClientId) {
+    if !services.modules().is_enabled(ModuleId::Referral) {
+        return;
+    }
+    if let Err(err) = friend_discount::finish_joining(&services.module_context(), client).await {
+        tracing::warn!(client = %client, error = %err, "скидка по приглашению не проверена перед показом цен");
+    }
+}
+
 pub struct ReferralLinkOps<'a> {
     services: &'a Services,
 }
@@ -289,6 +302,15 @@ impl<'a> ReferralLinkOps<'a> {
         } else {
             None
         };
+        let friend = if sees.money && module_enabled {
+            friend_discount::friend_discount(&mut conn, client)
+                .await?
+                .map(|terms| {
+                    terms.view(self.services.settings().remna_offset(), self.services.now())
+                })
+        } else {
+            None
+        };
         let wallet = if sees.money || sees.wallet {
             let balance = conn
                 .ledger()
@@ -328,6 +350,7 @@ impl<'a> ReferralLinkOps<'a> {
             wallet: wallet.filter(|_| sees.wallet),
             gifts,
             percent,
+            friend,
             invited,
         })
     }
@@ -455,6 +478,12 @@ impl<'a> ReferralLinkOps<'a> {
         tx.referrals()
             .set(client, referrer, admin_of(actor))
             .await?;
+        let partner = self
+            .services
+            .modules()
+            .is_enabled(ModuleId::Referral)
+            .then_some(referrer);
+        friend_discount::reassigned(&mut tx, client, partner, admin_of(actor)).await?;
         let mut ids = vec![client, referrer];
         ids.extend(previous);
         let people = tx.clients().people(&ids).await?;
@@ -498,6 +527,7 @@ impl<'a> ReferralLinkOps<'a> {
             ));
         }
         tx.referrals().remove(client).await?;
+        friend_discount::reassigned(&mut tx, client, None, admin_of(actor)).await?;
         let people = tx.clients().people(&[client, previous]).await?;
         tx.audit()
             .record(&actor.audit(

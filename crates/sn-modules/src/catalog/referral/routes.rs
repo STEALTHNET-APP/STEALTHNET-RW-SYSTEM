@@ -1,3 +1,5 @@
+use super::friend_discount::{self, Applied, FriendView, TermsChange};
+use super::invited;
 use super::rewards::{self, AdminReward, Reward, RewardCounts, RewardFilter};
 use super::store::{self, AdminWithdrawal, Referrer, Totals, Withdrawal, WithdrawalFilter};
 use super::terms::{self, Model, Terms, TermsDraft};
@@ -6,12 +8,13 @@ use super::{
     TransferDone, TransferRequest, WithdrawalRequest,
 };
 use crate::catalog::web::{Admin, Customer, WebError};
-use crate::catalog::{antibot, installation_currency, module_config};
+use crate::catalog::{antibot, db_now, installation_currency, module_config};
 use crate::context::ModuleContext;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::Permission;
 use sn_domain::bot_content::{
@@ -25,8 +28,11 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::settings::keys;
-use sn_store::Db;
+use sn_store::{Db, StoreError};
 use std::collections::BTreeSet;
+
+const REWARD_TEXT: &str = "notify.referral_reward";
+const REWARD_WAITING_TEXT: &str = "notify.referral_reward_waiting";
 
 impl From<ReferralError> for WebError {
     fn from(err: ReferralError) -> Self {
@@ -50,10 +56,12 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/withdrawals/{id}/decision", post(decide))
         .route("/clients/{client_id}", get(client_stats))
         .route("/clients/{client_id}/percent", put(set_percent))
+        .route("/clients/{client_id}/terms", put(set_terms))
         .route("/model", get(model).put(save_model))
         .route("/notices", get(notices))
         .route("/rewards", get(list_rewards))
         .route("/rewards/{id}/retry", post(retry_reward))
+        .merge(invited::admin())
         .with_state(ctx)
 }
 
@@ -63,6 +71,7 @@ pub fn client(ctx: ModuleContext) -> Router {
         .route("/withdrawals", post(request_withdrawal))
         .route("/withdrawals/{id}/cancel", post(cancel))
         .route("/transfers", post(transfer))
+        .merge(invited::client())
         .with_state(ctx)
 }
 
@@ -206,19 +215,16 @@ struct Notices {
     common: Notice,
 }
 
-async fn notices(
-    State(ctx): State<ModuleContext>,
-    admin: Admin,
-) -> Result<Json<Notices>, WebError> {
-    admin.require(Permission::Money)?;
-    let mut conn = ctx.store.conn().await?;
-    let config: ContentConfig = conn
+async fn contents(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+) -> Result<(Content, Option<Content>), StoreError> {
+    let config: ContentConfig = db
         .settings()
         .get(keys::BOT_CONTENT)
         .await?
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    let joined_on = super::joined_notice(&module_config(&mut conn, ModuleId::Referral).await?);
     let russian = Content::new(config);
     let english = ctx
         .core
@@ -226,6 +232,52 @@ async fn notices(
         .languages
         .english
         .then(|| russian.clone().in_locale(Locale::En));
+    Ok((russian, english))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Reveal {
+    pub(super) title: &'static str,
+    pub(super) on: bool,
+}
+
+pub(super) async fn reveals(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+) -> Result<Vec<Reveal>, StoreError> {
+    let (russian, english) = contents(ctx, db).await?;
+    let joined_on = super::joined_notice(&module_config(db, ModuleId::Referral).await?);
+    let named = |key: &str| {
+        [Some(&russian), english.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|content| content.template(key).contains("{referral}"))
+    };
+    Ok([
+        REFERRAL_JOINED,
+        REFERRAL_LEVEL1,
+        REFERRAL_LEVEL2,
+        REFERRAL_CREDIT,
+        REWARD_TEXT,
+        REWARD_WAITING_TEXT,
+    ]
+    .into_iter()
+    .filter(|key| named(key))
+    .map(|key| Reveal {
+        title: entry(key).map(|e| e.label).unwrap_or_default(),
+        on: key != REFERRAL_JOINED || joined_on,
+    })
+    .collect())
+}
+
+async fn notices(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<Notices>, WebError> {
+    admin.require(Permission::Money)?;
+    let mut conn = ctx.store.conn().await?;
+    let (russian, english) = contents(&ctx, &mut conn).await?;
+    let joined_on = super::joined_notice(&module_config(&mut conn, ModuleId::Referral).await?);
     let notice = |key: &'static str| Notice {
         key,
         title: entry(key).map(|e| e.label).unwrap_or_default(),
@@ -310,6 +362,7 @@ async fn referrers(
             &mut conn,
             currency,
             by_gifts,
+            ctx.core.core_settings().remna_offset(),
             PageRequest::new(query.limit, query.after),
         )
         .await?,
@@ -355,6 +408,10 @@ async fn decide(
 struct ClientStats {
     code: Option<String>,
     personal_percent: Option<u8>,
+    general_percent: Option<u8>,
+    friend: Option<FriendView>,
+    offset_minutes: i32,
+    now: DateTime<Utc>,
     referrer_id: Option<ClientId>,
     invited: u32,
     earned: Money,
@@ -371,9 +428,19 @@ async fn client_stats(
     let mut conn = ctx.store.conn().await?;
     conn.clients().get(client_id).await?;
     let currency = installation_currency(&mut conn).await?;
+    let now = db_now(&mut conn).await?;
+    let offset = ctx.core.core_settings().remna_offset();
     Ok(Json(ClientStats {
         code: store::code_of(&mut conn, client_id).await?,
         personal_percent: store::personal_percent(&mut conn, client_id).await?,
+        general_percent: super::percent_of(&mut conn, client_id)
+            .await?
+            .map(|percent| percent.general),
+        friend: friend_discount::friend_discount(&mut conn, client_id)
+            .await?
+            .map(|terms| terms.view(offset, now)),
+        offset_minutes: offset.local_minus_utc() / 60,
+        now,
         referrer_id: store::referrer_of(&mut conn, client_id).await?,
         invited: store::invited_count(&mut conn, client_id).await?,
         earned: store::earned(&mut conn, client_id, currency).await?,
@@ -414,6 +481,34 @@ async fn set_percent(
         personal_percent: body.percent,
         referrer,
     }))
+}
+
+#[derive(Serialize)]
+struct TermsSaved {
+    referrer: Option<Referrer>,
+    applied: Applied,
+}
+
+async fn set_terms(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+    Path(client_id): Path<ClientId>,
+    Json(body): Json<TermsChange>,
+) -> Result<Json<TermsSaved>, WebError> {
+    admin.require(Permission::Money)?;
+    if body
+        .percent
+        .and_then(|choice| choice.personal)
+        .is_some_and(|p| p > 100)
+    {
+        return Err(WebError::rejected(
+            "validation.invalid_value",
+            "процент от 0 до 100",
+        ));
+    }
+    let (referrer, applied) =
+        friend_discount::set_terms(&ctx, client_id, &body, admin.0.admin_id).await?;
+    Ok(Json(TermsSaved { referrer, applied }))
 }
 
 async fn me(

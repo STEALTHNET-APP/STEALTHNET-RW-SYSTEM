@@ -119,9 +119,9 @@ impl From<ServiceError> for ApiError {
             ServiceError::Rejected { .. }
             | ServiceError::Domain(_)
             | ServiceError::Store(StoreError::Invalid(_))
-            | ServiceError::Payment(sn_payments::PaymentError::EmailRequired) => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            | ServiceError::Payment(
+                sn_payments::PaymentError::EmailRequired | sn_payments::PaymentError::PhoneRequired,
+            ) => StatusCode::UNPROCESSABLE_ENTITY,
             ServiceError::InsufficientFunds
             | ServiceError::Store(StoreError::InsufficientFunds)
             | ServiceError::Store(StoreError::Conflict { .. }) => StatusCode::CONFLICT,
@@ -204,6 +204,10 @@ mod tests {
         assert_eq!(
             status(ServiceError::Payment(PaymentError::EmailRequired)),
             (StatusCode::UNPROCESSABLE_ENTITY, "payment.email_required")
+        );
+        assert_eq!(
+            status(ServiceError::Payment(PaymentError::PhoneRequired)),
+            (StatusCode::UNPROCESSABLE_ENTITY, "payment.phone_required")
         );
         assert_eq!(
             status(ServiceError::rejected(RATE_LIMITED, "подождите")),

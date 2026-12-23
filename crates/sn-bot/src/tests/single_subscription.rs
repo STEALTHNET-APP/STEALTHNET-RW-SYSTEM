@@ -739,6 +739,9 @@ fn подписки_подписаны_номером_покупки_вмест�
         ended_at: None,
         device_limit: None,
         device_price: None,
+        client_name: None,
+        archived_at: None,
+        deleted_by_client_at: None,
     };
     let bases = vec![
         "Стандарт".to_string(),

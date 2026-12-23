@@ -943,6 +943,7 @@ async fn перенесённые_начисления_входят_в_зара�
         &mut conn,
         Currency::Usd,
         false,
+        chrono::FixedOffset::east_opt(0).unwrap(),
         PageRequest::new(None, None),
     )
     .await
@@ -2306,6 +2307,7 @@ async fn переводы_видны_в_итогах_и_не_уменьшают_
             &mut conn,
             Currency::Usd,
             false,
+            chrono::FixedOffset::east_opt(0).unwrap(),
             PageRequest::new(Some(10), None),
         )
         .await

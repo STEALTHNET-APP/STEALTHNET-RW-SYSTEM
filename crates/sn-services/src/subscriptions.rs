@@ -31,6 +31,9 @@ mod bulk_delete;
 mod bulk_delete_tests;
 mod connection_keys;
 mod import_links;
+mod own;
+#[cfg(test)]
+mod own_tests;
 pub(crate) mod quota;
 mod reissue_all;
 #[cfg(test)]
@@ -78,6 +81,9 @@ pub mod actions {
     pub const DROP_CONNECTIONS: &str = "subscription.drop_connections";
     pub const BLOCKED_DELIVERY: &str = "subscription.blocked_delivery";
     pub const DELETED: &str = "subscription.deleted";
+    pub const RENAMED: &str = "subscription.renamed";
+    pub const ARCHIVED: &str = "subscription.archived";
+    pub const UNARCHIVED: &str = "subscription.unarchived";
     pub const DEVICE_ADDON: &str = "subscription.device_addon";
     pub const DEVICE_REMOVED: &str = "subscription.device_removed";
     pub const TRAFFIC_ADDON: &str = "subscription.traffic_addon";
@@ -681,7 +687,7 @@ impl<'a> SubscriptionOps<'a> {
         let mut conn = self.services.store().conn().await?;
         let subscription = conn.subscriptions().get(id).await?;
         if let Actor::Client(client_id) = actor
-            && subscription.client_id != client_id
+            && (subscription.client_id != client_id || subscription.deleted_by_client_at.is_some())
         {
             return Err(ServiceError::NotFound("подписка"));
         }
@@ -906,6 +912,7 @@ impl<'a> SubscriptionOps<'a> {
         client_id: ClientId,
     ) -> ServiceResult<Vec<SubscriptionView>> {
         let mut views = self.views_of(client_id).await?;
+        views.retain(|view| view.subscription.deleted_by_client_at.is_none());
         for view in &mut views {
             if view.own_devices.as_ref().is_some_and(|own| own.applies) {
                 let next = self.next_charge(&view.subscription).await;
@@ -920,6 +927,7 @@ impl<'a> SubscriptionOps<'a> {
         client_id: ClientId,
     ) -> ServiceResult<Vec<SubscriptionView>> {
         let mut views = self.views_of(client_id).await?;
+        views.retain(|view| view.subscription.deleted_by_client_at.is_none());
         for view in &mut views {
             view.next_charge = self.next_charge(&view.subscription).await;
             own_renewal(&mut view.own_devices, view.next_charge);
@@ -1286,7 +1294,14 @@ impl<'a> SubscriptionOps<'a> {
             details["bulk"] = serde_json::Value::Bool(true);
         }
         let mut tx = self.services.store().begin().await?;
-        let renewal = crate::renewals::release(&mut tx, id, actor, now).await?;
+        let renewal = crate::renewals::release(
+            &mut tx,
+            id,
+            crate::renewals::CancelSource::Operator,
+            actor,
+            now,
+        )
+        .await?;
         if !tx.subscriptions().end_live(id, now).await? {
             return Err(already_ended());
         }

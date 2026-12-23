@@ -10,6 +10,7 @@ import { openExternal, webApp } from './telegram';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from '../cabinet/topupChoice';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePlainPay } from '../lib/themeStyles';
 
@@ -22,6 +23,7 @@ export function MiniTopUp() {
   const { me, reload, site } = useMini();
   const money = clientMoney(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const held = heldBalance(me);
   const [options, setOptions] = useState<TopUpOptions | null>(null);
   const [loadError, setLoadError] = useState<{ code: string; message: string } | null>(null);
@@ -135,7 +137,8 @@ export function MiniTopUp() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const phone = payer.take(chosen);
+    if (email === false || phone === false) {
       return;
     }
     setBusy(true);
@@ -145,7 +148,7 @@ export function MiniTopUp() {
     try {
       const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/topup', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, phone: phone ?? undefined, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       if (res.type !== 'redirect') {
         await reload();
@@ -167,7 +170,7 @@ export function MiniTopUp() {
       openExternal(res.pay_url);
       setNote(t('Оплата открылась в новом окне. Деньги поступят на баланс сами, как только платёжная система подтвердит оплату.'));
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -276,6 +279,7 @@ export function MiniTopUp() {
         </div>
       ) : null}
       {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
+      {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
       {options ? (
         <button type="button" className="mn-main mn-paybtn press" onClick={() => void pay()} disabled={busy || !sum || !chosen}>
           {busy ? t('Открываем оплату…') : sum ? (inTelegramWallet ? t('Пополнить на {amount} в Telegram', { amount: sum }) : t('Пополнить на {amount}', { amount: sum })) : t('Пополнить')}

@@ -116,6 +116,9 @@ mod tests {
             ended_at: None,
             device_limit: limit,
             device_price: None,
+            client_name: None,
+            archived_at: None,
+            deleted_by_client_at: None,
         }
     }
 

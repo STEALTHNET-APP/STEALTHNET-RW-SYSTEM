@@ -289,7 +289,7 @@ jobs:
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag stealthnet:local "$IMAGE:check-$GITHUB_SHA"
-          docker push "$IMAGE:check-$GITHUB_SHA"
+          bash .github/push_image.sh "$IMAGE:check-$GITHUB_SHA"
 
   install-prebuilt:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

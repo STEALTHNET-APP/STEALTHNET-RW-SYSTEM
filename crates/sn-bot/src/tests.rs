@@ -54,6 +54,7 @@ mod multi_bot;
 mod new_devices_offer;
 mod notify_web;
 mod pay_total;
+mod payer_phone;
 mod photos;
 mod promo_days;
 mod promotions;

@@ -1,3 +1,5 @@
+import type { Highlight } from '../highlights/model';
+
 export type AdminDesign = 'side' | 'top';
 export type AdminTheme = 'dark' | 'light' | 'system';
 export type ClientDesign = 'accent' | 'mono' | 'amber';
@@ -28,6 +30,7 @@ export type Site = {
   support_ai?: { cabinet: boolean; miniapp: boolean };
   support_files?: { max_bytes: number; max_files: number } | null;
   faq?: boolean;
+  highlights?: Highlight[] | null;
   bot_username: string | null;
   appearance: Appearance;
   connect?: { mode: 'ours' | 'remnawave'; page_config: string | null };
@@ -44,7 +47,7 @@ export type Site = {
   oauth?: { google: boolean; apple: boolean; yandex: boolean };
   clerk?: { publishable_key: string; frontend_api: string } | null;
   access_codes?: boolean;
-  client_access?: { miniapp: boolean; miniapp_fullscreen?: boolean; site_login: boolean; devices: boolean; reissue: boolean; locations?: boolean; site_link?: boolean; guest_buy?: boolean };
+  client_access?: { miniapp: boolean; miniapp_fullscreen?: boolean; site_login: boolean; devices: boolean; reissue: boolean; delete?: boolean; locations?: boolean; site_link?: boolean; guest_buy?: boolean };
   languages?: { list: Array<'ru' | 'en'>; default: 'ru' | 'en' };
   miniapp?: unknown;
   cabinet?: { css?: string | null } | null;

@@ -12,6 +12,9 @@ test('значок зависит от способа, а не от сервис
   }
   assert.equal(kind('payhot', 'applepay'), 'phone');
   assert.equal(kind('yoomoney', 'wallet'), 'wallet');
+  assert.equal(kind('anore', 'yoomoney'), 'wallet');
+  assert.equal(kind('anore', 'crypto'), 'crypto');
+  assert.equal(kind('anore', 'page'), 'all');
   assert.equal(kind('antilopay', 'erip'), 'bill');
   assert.equal(kind('platega', 'subscription'), 'transfer');
   assert.equal(kind('lava', 'subscription'), 'card');
@@ -20,6 +23,8 @@ test('значок зависит от способа, а не от сервис
 test('без отдельного способа значок берётся по сервису и валюте', () => {
   assert.equal(kind('cardlink'), 'card');
   assert.equal(kind('cardlink', null, 'USD'), 'card');
+  assert.equal(kind('anore'), 'transfer');
+  assert.equal(kind('anore', null, 'USD'), 'card');
   assert.equal(kind('payhot', null, 'USD'), 'card');
   assert.equal(kind('cispay', null, 'USD'), 'crypto');
   assert.equal(kind('cispay'), 'card');

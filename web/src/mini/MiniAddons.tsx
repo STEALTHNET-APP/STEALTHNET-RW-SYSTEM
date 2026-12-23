@@ -14,6 +14,7 @@ import { RemoveDevice } from '../cabinet/RemoveDevice';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { payTaken, stageOf } from '../lib/payWatch';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePlainPay } from '../lib/themeStyles';
 
@@ -27,6 +28,7 @@ export function MiniAddons() {
   const money = clientMoney(site);
   const navigate = useNavigate();
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const [params] = useSearchParams();
   const [offer, setOffer] = useState<AddonsOffer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -130,7 +132,8 @@ export function MiniAddons() {
       return;
     }
     const email = receipt.take(chosen);
-    if (email === false) {
+    const phone = payer.take(chosen);
+    if (email === false || phone === false) {
       return;
     }
     setBusy(true);
@@ -140,7 +143,7 @@ export function MiniAddons() {
     try {
       const res = await api<PayResult>('/api/client/items/checkout', {
         method: 'POST',
-        body: { email: email ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined },
+        body: { email: email ?? undefined, phone: phone ?? undefined, no_receipt: receipt.declined(chosen) || undefined, item: addonItem(subscriptionId, choice), provider: chosen.provider, method: chosen.method ?? undefined },
       });
       setBills((list) => [...list, { id: res.payment_id, done: doneText(choice) }]);
       followPayment(res.payment_id, res.type === 'completed');
@@ -160,7 +163,7 @@ export function MiniAddons() {
         setNote(t('Оплата открылась в новом окне. Когда она пройдёт, лимит обновится сам.'));
       }
     } catch (err) {
-      if (!receipt.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -339,6 +342,7 @@ export function MiniAddons() {
             ) : null}
           </div>
           {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} mini /> : null}
+          {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} mini /> : null}
           {stage === 'late' ? (
             <button type="button" className="mn-main mn-paybtn press" onClick={() => toHome(null)}>
               {t('На главную')}

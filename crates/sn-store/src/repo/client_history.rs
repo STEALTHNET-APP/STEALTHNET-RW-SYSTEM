@@ -76,10 +76,11 @@ fn feed_sql(money: bool) -> String {
         String::new()
     } else {
         format!(
-            "AND a.action NOT IN ('{}', '{}', '{}', '{}', {bulk_balance}) ",
+            "AND a.action NOT IN ('{}', '{}', '{}', '{}', '{}', {bulk_balance}) ",
             referral_audit::BALANCE_CREDITED,
             referral_audit::BALANCE_DEBITED,
             referral_audit::PERCENT_CHANGED,
+            referral_audit::FRIENDS_CHANGED,
             referral_audit::FROM_MAIN
         )
     };

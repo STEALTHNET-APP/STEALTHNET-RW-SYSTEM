@@ -13,6 +13,7 @@ import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
 import { rememberAmount, startAmount } from './topupChoice';
 import { usePaymentConsent } from './Consent';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { usePlainPay } from '../lib/themeStyles';
 
@@ -44,6 +45,7 @@ export function TopUpPage() {
   const money = clientMoney(site);
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const held = heldBalance(me);
   const [params, setParams] = useSearchParams();
   const [asked] = useState(() => params.get('amount') ?? '');
@@ -162,8 +164,9 @@ export function TopUpPage() {
       return;
     }
     const email = receipt.take(chosen);
+    const phone = payer.take(chosen);
     const consents = consent.take();
-    if (email === false || consents === false) {
+    if (email === false || phone === false || consents === false) {
       return;
     }
     setBusy(true);
@@ -171,7 +174,7 @@ export function TopUpPage() {
     try {
       const res = await api<{ type: 'redirect'; payment_id: string; pay_url: string } | { type: 'completed'; order_id: string }>('/api/client/topup', {
         method: 'POST',
-        body: { email: email ?? undefined, payment_consents: consents, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
+        body: { email: email ?? undefined, phone: phone ?? undefined, payment_consents: consents, no_receipt: receipt.declined(chosen) || undefined, amount: wireAmount(amount, currency), provider: chosen.provider, method: chosen.method ?? undefined, return_url: `${window.location.origin}/cabinet/topup` },
       });
       consent.reset();
       if (res.type === 'redirect') {
@@ -185,7 +188,7 @@ export function TopUpPage() {
       }
       await reload();
     } catch (err) {
-      if (!receipt.refused(err) && !consent.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err) && !consent.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -371,6 +374,7 @@ export function TopUpPage() {
               </p>
             ) : null}
             {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
+            {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} /> : null}
             {consent.tick(busy)}
             <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || !sum || !chosen}>
               {busy ? t('Открываем оплату…') : sum ? t('Пополнить на {amount}', { amount: sum }) : t('Пополнить')}

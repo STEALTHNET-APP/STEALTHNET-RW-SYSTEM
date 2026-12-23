@@ -18,6 +18,7 @@ import { waitTitle } from './payments';
 import { usePayWait, type PayWait } from './usePayWait';
 import { payTaken, type PayState } from '../lib/payWatch';
 import { usePaymentConsent } from './Consent';
+import { PayerPhone, usePayerPhone } from '../lib/payerPhone';
 import { ReceiptEmail, useReceiptEmail } from '../lib/receiptEmail';
 import { TariffNote } from '../lib/TgText';
 import { usePlainPay } from '../lib/themeStyles';
@@ -360,6 +361,7 @@ export function GiftsPage() {
   const money = clientMoney(site);
   const consent = usePaymentConsent(site);
   const receipt = useReceiptEmail(me);
+  const payer = usePayerPhone();
   const [params, setParams] = useSearchParams();
   const code = params.get('code');
   const { mine, error: mineError, load: loadMine, refresh } = useMine();
@@ -440,8 +442,9 @@ export function GiftsPage() {
       return;
     }
     const email = receipt.take(chosen);
+    const phone = payer.take(chosen);
     const consents = consent.take();
-    if (email === false || consents === false) {
+    if (email === false || phone === false || consents === false) {
       return;
     }
     setBusy(true);
@@ -451,6 +454,7 @@ export function GiftsPage() {
         method: 'POST',
         body: {
           email: email ?? undefined,
+          phone: phone ?? undefined,
           payment_consents: consents,
           no_receipt: receipt.declined(chosen) || undefined,
           item: giftItem(offer.tariff.id, periodOffer.period_id),
@@ -467,7 +471,7 @@ export function GiftsPage() {
       }
       wait.paid(res.payment_id);
     } catch (err) {
-      if (!receipt.refused(err) && !consent.refused(err)) {
+      if (!receipt.refused(err) && !payer.refused(err) && !consent.refused(err)) {
         setError(failText(err, t('Оплата не началась')));
       }
     } finally {
@@ -610,6 +614,7 @@ export function GiftsPage() {
                     </p>
                   ) : null}
                   {receipt.asks(chosen) ? <ReceiptEmail value={receipt.email} onChange={receipt.change} error={receipt.error} disabled={busy} ask={receipt.question(chosen)} /> : null}
+                  {payer.asks(chosen) ? <PayerPhone value={payer.phone} onChange={payer.change} error={payer.error} disabled={busy} /> : null}
                   {consent.tick(busy)}
                   <button type="button" className="cb-main big" onClick={() => void pay()} disabled={busy || blocked || !chosen || !q}>
                     {busy ? t('Открываем оплату…') : t('Оплатить подарок {amount}', { amount: totalText })}

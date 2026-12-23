@@ -595,3 +595,236 @@ async fn свой_экран_из_меню_и_рассылки_учитывае�
     assert_eq!(super::layout::keyboard(&bench.server).await, before);
     bench.db.cleanup().await;
 }
+
+fn native(id: &str, text: &str, key: &str) -> ButtonDef {
+    button(id, text, Action::Standard { button: key.into() })
+}
+
+fn more() -> Schema {
+    let screen = |id: &str, name: &str, rows| ScreenDef {
+        id: id.into(),
+        name: name.into(),
+        text: name.into(),
+        text_en: String::new(),
+        image: None,
+        rows,
+    };
+    let open =
+        |id: &str, text: &str, to: &str| button(id, text, Action::Screen { screen: to.into() });
+    Schema {
+        screens: vec![
+            screen(
+                "s1",
+                "Кабинет",
+                vec![
+                    vec![
+                        native("b1", "Устройства", "sub.btn.devices"),
+                        native("b2", "", "menu.btn.balance"),
+                    ],
+                    vec![
+                        native("b3", "Тарифы", "menu.btn.buy"),
+                        native("b4", "Тарифы", "menu.btn.extend"),
+                    ],
+                    vec![open("b5", "Ещё", "s2")],
+                    vec![button("b6", "Главное меню", Action::Menu)],
+                ],
+            ),
+            screen(
+                "s2",
+                "Ещё",
+                vec![
+                    vec![
+                        native("b7", "Сменить язык", "menu.btn.language"),
+                        native("b8", "", "menu.btn.promo"),
+                    ],
+                    vec![native("b9", "", "menu.btn.options")],
+                    vec![native("b10", "", "menu.btn.support")],
+                    vec![open("b12", "Кабинет", "s1")],
+                    vec![button("b11", "Назад", Action::Back)],
+                ],
+            ),
+        ],
+        entries: Entries { support: None },
+    }
+}
+
+async fn tap(bench: &Bench, ctx: &BotCtx, step: i64, user: &Value, data: &str) -> Vec<Vec<String>> {
+    handle_update(ctx, press(step, user, data)).await;
+    let rows = super::layout::keyboard(&bench.server).await;
+    for data in rows.iter().flatten().filter(|d| !d.starts_with("http")) {
+        assert!(data.len() <= 64, "{data}");
+    }
+    rows
+}
+
+fn flat(rows: &[Vec<String>]) -> Vec<&str> {
+    rows.iter().flatten().map(String::as_str).collect()
+}
+
+#[tokio::test]
+async fn штатная_кнопка_возвращает_на_свой_экран_а_меню_на_первый() {
+    use super::reference::modules;
+    use sn_domain::module::ModuleId;
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    super::reference::english(&bench.services, bench.admin).await;
+    modules(&bench.services, &[ModuleId::Promo, ModuleId::Options], true).await;
+    let rev = publish(&bench, PRIMARY_ID, more()).await;
+    let ctx = &bench.ctx;
+    let user = person(3301, "ru", Some("builder_user"));
+    handle_update(ctx, super::reference::say(1, &user, "/start")).await;
+    let own = tap(&bench, ctx, 2, &user, &format!("scr:{rev}:s2:s1")).await;
+    let language = format!("scr:n:{rev}:language:s1.s2");
+    assert_eq!(
+        own[0],
+        [language.clone(), format!("scr:n:{rev}:promo:s1.s2")]
+    );
+    let back = format!("scr:{rev}:s2:s1");
+    let screen = tap(&bench, ctx, 3, &user, &language).await;
+    assert_eq!(screen.last().unwrap(), &[back.clone(), "m".to_string()]);
+    assert_eq!(tap(&bench, ctx, 4, &user, &back).await, own);
+
+    let promo = tap(&bench, ctx, 5, &user, &format!("scr:n:{rev}:promo:s1.s2")).await;
+    assert_eq!(promo, [[back.clone(), "m".to_string()]]);
+    assert!(
+        crate::session::Session::load(&bench.services, 3301)
+            .await
+            .unwrap()
+            .awaiting
+            .is_some()
+    );
+    handle_update(ctx, super::reference::say(6, &user, "НЕТТАКОГО")).await;
+    let refused = super::layout::keyboard(&bench.server).await;
+    assert!(flat(&refused).contains(&"x:promo"), "{refused:?}");
+    assert!(flat(&refused).contains(&"m"), "{refused:?}");
+
+    tap(&bench, ctx, 7, &user, &language).await;
+    tap(&bench, ctx, 8, &user, "m").await;
+    let plain = tap(&bench, ctx, 9, &user, "lang").await;
+    assert_eq!(plain.last().unwrap(), &["m".to_string()]);
+
+    let next = publish(&bench, PRIMARY_ID, more()).await;
+    assert_ne!(next, rev);
+    let old = tap(&bench, ctx, 10, &user, &language).await;
+    assert_eq!(old, plain);
+
+    modules(&bench.services, &[ModuleId::Promo], false).await;
+    let less = tap(&bench, ctx, 11, &user, &format!("scr:{next}:s2:s1")).await;
+    assert_eq!(less[0], [format!("scr:n:{next}:language:s1.s2")]);
+    bench
+        .services
+        .bot_screens()
+        .set_enabled(PRIMARY_ID, false, bench.admin)
+        .await
+        .unwrap();
+    assert_eq!(tap(&bench, ctx, 12, &user, &language).await, plain);
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn штатная_кнопка_видна_хотя_скрыта_в_главном_меню() {
+    use sn_services::bot_layout::LayoutUpdate;
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    super::reference::english(&bench.services, bench.admin).await;
+    let update: LayoutUpdate =
+        serde_json::from_value(json!({ "hidden": { "menu.btn.language": true } })).unwrap();
+    bench
+        .services
+        .bot_layout()
+        .update(&update, bench.admin)
+        .await
+        .unwrap();
+    let mut schema = more();
+    schema.screens[1].rows[0][0].text = String::new();
+    let rev = publish(&bench, PRIMARY_ID, schema).await;
+    let user = person(3302, "ru", None);
+    handle_update(&bench.ctx, super::reference::say(1, &user, "/start")).await;
+    let menu = super::layout::keyboard(&bench.server).await;
+    assert!(!flat(&menu).contains(&"lang"));
+    let own = tap(&bench, &bench.ctx, 2, &user, &format!("scr:{rev}:s2")).await;
+    assert_eq!(own[0][0], format!("scr:n:{rev}:language:s2"));
+    let body = sent(&bench.server).await.pop().unwrap();
+    let label = body["reply_markup"]["inline_keyboard"][0][0]["text"].as_str();
+    assert!(label.is_some_and(|l| l.contains("Язык")), "{label:?}");
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn устройства_и_тарифы_на_своём_экране_зависят_от_подписок() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    let rev = publish(&bench, PRIMARY_ID, more()).await;
+    let ctx = &bench.ctx;
+    let user = person(3303, "ru", None);
+    handle_update(ctx, super::reference::say(1, &user, "/start")).await;
+    let home = format!("scr:{rev}:s1");
+    let devices = format!("scr:n:{rev}:devices:s1");
+    let fresh = tap(&bench, ctx, 2, &user, &home).await;
+    assert!(!flat(&fresh).contains(&devices.as_str()));
+    assert!(flat(&fresh).contains(&format!("scr:n:{rev}:buy:s1").as_str()));
+    let client = super::client_of(&bench.services, 3303).await.unwrap();
+    super::layout::subscribe(&bench.db, client.id).await;
+    let one = tap(&bench, ctx, 3, &user, &home).await;
+    assert!(flat(&one).contains(&devices.as_str()), "{one:?}");
+    assert!(flat(&one).contains(&format!("scr:n:{rev}:extend:s1").as_str()));
+    assert!(!flat(&one).contains(&format!("scr:n:{rev}:buy:s1").as_str()));
+    let list = tap(&bench, ctx, 4, &user, &devices).await;
+    assert_eq!(list.last().unwrap(), &[home, "m".to_string()]);
+    bench.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn штатная_кнопка_другого_бота_и_закрытый_канал() {
+    let Some(bench) = prepared().await else {
+        return;
+    };
+    super::reference::english(&bench.services, bench.admin).await;
+    let extra = extra_ctx(&bench).await;
+    let extra_id = extra.services.current_bot_id().unwrap();
+    let rev = publish(&bench, extra_id, more()).await;
+    let user = person(3304, "ru", None);
+    handle_update(&bench.ctx, super::reference::say(1, &user, "/start")).await;
+    let data = format!("scr:n:{rev}:language:s2");
+    let own = tap(&bench, &extra, 2, &user, &data).await;
+    assert_eq!(
+        own.last().unwrap(),
+        &[format!("scr:{rev}:s2"), "m".to_string()]
+    );
+    let foreign = tap(&bench, &bench.ctx, 3, &user, &data).await;
+    assert_eq!(foreign.last().unwrap(), &["m".to_string()]);
+    channel_mocks(&bench.server).await;
+    bench
+        .services
+        .settings_ops()
+        .update_bot(
+            &BotUpdate {
+                channel: Some(ChannelUpdate {
+                    mode: ChannelMode::Require,
+                    chat: Some("@service_news".into()),
+                    link: None,
+                    remind_days: Some(7),
+                    bonus_minor: None,
+                }),
+                ..BotUpdate::default()
+            },
+            bench.admin,
+        )
+        .await
+        .unwrap();
+    let gated = tap(&bench, &bench.ctx, 4, &user, &data).await;
+    assert!(flat(&gated).contains(&crate::channel::CHECK), "{gated:?}");
+    let help = tap(
+        &bench,
+        &bench.ctx,
+        5,
+        &user,
+        &format!("scr:n:{rev}:support:s2"),
+    )
+    .await;
+    assert!(!flat(&help).contains(&crate::channel::CHECK), "{help:?}");
+    bench.db.cleanup().await;
+}

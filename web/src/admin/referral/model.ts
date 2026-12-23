@@ -3,6 +3,7 @@ import { api, ApiError } from '../../lib/api';
 import { ago, count, money, plural, type Money } from '../../lib/format';
 import type { Person } from '../home/model';
 import { useSession } from '../session';
+import type { FriendDiscount } from './friendModel';
 import type { Model, RewardCounts } from './giftModel';
 import { joinReferrers, putReferrer } from './participants';
 
@@ -55,6 +56,7 @@ export type Referrer = {
   client: Person | null;
   code: string | null;
   personal_percent: number | null;
+  friend?: FriendDiscount | null;
   invited: number;
   earned: Money;
   paid_out: Money;
@@ -63,9 +65,18 @@ export type Referrer = {
   gifts?: number;
 };
 
-export type ClientStats = { code: string | null; personal_percent: number | null; invited: number };
+export type ClientStats = {
+  code: string | null;
+  personal_percent: number | null;
+  general_percent: number | null;
+  friend: FriendDiscount | null;
+  offset_minutes: number;
+  now: string;
+  invited: number;
+  earned: Money;
+};
 
-export type PercentSaved = { personal_percent: number | null; referrer?: Referrer | null };
+export type ConditionsSaved = { referrer: Referrer | null; applied: { granted: number; changed: number; revoked: number } };
 
 type Page<T> = { items: T[]; next: number | null };
 
@@ -89,10 +100,6 @@ export function detailsText(w: Withdrawal): string {
     return w.details.replace(/(\d{4})(?=\d)/g, '$1 ');
   }
   return w.details;
-}
-
-export function savePercent(id: number, percent: number | null): Promise<PercentSaved> {
-  return api<PercentSaved>(`/api/admin/m/referral/clients/${id}/percent`, { method: 'PUT', body: { percent } });
 }
 
 export function contactLine(person: Person | null): string | null {
@@ -317,13 +324,8 @@ export function useReferral() {
     return decided;
   };
 
-  const applyPercent = (id: number, percent: number | null, referrer: Referrer | null) => {
-    setReferrers((list) => putReferrer(list ?? [], id, percent, referrer));
-  };
-
-  const setPercent = async (r: Referrer, percent: number | null) => {
-    const saved = await savePercent(r.client_id, percent);
-    applyPercent(r.client_id, percent, saved.referrer ?? null);
+  const applyConditions = (id: number, saved: ConditionsSaved) => {
+    setReferrers((list) => putReferrer(list ?? [], id, saved.referrer));
   };
 
   const reloadQueue = async () => {
@@ -351,8 +353,7 @@ export function useReferral() {
     loading,
     more,
     decide,
-    setPercent,
-    applyPercent,
+    applyConditions,
     reloadQueue,
     reload,
   };

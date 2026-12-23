@@ -29,6 +29,7 @@ mod devices;
 mod free;
 mod key;
 mod page;
+mod phone;
 
 const DEVICE: &str = "a1b2c3d4e5f60718";
 const PASSWORD: &str = "очень-надёжный-пароль";

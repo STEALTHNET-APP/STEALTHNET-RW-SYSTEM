@@ -5,8 +5,8 @@ import { t } from '../lib/i18n';
 import { useScrollRow } from '../lib/scrollRow';
 import { mayAsk } from './buyAsk';
 import { useCabinet } from './CabinetApp';
-import type { Device, SubscriptionView } from './model';
-import { liveSubs, pickSub, readRemembered, remember, subLabel, subState, takeBetterStart, useShowPressed, type Remembered } from './subs';
+import { planName, type Device, type SubscriptionView } from './model';
+import { archived, liveSubs, pickSub, readRemembered, remember, ownName, subLabel, subTerm, takeBetterStart, useShowPressed, type Remembered } from './subs';
 
 export const CABINET_SUB_KEY = 'sn.cabinet.sub';
 
@@ -156,22 +156,24 @@ export function SubSwitch({ subs }: { subs: Subs }) {
   const box = useRef<HTMLDivElement>(null);
   const row = useScrollRow(box);
   const list = subs.list ?? [];
+  const tiles = list.filter((v) => !archived(v));
   const chosenId = subs.chosen?.subscription.id ?? null;
 
-  useShowPressed(box, `${chosenId}:${list.length}`);
+  useShowPressed(box, `${chosenId}:${tiles.length}`);
 
-  if (list.length < 2) {
+  if (tiles.length < 2 && !(tiles.length === 1 && subs.chosen && archived(subs.chosen))) {
     return null;
   }
   const blocked = me.client.status === 'blocked';
   return (
     <div ref={row} role="group" aria-label={t('Подписки')} className="cb-subs">
-      {list.map((v) => {
+      {tiles.map((v) => {
         const on = v.subscription.id === chosenId;
-        const state = subState(v, blocked, site);
+        const state = subTerm(v, blocked, site);
         return (
           <button key={v.subscription.id} type="button" className="cb-subs-item" aria-pressed={on} onClick={() => !on && subs.choose(v.subscription.id)}>
             <strong>{subLabel(v, list, site)}</strong>
+            {ownName(v) ? <span className="cb-subs-plan">{planName(v)}</span> : null}
             <span className={`cb-subs-state ${state.tone}`}>{state.text}</span>
           </button>
         );

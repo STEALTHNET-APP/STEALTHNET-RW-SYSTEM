@@ -25,7 +25,7 @@ use sn_domain::plan::PlanKind;
 use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::tariff::{DeviceDiscount, ExtraDevices, OfferPromotion, PeriodOffer, Tariff};
 use sn_modules::catalog::promo::{self, PromoError, PromoKind, Purpose};
-use sn_payments::Unavailable;
+use sn_payments::{PayerPhone, Unavailable};
 use sn_services::bot_content::BotContent;
 use sn_services::checkout::{
     CartRequest, CategoryFull, Channel, CheckoutRequest, CheckoutResult, CurrentSubscription,
@@ -1641,6 +1641,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
     let mut notes = Vec::new();
     let view = match services
         .checkout()
+        .asks_phone()
         .quote_in(client.id, &cart_request, Channel::Bot)
         .await
     {
@@ -1667,6 +1668,7 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
             };
             match services
                 .checkout()
+                .asks_phone()
                 .quote_in(client.id, &plain, Channel::Bot)
                 .await
             {
@@ -2124,7 +2126,7 @@ pub(crate) async fn receipt_gate(
         .receipt_step(client.id, provider, method)
         .await?;
     if step == ReceiptStep::Ready || (step == ReceiptStep::Choice && turn.no_receipt) {
-        return Ok(None);
+        return Ok(phone_gate(turn, provider, method, back));
     }
     turn.session.receipt_resume = turn.data.clone();
     turn.session.receipt_back = Some(back.to_string());
@@ -2160,6 +2162,69 @@ pub(crate) async fn receipt_gate(
         .keyboard(Keyboard::new().push(ui::cancel(&content, back.to_string())))
         .section(Section::Buy),
     ))
+}
+
+fn phone_gate(
+    turn: &mut Turn<'_>,
+    provider: &str,
+    method: Option<&str>,
+    back: &str,
+) -> Option<Screen> {
+    let needed = turn
+        .services()
+        .payments()
+        .get(provider)
+        .is_some_and(|provider| provider.needs_phone(method));
+    if !needed || turn.payer_phone.is_some() {
+        return None;
+    }
+    turn.session.receipt_resume = turn.data.clone();
+    turn.session.receipt_back = Some(back.to_string());
+    Some(phone_prompt(turn, "buy.phone_ask", back.to_string()))
+}
+
+fn phone_prompt(turn: &mut Turn<'_>, key: &str, back: String) -> Screen {
+    turn.session.wait_for(Awaiting::PayerPhone);
+    let content = turn.content();
+    let mut lines = Lines::new();
+    if turn.secret_left {
+        lines.add(ui::text(&content, "buy.phone_left", &[]));
+        lines.blank();
+    }
+    lines.add(ui::text(&content, key, &[]));
+    Screen::new(lines.text())
+        .keyboard(Keyboard::new().push(ui::cancel(&content, back)))
+        .section(Section::Buy)
+}
+
+pub async fn payer_phone_entered(
+    turn: &mut Turn<'_>,
+    client: &Client,
+    raw: &str,
+) -> Result<Screen, BotError> {
+    let Some(phone) = PayerPhone::parse(raw) else {
+        let back = turn
+            .session
+            .receipt_back
+            .clone()
+            .unwrap_or_else(|| "m".to_string());
+        return Ok(phone_prompt(turn, "buy.phone_invalid", back));
+    };
+    turn.session.receipt_back = None;
+    let Some(resume) = turn.session.receipt_resume.take() else {
+        return crate::handler::main_menu(turn.ctx, client).await;
+    };
+    turn.payer_phone = Some(phone);
+    let mut screen =
+        crate::handler::apart(|| crate::handler::callback(turn, client, &resume)).await?;
+    if turn.secret_left && !screen.text.is_empty() {
+        let mut lines = Lines::new();
+        lines.add(ui::text(&turn.content(), "buy.phone_left", &[]));
+        lines.blank();
+        lines.add(std::mem::take(&mut screen.text));
+        screen.text = lines.text();
+    }
+    Ok(screen)
 }
 
 pub async fn receipt_email_entered(
@@ -2252,6 +2317,7 @@ pub async fn pay(turn: &mut Turn<'_>, client: &Client, target: &str) -> Result<S
     let result = services
         .checkout()
         .no_receipt(turn.no_receipt)
+        .payer_phone(turn.payer_phone.clone())
         .start_with_receipt(
             client.id,
             &CheckoutRequest {

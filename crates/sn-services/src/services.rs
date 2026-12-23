@@ -955,6 +955,10 @@ impl Services {
         crate::faq::FaqOps::new(self)
     }
 
+    pub fn highlights(&self) -> crate::highlights::HighlightsOps<'_> {
+        crate::highlights::HighlightsOps::new(self)
+    }
+
     pub fn miniapp(&self) -> crate::miniapp::MiniAppOps<'_> {
         crate::miniapp::MiniAppOps::new(self)
     }

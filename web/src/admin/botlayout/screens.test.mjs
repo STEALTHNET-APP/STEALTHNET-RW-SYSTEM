@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  actionPatch,
+  actionText,
   addButton,
   addScreen,
   cleanSchema,
@@ -119,4 +121,25 @@ test('имя экрана не повторяется и не длиннее 48 
 test('откуда открывается экран', () => {
   assert.deepEqual(sources(sample(), 's3'), ['с экрана «Помощь» кнопкой «Правила»']);
   assert.deepEqual(sources(sample(), 's1'), ['кнопкой «Поддержка» в главном меню и командой /support']);
+});
+
+const env = {
+  documents: [],
+  standard: [{ key: 'menu.btn.language', text: 'Язык', text_en: 'Language', when: 'Если включён английский язык', off: null }],
+};
+
+test('штатная кнопка берёт подпись бота, а свою подпись не теряет', () => {
+  const fresh = { id: 'b6', text: 'Новая кнопка', action: { kind: 'menu' } };
+  assert.deepEqual(actionPatch('standard', fresh, sample(), 's1', env), { action: { kind: 'standard', button: '' }, text: '' });
+  assert.deepEqual(actionPatch('standard', { ...fresh, text: 'Сменить язык' }, sample(), 's1', env), { action: { kind: 'standard', button: '' } });
+  assert.equal(actionText({ kind: 'standard', button: 'menu.btn.language' }, sample(), env), 'Штатная кнопка «Язык»');
+  assert.equal(actionText({ kind: 'standard', button: 'menu.btn.other' }, sample(), env), 'Штатная кнопка не выбрана');
+});
+
+test('штатная кнопка сохраняется и копируется вместе с экраном', () => {
+  const schema = sample();
+  schema.screens[0].rows[0][0].action = { kind: 'standard', button: 'menu.btn.language', extra: 1 };
+  const action = { kind: 'standard', button: 'menu.btn.language' };
+  assert.deepEqual(cleanSchema(schema).screens[0].rows[0][0].action, action);
+  assert.deepEqual(cleanSchema(copyScreen(schema, 's1', 1).schema).screens[1].rows[0][0].action, action);
 });

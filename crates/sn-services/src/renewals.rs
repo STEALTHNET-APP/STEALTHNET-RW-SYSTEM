@@ -543,10 +543,12 @@ pub(crate) async fn close(
         None => until,
     };
     let past_due = source.as_deref() == Some(CancelSource::PastDue.as_str());
-    let deleted = source.as_deref() == Some(CancelSource::Operator.as_str())
-        && subscription_of(tx, link)
-            .await
-            .is_some_and(|s| s.ended_at.is_some());
+    let deleted = matches!(
+        source.as_deref().and_then(source_of),
+        Some(CancelSource::Operator | CancelSource::Client)
+    ) && subscription_of(tx, link)
+        .await
+        .is_some_and(|s| s.ended_at.is_some());
     if deleted {
         return Ok(true);
     }
@@ -627,6 +629,7 @@ pub(crate) async fn request_cancel(
 pub(crate) async fn release(
     tx: &mut Tx,
     subscription: SubscriptionId,
+    source: CancelSource,
     actor: Actor,
     now: DateTime<Utc>,
 ) -> ServiceResult<Option<i64>> {
@@ -636,7 +639,7 @@ pub(crate) async fn release(
     let Some(link) = lock_link(tx, found.id).await? else {
         return Ok(None);
     };
-    request_cancel(tx, &link, CancelSource::Operator, actor, now).await?;
+    request_cancel(tx, &link, source, actor, now).await?;
     Ok(link.status().live().then_some(link.id))
 }
 

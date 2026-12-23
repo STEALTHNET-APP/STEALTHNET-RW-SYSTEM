@@ -32,7 +32,7 @@ import { RemovedPhone } from './RemovedDevices';
 import { QuotaFacts } from './QuotaFacts';
 import { FreeAccess } from './FreeAccess';
 import { GuestCard } from './GuestCard';
-import { graceLine, graceTrafficLine, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
+import { graceLine, graceTrafficLine, ownSubNote, planTitle, renewalLine, renewalNote } from './SubscriptionBlock';
 import { askedSubscription, keepPicked, newSubscriptionId, shownSubscription, subscriptionTabs } from './subscriptionPick';
 import { SubscriptionTabs } from './SubscriptionTabs';
 import { PASSWORDS_HEAD, PASSWORDS_NOTE, passwordsDone } from './subscriptionText';
@@ -703,6 +703,7 @@ export function ClientPhone() {
               <span className="pc-plan">{planTitle(sub, tariff)}</span>
               <span className={`pc-status ${status.tone}`}>{status.text}</span>
             </span>
+            {ownSubNote(sub) ? <span className="muted">{ownSubNote(sub)}</span> : null}
             {details ? (
               <RemnaLinkNote
                 phone

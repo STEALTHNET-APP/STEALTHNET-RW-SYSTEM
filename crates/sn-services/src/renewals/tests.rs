@@ -2586,6 +2586,49 @@ async fn удаление_подписки_отменяет_автопродле
 }
 
 #[tokio::test]
+async fn клиент_удаляет_подписку_и_автопродление_в_кассе_отменяется() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    mount_cancel(&server, EMAIL).await;
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.settings()
+            .set(
+                sn_domain::settings::keys::CLIENT_ACCESS,
+                &json!({ "self_delete": true }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    kit.services.reload().await.unwrap();
+    kit.services.set_remna(Some(kit.remna.clone()));
+    let (id, owner) = (
+        subscribed.subscription.id,
+        subscribed.subscription.client_id,
+    );
+    templates(&kit).await;
+    kit.remna
+        .fail_on("delete_user", sn_remnawave::fake::Fault::Timeout);
+    let ops = kit.services.subscriptions();
+    assert!(ops.delete_own(id, owner, true).await.is_err());
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Active);
+    ops.delete_own(id, owner, true).await.unwrap();
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("client"));
+    assert!(
+        !templates(&kit)
+            .await
+            .iter()
+            .any(|t| t == CANCELLED_TEMPLATE)
+    );
+}
+
+#[tokio::test]
 async fn подписка_удалена_а_lava_не_ответила_отмена_повторяется() {
     let server = MockServer::start().await;
     let Some(kit) = lava_kit(&server).await else {

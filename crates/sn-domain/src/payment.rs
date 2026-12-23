@@ -46,6 +46,7 @@ pub mod providers {
     pub const RIVARAPAY: &str = "rivarapay";
     pub const ONEPAYMENT: &str = "onepayment";
     pub const CARDLINK: &str = "cardlink";
+    pub const ANORE: &str = "anore";
 }
 
 const fn shown() -> bool {

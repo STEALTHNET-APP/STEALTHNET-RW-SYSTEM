@@ -63,6 +63,8 @@ struct QuoteBody {
     cart: GuestCart,
     #[serde(default)]
     captcha: Option<String>,
+    #[serde(default)]
+    referral: Option<String>,
 }
 
 async fn quote(
@@ -71,7 +73,7 @@ async fn quote(
     headers: HeaderMap,
     ApiJson(body): ApiJson<QuoteBody>,
 ) -> ApiResult<Response> {
-    let (view, fresh) = state
+    let (mut view, fresh) = state
         .services
         .guest_buy()
         .quote(
@@ -80,6 +82,11 @@ async fn quote(
             body.captcha.as_deref(),
             &meta,
         )
+        .await?;
+    view.invitation = state
+        .services
+        .guest_buy()
+        .invitation(&body.cart, body.referral.as_deref(), view.total)
         .await?;
     Ok(match fresh {
         Some(secret) => with_secret(&state, &secret, view),
@@ -105,6 +112,8 @@ struct StartBody {
     referral: Option<String>,
     #[serde(default)]
     captcha: Option<String>,
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 async fn start(
@@ -122,6 +131,7 @@ async fn start(
         utm: body.utm.as_ref().and_then(site_utm),
         referral: body.referral,
         captcha: body.captcha,
+        phone: body.phone,
     };
     let started = state
         .services

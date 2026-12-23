@@ -61,6 +61,8 @@ pub struct CheckoutMethod {
     pub needs_email: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub receipt_optional: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_phone: bool,
 }
 
 pub fn plain_methods(methods: Vec<CheckoutMethod>) -> Vec<CheckoutMethod> {
@@ -458,6 +460,7 @@ impl ProviderRegistry {
                                 unavailable: None,
                                 needs_email,
                                 receipt_optional: needs_email && provider.receipt_optional(config),
+                                needs_phone: provider.needs_phone(Some(method.code)),
                             });
                         }
                         continue;
@@ -489,6 +492,7 @@ impl ProviderRegistry {
                         unavailable,
                         needs_email: false,
                         receipt_optional: false,
+                        needs_phone: false,
                     });
                     continue;
                 }
@@ -506,6 +510,7 @@ impl ProviderRegistry {
                 unavailable,
                 needs_email,
                 receipt_optional: needs_email && provider.receipt_optional(config),
+                needs_phone: provider.needs_phone(None),
             });
         }
         methods.extend(balance_method);

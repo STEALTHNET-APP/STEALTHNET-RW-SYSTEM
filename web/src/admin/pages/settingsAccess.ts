@@ -12,6 +12,7 @@ export const SECTIONS: SettingsSection[] = [
   { label: 'Бот', to: '/admin/settings/bot', need: SETTINGS },
   { label: 'Документы', to: '/admin/settings/documents', need: SETTINGS },
   { label: 'Частые вопросы', to: '/admin/settings/faq', need: SETTINGS },
+  { label: 'Актуальное', to: '/admin/settings/highlights', need: SETTINGS },
   { label: 'Лендинг', to: '/admin/settings/landing', need: SETTINGS },
   { label: 'Кабинет на сайте', to: '/admin/settings/cabinet', need: SETTINGS },
   { label: 'Мини-приложение', to: '/admin/settings/miniapp', need: SETTINGS },
