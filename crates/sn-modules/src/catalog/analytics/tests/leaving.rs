@@ -28,6 +28,8 @@ async fn причины_ухода_видны_только_при_включён
     .await;
     seed.exec("INSERT INTO module_states (module, enabled) VALUES ('leaving', true)")
         .await;
+    seed.exec("UPDATE leaving_switch SET enabled = true, since = '2020-01-01'")
+        .await;
     for (n, answer, day) in [
         (0, "price", "2026-03-05"),
         (1, "price", "2026-03-06"),

@@ -1,0 +1,266 @@
+.svq {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.svq p {
+  margin: 0;
+}
+
+.svq-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.svq-x {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: -8px -10px -8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.svq-x:hover {
+  color: var(--ink);
+}
+
+.svq-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.svq-h {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.svq-note {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.svq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.svq-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.svq-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.svq-pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.svq-pick span {
+  min-width: 0;
+}
+
+.svq-pick.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.svq-pick:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.svq-row .svq-pick {
+  justify-content: center;
+  padding: 10px 4px;
+  font-weight: 700;
+}
+
+.svq-row .svq-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.svq-area {
+  width: 100%;
+  min-height: 84px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2, var(--fill));
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.svq .svq-err {
+  font-size: 14px;
+  color: var(--bad);
+}
+
+.svq-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.svq-link {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.svq-link.quiet {
+  align-self: flex-start;
+  min-height: 32px;
+  margin: -6px 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.svq-link:hover {
+  color: var(--ink);
+}
+
+.svq-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cb-surveycard {
+  position: fixed;
+  z-index: 5;
+  right: 24px;
+  bottom: 24px;
+  width: 360px;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow: hidden auto;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card, 18px);
+  background: var(--pop, var(--surface));
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
+  box-sizing: border-box;
+  animation: svq-in 0.3s ease-out;
+}
+
+.cb-phone .cb-surveycard {
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 12px;
+  width: auto;
+  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px);
+}
+
+.mn-survey {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  animation: svq-dim 0.2s ease-out;
+}
+
+.mn-survey-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - var(--mn-top) - 24px);
+  max-height: calc(100dvh - var(--mn-top) - 24px);
+  overflow: hidden auto;
+  padding: 20px 18px calc(24px + var(--mn-bottom));
+  border-radius: 22px 22px 0 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-sizing: border-box;
+  animation: svq-in 0.25s ease-out;
+}
+
+.mn-survey-sheet .svq-btns {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.mn-survey-sheet .svq-link.quiet {
+  align-self: center;
+}
+
+@keyframes svq-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes svq-dim {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-surveycard,
+  .mn-survey,
+  .mn-survey-sheet {
+    animation: none;
+  }
+}

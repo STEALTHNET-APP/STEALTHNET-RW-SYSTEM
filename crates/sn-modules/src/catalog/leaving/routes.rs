@@ -43,17 +43,17 @@ fn person(admin: &Admin) -> Result<(), WebError> {
     Ok(())
 }
 
-fn reads(admin: &Admin) -> Result<(), WebError> {
+pub(super) fn reads(admin: &Admin) -> Result<(), WebError> {
     person(admin)?;
     admin.require(Permission::ClientsRead)
 }
 
-fn writes(admin: &Admin) -> Result<(), WebError> {
+pub(super) fn writes(admin: &Admin) -> Result<(), WebError> {
     reads(admin)?;
     admin.require(Permission::Broadcast)
 }
 
-fn audit(admin: &Admin, action: &str, details: serde_json::Value) -> AuditEntry {
+pub(super) fn audit(admin: &Admin, action: &str, details: serde_json::Value) -> AuditEntry {
     AuditEntry {
         actor_kind: ActorKind::Admin,
         actor_id: Some(admin.0.admin_id.0),
@@ -381,7 +381,7 @@ async fn count_earlier(db: &mut impl Db, days: i64) -> Result<Earlier, WebError>
         WebError::new(
             StatusCode::CONFLICT,
             "leaving.off",
-            "Модуль «Почему уходят» выключен",
+            "Вопрос «Почему уходят» выключен",
         )
     })?;
     let now = db_now(db).await?;

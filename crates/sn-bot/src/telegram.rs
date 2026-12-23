@@ -584,6 +584,16 @@ impl Keyboard {
         }
     }
 
+    pub fn beside(mut self, button: Option<Button>) -> Self {
+        match (button, self.inline_keyboard.last_mut()) {
+            (Some(button), Some(row)) => {
+                row.push(button);
+                self
+            }
+            (button, _) => self.push(button),
+        }
+    }
+
     pub fn pair(self, left: Option<Button>, right: Option<Button>) -> Self {
         self.row(left.into_iter().chain(right).collect())
     }

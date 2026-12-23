@@ -91,6 +91,7 @@ export type ClientMe = {
   photo?: string | null;
   support_unread?: number;
   news?: News | null;
+  surveys?: boolean;
   email_reminder?: { bonus: Money | null } | null;
   telegram_reminder?: { bonus: Money } | null;
   channel_bonus?: ChannelBonusOffer | null;

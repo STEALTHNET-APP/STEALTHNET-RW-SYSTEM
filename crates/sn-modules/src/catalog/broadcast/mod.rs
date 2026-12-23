@@ -47,6 +47,8 @@ mod site_tests;
 #[cfg(test)]
 mod site_video_tests;
 mod store;
+#[cfg(test)]
+mod survey_tests;
 pub mod telegram_video;
 #[cfg(test)]
 mod telegram_video_tests;
@@ -57,6 +59,7 @@ mod tests;
 
 pub use routes::TEST_LETTERS;
 
+use crate::catalog::leaving::surveys;
 use crate::catalog::{contests, leaving, options, promo, referral};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
@@ -100,7 +103,7 @@ pub use letter::{Letter, unsubscribe_url};
 pub use presets::{PRESETS_KEY, Seeded, enable as enable_presets, seed as seed_presets};
 pub use store::{
     Broadcast, ChannelProgress, FailedEmail, ImageData, ImageMeta, Left, ListItem, Poster, Problem,
-    Progress, Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem,
+    Progress, Reach, Subscriber, TEMPLATE_PREFIX, TemplateItem, client_locale,
 };
 
 pub async fn media_data(db: &mut impl Db, id: i64) -> sn_store::StoreResult<ImageData> {
@@ -126,6 +129,7 @@ pub const SUBJECT_MAX: usize = 150;
 pub const TEMPLATE_NAME_MAX: usize = 80;
 pub const TEMPLATES_MAX: usize = 200;
 pub const PREVIEW_TOKEN: Uuid = Uuid::nil();
+pub const SURVEY_TITLE_MAX: usize = 200;
 const ORPHAN_AFTER_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -287,6 +291,40 @@ impl TryFrom<String> for ModuleSection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SurveySection(String);
+
+impl SurveySection {
+    pub fn new(survey: i64) -> Self {
+        Self(format!("survey:{survey}"))
+    }
+
+    pub fn id(&self) -> i64 {
+        Self::read(&self.0).unwrap_or(0)
+    }
+
+    fn read(value: &str) -> Option<i64> {
+        value
+            .strip_prefix("survey:")
+            .filter(|id| id.len() <= 18 && !id.starts_with('0'))
+            .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|id| id.parse().ok())
+    }
+}
+
+impl TryFrom<String> for SurveySection {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if Self::read(&value).is_some() {
+            Ok(Self(value))
+        } else {
+            Err("Неизвестный опрос")
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotSection {
     Menu,
@@ -304,6 +342,8 @@ pub enum BotSection {
     External(ModuleSection),
     #[serde(untagged)]
     Screen(sn_domain::bot_screens::ScreenRef),
+    #[serde(untagged)]
+    Survey(SurveySection),
 }
 
 impl BotSection {
@@ -340,6 +380,7 @@ impl BotSection {
             BotSection::Documents => "documents",
             BotSection::External(section) => &section.0,
             BotSection::Screen(target) => target.as_str(),
+            BotSection::Survey(survey) => &survey.0,
         }
     }
 
@@ -358,6 +399,7 @@ impl BotSection {
             BotSection::Documents => "Документы",
             BotSection::External(_) => "Модуль",
             BotSection::Screen(_) => "Свой экран",
+            BotSection::Survey(_) => "Опрос",
         }
     }
 
@@ -367,6 +409,7 @@ impl BotSection {
             BotSection::Referral => Some(ModuleId::Referral),
             BotSection::Options => Some(ModuleId::Options),
             BotSection::Contests => Some(ModuleId::Contests),
+            BotSection::Survey(_) => Some(ModuleId::Leaving),
             _ => None,
         }
     }
@@ -386,6 +429,14 @@ impl BotSection {
             BotSection::Documents => "docs".into(),
             BotSection::External(section) => section.0.clone(),
             BotSection::Screen(target) => target.as_str().to_owned(),
+            BotSection::Survey(survey) => {
+                format!(
+                    "{}:s{}:{}",
+                    surveys::PRESS,
+                    survey.id(),
+                    surveys::verb::LOOK
+                )
+            }
         }
     }
 
@@ -395,7 +446,10 @@ impl BotSection {
 
     pub const fn menu_key(&self) -> Option<&'static str> {
         match self {
-            BotSection::Menu | BotSection::External(_) | BotSection::Screen(_) => None,
+            BotSection::Menu
+            | BotSection::External(_)
+            | BotSection::Screen(_)
+            | BotSection::Survey(_) => None,
             BotSection::Subscriptions => Some("menu.btn.subscription"),
             BotSection::Buy => Some("menu.btn.buy"),
             BotSection::Trial => Some("menu.btn.trial"),
@@ -417,6 +471,13 @@ impl BotSection {
             _ => "/cabinet",
         }
     }
+
+    pub fn web_link(&self) -> String {
+        match self {
+            BotSection::Survey(survey) => format!("{}?survey={}", self.web_path(), survey.id()),
+            _ => self.web_path().to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,6 +497,13 @@ pub enum Audience {
     },
     Leaving {
         answer: String,
+        title: String,
+    },
+    Survey {
+        survey_id: i64,
+        question: String,
+        #[serde(default)]
+        option: Option<String>,
         title: String,
     },
     List {
@@ -471,6 +539,28 @@ impl Audience {
                     return Err(invalid("Кому: такого ответа нет"));
                 }
                 Ok(Audience::Leaving { answer, title })
+            }
+            Audience::Survey {
+                survey_id,
+                question,
+                option,
+                title,
+            } => {
+                let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                if survey_id <= 0
+                    || !leaving::is_key(&question)
+                    || option.as_deref().is_some_and(|key| !leaving::is_key(key))
+                    || title.is_empty()
+                    || title.chars().count() > SURVEY_TITLE_MAX
+                {
+                    return Err(invalid("Кому: такого ответа нет"));
+                }
+                Ok(Audience::Survey {
+                    survey_id,
+                    question,
+                    option,
+                    title,
+                })
             }
             Audience::Filter(conditions) => {
                 conditions
@@ -510,6 +600,7 @@ impl Audience {
                 format!("Список клиентов: {}", group_digits(u64::from(*total)))
             }
             Audience::Leaving { title, .. } => format!("Ответили «{title}» на «Почему уходят»"),
+            Audience::Survey { title, .. } => format!("Ответили в опросе: {title}"),
             Audience::Filter(conditions) => {
                 let fallback = AudienceNames {
                     tariffs: HashMap::new(),
@@ -547,6 +638,7 @@ impl Audience {
         match self {
             Audience::Tariff { tariff_id } => tariff_id.0,
             Audience::List { list_id, .. } => *list_id,
+            Audience::Survey { survey_id, .. } => *survey_id,
             _ => 0,
         }
     }
@@ -578,6 +670,7 @@ impl ButtonSpec {
             section: self.section.clone(),
             style: self.style.map(|style| style.as_str().to_string()),
             emoji_id: self.emoji_id.clone(),
+            beside: false,
         }
     }
 }
@@ -948,6 +1041,24 @@ async fn check_bot_buttons(
             }
         }
     }
+    let mut asked = buttons.iter().filter_map(|button| match &button.section {
+        Some(BotSection::Survey(survey)) => Some(survey.id()),
+        _ => None,
+    });
+    if let Some(survey) = asked.next() {
+        if asked.next().is_some() {
+            return Err(invalid("В одной рассылке может быть только один опрос"));
+        }
+        if !surveys::store::manual(db)
+            .await?
+            .iter()
+            .any(|s| s.id == survey)
+        {
+            return Err(invalid(
+                "Опрос недоступен. Включите его и выберите повод «Вручную, рассылкой»",
+            ));
+        }
+    }
     let modules: Vec<_> = buttons
         .iter()
         .filter_map(|button| match &button.section {
@@ -1244,6 +1355,16 @@ pub async fn reach(ctx: &ModuleContext, audience: Audience) -> Result<Reach, Bro
     Ok(store::reach(&mut conn, &audience, now).await?)
 }
 
+pub async fn survey_skipped(
+    db: &mut impl Db,
+    audience: Audience,
+    channel: Channel,
+    ready: &str,
+) -> sn_store::StoreResult<i64> {
+    let now = crate::catalog::db_now(db).await?;
+    store::survey_skipped(db, &audience, channel, ready, now).await
+}
+
 pub async fn start(
     ctx: &ModuleContext,
     id: i64,
@@ -1305,6 +1426,15 @@ pub async fn start(
             let total =
                 store::launch(&mut tx, id, &current.audience, current.channel, now, admin).await?;
             let shown = site::publish(&mut tx, id, &current.audience, current.channel, now).await?;
+            if total == 0
+                && shown == 0
+                && surveys::store::of_broadcast(&mut tx, id).await?.is_some()
+            {
+                return Err(rejected(
+                    "broadcast.empty",
+                    "Получателей нет: в этой аудитории некому отправить, или все недавно получали опрос либо отказались от него",
+                ));
+            }
             if total == 0 && shown == 0 {
                 return Err(rejected(
                     "broadcast.empty",
@@ -1396,10 +1526,18 @@ pub async fn resume(
         ));
     }
     let current = store::view(&mut tx, id).await?;
+    let survey = surveys::store::of_broadcast(&mut tx, id).await?.is_some();
+    if survey {
+        check_bot_buttons(ctx, &mut tx, current.channel, &current.buttons).await?;
+    }
     let Some(left) = current.left else {
         return Err(rejected(
             "broadcast.empty",
-            "Отправлять больше некому: остальные удалены, остановили бота или отписались",
+            if survey {
+                "Отправлять больше некому: остальные уже ответили, недавно получали опрос, отказались от опросов или недоступны"
+            } else {
+                "Отправлять больше некому: остальные удалены, остановили бота или отписались"
+            },
         ));
     };
     if left.emails > 0 {
@@ -2135,6 +2273,16 @@ pub async fn options(ctx: &ModuleContext) -> Result<Options, BroadcastError> {
                     .map(|(target, title)| SectionOption {
                         key: BotSection::Screen(target),
                         title,
+                        available: true,
+                    }),
+            )
+            .chain(
+                surveys::store::manual(&mut conn)
+                    .await?
+                    .into_iter()
+                    .map(|survey| SectionOption {
+                        key: BotSection::Survey(SurveySection::new(survey.id)),
+                        title: format!("Опрос: {}", survey.title),
                         available: true,
                     }),
             )

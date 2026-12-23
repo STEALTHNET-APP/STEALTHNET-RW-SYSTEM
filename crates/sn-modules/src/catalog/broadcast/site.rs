@@ -4,6 +4,7 @@ use super::{
     Audience, BotSection, Broadcast, BroadcastError, ButtonSpec, Channel, Lane, Status, audit,
     auto_tariff, invalid, notices, rejected, store,
 };
+use crate::catalog::leaving::surveys::store as surveys;
 use crate::catalog::web::{Admin, Customer, WebError};
 use crate::catalog::{db_now, installation_currency};
 use crate::context::ModuleContext;
@@ -330,10 +331,25 @@ pub async fn publish(
         Audience::Filter(conditions) => conditions.is_empty(),
         _ => false,
     };
+    let fits = surveys::fits(db, id, "w.client_id").await?;
+    let everyone = everyone && fits.is_none();
     let total = if everyone {
         count(db, audience, now).await?
     } else {
         address(db, id, audience, now).await?
+    };
+    let total = match fits {
+        Some(fits) => {
+            let dropped = sqlx::query(&format!(
+                "DELETE FROM broadcast_site_clients w WHERE w.broadcast_id = $1 AND NOT {fits}"
+            ))
+            .bind(id)
+            .execute(db.conn())
+            .await?
+            .rows_affected();
+            total - i64::try_from(dropped).unwrap_or(i64::MAX)
+        }
+        None => total,
     };
     sqlx::query("UPDATE broadcasts SET site_everyone = $2, site_total = $3 WHERE id = $1")
         .bind(id)
@@ -530,7 +546,7 @@ fn entries() -> String {
              WHERE b.on_site IS NULL AND COALESCE(a.on_site, true) AND b.status IN ('sending', 'done') \
                  AND got.at > GREATEST($2 - interval '{FEED_DAYS} days', $3 - interval '{PAST_DAYS} days') \
                  AND (b.rule_part = 0 OR strpos(b.text, '{{tariff}}') > 0) \
-                 AND NOT EXISTS (SELECT 1 FROM leaving_batches l WHERE l.broadcast_id = b.id) \
+                 AND NOT EXISTS (SELECT 1 FROM question_batches l WHERE l.broadcast_id = b.id) \
                  AND NOT EXISTS (SELECT 1 FROM auto_broadcast_codes k \
                      WHERE k.broadcast_id = COALESCE(t.code_broadcast_id, b.id) \
                      AND k.client_id = $1 \
@@ -640,8 +656,9 @@ struct Row {
     notice_path: Option<String>,
 }
 
-const fn cabinet_path(section: &BotSection) -> Option<&'static str> {
-    Some(match section {
+fn cabinet_path(section: &BotSection) -> Option<String> {
+    let path = match section {
+        BotSection::Survey(_) => return Some(section.web_link()),
         BotSection::Menu
         | BotSection::Subscriptions
         | BotSection::Trial
@@ -652,7 +669,8 @@ const fn cabinet_path(section: &BotSection) -> Option<&'static str> {
         BotSection::Referral => "/cabinet/friends",
         BotSection::Options => "/cabinet/addons",
         BotSection::Contests | BotSection::External(_) | BotSection::Screen(_) => return None,
-    })
+    };
+    Some(path.to_string())
 }
 
 struct Links {
@@ -694,7 +712,7 @@ impl Links {
             .module()
             .is_none_or(|module| self.modules.iter().any(|name| name == module.as_str()));
         button.path = if works {
-            cabinet_path(section).map(str::to_string)
+            cabinet_path(section)
         } else {
             Some("/cabinet".to_string())
         };

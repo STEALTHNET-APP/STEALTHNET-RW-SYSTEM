@@ -12,7 +12,7 @@ const Referral = lazy(() => import('../referral/Referral').then((m) => ({ defaul
 const Roulette = lazy(() => import('../roulette/Roulette').then((m) => ({ default: m.Roulette })));
 const StatsBot = lazy(() => import('../statsbot/StatsBot').then((m) => ({ default: m.StatsBot })));
 const Utm = lazy(() => import('../utm/Utm').then((m) => ({ default: m.Utm })));
-const Leaving = lazy(() => import('../leaving/Leaving').then((m) => ({ default: m.Leaving })));
+const Surveys = lazy(() => import('../leaving/Surveys').then((m) => ({ default: m.Surveys })));
 const Carryover = lazy(() => import('../carryover/Carryover').then((m) => ({ default: m.Carryover })));
 const Automations = lazy(() => import('../automations/Automations').then((m) => ({ default: m.Automations })));
 
@@ -42,7 +42,7 @@ export function ModuleScreen() {
     case 'automations':
       return <Automations />;
     case 'leaving':
-      return <Leaving />;
+      return <Surveys />;
     case 'carryover':
       return <Carryover />;
     default:

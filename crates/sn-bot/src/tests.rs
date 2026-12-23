@@ -80,6 +80,7 @@ mod stats;
 mod support_files;
 mod support_followup;
 mod support_mode;
+mod surveys;
 mod tariff_description;
 mod tariff_texts;
 mod telegram_link;

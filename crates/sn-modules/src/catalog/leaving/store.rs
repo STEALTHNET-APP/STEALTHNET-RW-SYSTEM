@@ -6,18 +6,40 @@ use sn_domain::client::Locale;
 use sn_domain::ids::{ClientId, SubscriptionId};
 use sn_store::{Db, StoreError, StoreResult};
 
-pub const OPEN: &str = "EXISTS (SELECT 1 FROM module_states m WHERE m.module = 'leaving' AND m.enabled \
-     AND m.updated_at = l.since)";
+const OPEN: &str =
+    "EXISTS (SELECT 1 FROM question_batches q WHERE q.broadcast_id = l.broadcast_id AND q.open)";
 
 const SENT: &str = "EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = a.broadcast_id \
      AND r.channel = 'bot' AND r.client_id = a.client_id AND r.state = 'sent')";
 
 pub async fn since(db: &mut impl Db) -> StoreResult<Option<DateTime<Utc>>> {
     Ok(sqlx::query_scalar(
-        "SELECT updated_at FROM module_states WHERE module = 'leaving' AND enabled",
+        "SELECT GREATEST(m.updated_at, w.since) FROM module_states m CROSS JOIN leaving_switch w \
+         WHERE m.module = 'leaving' AND m.enabled AND w.enabled",
     )
     .fetch_optional(db.conn())
     .await?)
+}
+
+pub async fn switched_on(db: &mut impl Db) -> StoreResult<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT enabled FROM leaving_switch WHERE one")
+            .fetch_optional(db.conn())
+            .await?
+            .unwrap_or(false),
+    )
+}
+
+pub async fn switch(db: &mut impl Db, enabled: bool) -> StoreResult<bool> {
+    Ok(sqlx::query(
+        "INSERT INTO leaving_switch (enabled, since) VALUES ($1, now()) ON CONFLICT (one) DO UPDATE \
+         SET enabled = EXCLUDED.enabled, since = EXCLUDED.since WHERE leaving_switch.enabled <> EXCLUDED.enabled",
+    )
+    .bind(enabled)
+    .execute(db.conn())
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 pub async fn drop_stale(db: &mut impl Db, since: DateTime<Utc>) -> StoreResult<u64> {
@@ -108,6 +130,7 @@ fn left_sql(what: &str, tail: &str) -> String {
                AND (y.status IS NULL OR y.status IN ('active', 'limited'))) \
            AND NOT EXISTS (SELECT 1 FROM subscriptions z WHERE z.client_id = f.client_id \
                AND z.expire_at > f.ended_at AND z.kind = 'paid') \
+           AND NOT EXISTS (SELECT 1 FROM survey_optouts o WHERE o.client_id = f.client_id) \
            AND NOT EXISTS (SELECT 1 FROM leaving_asks a WHERE a.client_id = f.client_id \
                AND (a.queued_at > $1 - make_interval(days => {AGAIN_DAYS}) \
                    OR (a.subscription_id = f.subscription_id AND a.ended_at = f.ended_at))){tail}"
@@ -251,6 +274,7 @@ pub async fn buttons(db: &mut impl Db, broadcast: i64) -> StoreResult<Vec<OutBut
             section: None,
             style: None,
             emoji_id: None,
+            beside: false,
         })
         .collect())
 }
@@ -553,7 +577,7 @@ pub struct Obstacle {
 pub async fn obstacle(db: &mut impl Db) -> StoreResult<Option<Obstacle>> {
     Ok(sqlx::query_as(&format!(
         "SELECT b.notice, EXISTS (SELECT 1 FROM broadcasts e WHERE e.status = 'sending' \
-             AND NOT EXISTS (SELECT 1 FROM leaving_batches x WHERE x.broadcast_id = e.id) \
+             AND NOT EXISTS (SELECT 1 FROM question_batches x WHERE x.broadcast_id = e.id) \
              AND EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id = e.id \
                  AND r.channel = 'bot' AND r.state IN ('pending', 'sending'))) \
              AND NOT EXISTS (SELECT 1 FROM broadcast_recipients o WHERE o.broadcast_id = b.id \

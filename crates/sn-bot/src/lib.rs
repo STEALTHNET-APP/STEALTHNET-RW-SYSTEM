@@ -32,6 +32,7 @@ pub mod stars;
 pub mod stats;
 mod sub_list;
 pub mod support_files;
+mod surveys;
 pub mod telegram;
 pub mod text;
 pub mod ui;

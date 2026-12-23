@@ -26,6 +26,7 @@ pub enum Awaiting {
     ReceiptEmail,
     PayerPhone,
     LeavingWords,
+    SurveyWords,
 }
 
 impl Awaiting {
@@ -117,6 +118,8 @@ pub struct Session {
     pub receipt_back: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaving: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<(i64, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_search: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -439,7 +439,12 @@ fn build_keyboard<'a>(
                 .as_ref()
                 .map(|data| Button::callback(&button.text, data))
         };
-        keyboard.push(made.map(|made| made.look(button.emoji_id.clone(), button.style.as_deref())))
+        let made = made.map(|made| made.look(button.emoji_id.clone(), button.style.as_deref()));
+        if button.beside {
+            keyboard.beside(made)
+        } else {
+            keyboard.push(made)
+        }
     })
 }
 

@@ -8,7 +8,7 @@ use crate::text::{self, escape};
 use crate::ui::{self, Html, Lines, Text, Value};
 use crate::{
     BotError, account, buy, connect, consent, contests, email, extras, gifts, gram_wallet, leaving,
-    link, locations, login, media,
+    link, locations, login, media, surveys,
 };
 use sn_domain::bot_content::{ImageSlot, Section};
 use sn_domain::bot_layout::{Screen as LayoutScreen, arrange, pack};
@@ -23,6 +23,7 @@ use sn_domain::recipient;
 use sn_domain::settings::CoreSettings;
 use sn_domain::subscription::Subscription;
 use sn_modules::catalog::antibot::signups::Refusal;
+use sn_modules::catalog::leaving::surveys::PRESS as SURVEY;
 use sn_modules::catalog::leaving::{PRESS, SKIP};
 use sn_modules::catalog::limits::quotas::offer::SubQuota;
 use sn_modules::catalog::utm::clicks::ClickChannel;
@@ -532,9 +533,12 @@ fn guarded(action: &Action) -> bool {
         Action::Start(Some(param)) => !param.starts_with(login::PREFIX) && param != SUPPORT_START,
         Action::Callback(data) => {
             let head = data.split_once(':').map_or(data.as_str(), |(head, _)| head);
-            !matches!(head, "sup" | "auth" | PRESS | SKIP)
+            !matches!(head, "sup" | "auth" | PRESS | SKIP | SURVEY)
         }
-        Action::Input(Awaiting::SupportMessage | Awaiting::LeavingWords, _)
+        Action::Input(
+            Awaiting::SupportMessage | Awaiting::LeavingWords | Awaiting::SurveyWords,
+            _,
+        )
         | Action::Text(_)
         | Action::File(_)
         | Action::Support
@@ -827,6 +831,7 @@ async fn input(
         Awaiting::ReceiptEmail => buy::receipt_email_entered(turn, client, text).await,
         Awaiting::PayerPhone => buy::payer_phone_entered(turn, client, text).await,
         Awaiting::LeavingWords => leaving::entered(turn, client, text).await,
+        Awaiting::SurveyWords => surveys::entered(turn, client, text).await,
     }
 }
 
@@ -925,6 +930,7 @@ pub(crate) async fn callback(
         "ab" => apart(|| account::trial_confirmed(turn, client, rest)).await?,
         PRESS => apart(|| leaving::pressed(turn, client, rest)).await?,
         SKIP => apart(|| leaving::skipped(turn, client, rest)).await?,
+        SURVEY => apart(|| surveys::pressed(turn, client, rest)).await?,
         "buy" => apart(|| buy::start(turn, client, rest)).await?,
         "bc" => match id_arg(rest) {
             Some(id) => apart(|| buy::category(turn, client, CategoryId(id))).await?,

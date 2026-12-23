@@ -54,7 +54,17 @@ export type Section =
   | 'contests'
   | 'documents'
   | `xm:${string}`
-  | `scr:go:${number}:s${number}`;
+  | `scr:go:${number}:s${number}`
+  | `survey:${number}`;
+
+export function surveyOf(buttons: ButtonSpec[]): number | null {
+  const found = buttons.map((button) => /^survey:(\d+)$/.exec(button.section ?? '')).find(Boolean);
+  return found ? Number(found[1]) : null;
+}
+
+export function withoutSurveys(options: Options): Options {
+  return { ...options, sections: options.sections.filter((s) => !s.key.startsWith('survey:')) };
+}
 
 export function isBotOnlySection(section?: Section): boolean {
   return !!section && (section.startsWith('xm:') || section.startsWith('scr:go:'));
@@ -70,6 +80,7 @@ export type Audience =
   | { kind: 'no_subscription' }
   | { kind: 'tariff'; tariff_id: number }
   | { kind: 'leaving'; answer: string; title: string }
+  | { kind: 'survey'; survey_id: number; question: string; option: string | null; title: string }
   | ListAudience
   | FilterAudience;
 

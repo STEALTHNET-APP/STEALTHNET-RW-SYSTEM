@@ -18,11 +18,13 @@ import {
   isLegacy,
   reachText,
   reachTotal,
+  surveyOf,
   failText,
   localInput,
   zoneLabel,
   type Audience,
   type Broadcast,
+  type Channel,
   type Options,
   type Reach,
 } from './model';
@@ -42,7 +44,34 @@ function fromLink(cond: Conditions): Conditions {
 function fromAnswer(params: URLSearchParams): Audience | null {
   const answer = params.get('leaving');
   const title = params.get('reason');
-  return answer && title ? { kind: 'leaving', answer, title } : null;
+  if (answer && title) {
+    return { kind: 'leaving', answer, title };
+  }
+  const survey = Number(params.get('survey'));
+  const question = params.get('question');
+  return survey > 0 && question && title ? { kind: 'survey', survey_id: survey, question, option: params.get('option') || null, title } : null;
+}
+
+function useSkipped(survey: number | null, audienceKey: string, channel: Channel): number {
+  const [skipped, setSkipped] = useState(0);
+  useEffect(() => {
+    setSkipped(0);
+    const audience = JSON.parse(audienceKey) as Audience | null;
+    if (survey === null || !audience) {
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api<{ skipped: number }>(`/api/admin/m/leaving/surveys/${survey}/skipped`, { method: 'POST', body: { audience, channel } })
+        .then((found) => alive && setSkipped(found.skipped))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [survey, audienceKey, channel]);
+  return skipped;
 }
 
 function nextHour(): Date {
@@ -155,6 +184,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
   const siteOk = !onSite || untilProblem(site, siteFromTime, limits.site_days) === null;
   const siteTotal = siteReach(reach, onSite);
   const total = reach ? reachTotal(reach, channel) : null;
+  const skipped = useSkipped(surveyOf(buttons.map(toSpec)), audienceKey, channel);
   const nobody = total !== null && total === 0 && siteTotal === 0;
   const canSend = contentOk && audience !== null && laterOk && siteOk && !mailOff && !siteOff && !(when === 'now' && nobody) && busy === null;
 
@@ -423,11 +453,13 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
             <div className="row">
               <div className="rc">
                 <span>
-                  <b>{legacy.kind === 'leaving' ? `Ответили «${legacy.title}» на «Почему уходят»` : initial?.audience_label}</b>
+                  <b>{legacy.kind === 'leaving' ? `Ответили «${legacy.title}» на «Почему уходят»` : legacy.kind === 'survey' ? `Ответили в опросе: ${legacy.title}` : initial?.audience_label}</b>
                 </span>
                 <span className="cap">
                   {legacy.kind === 'leaving'
                     ? 'Сообщение получат все, кто так ответил боту. Можно выбрать получателей по другим условиям.'
+                    : legacy.kind === 'survey'
+                      ? 'Сообщение получат все, кто так ответил. Можно выбрать получателей по другим условиям.'
                     : 'Условие из прежней версии рассылок, работает как раньше. Чтобы поменять, переведите его в новые условия.'}
                 </span>
                 <span>
@@ -491,6 +523,7 @@ export function Composer({ options, initial, template = false, onSaved, onCopy, 
                     </span>
                   </span>
                 ) : null}
+                {skipped > 0 ? <span className="muted">Не отправим {clients(skipped)}: недавно уже был опрос или опросы отключены</span> : null}
               </>
             )}
           </div>

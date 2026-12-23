@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { dateLong } from '../lib/format';
 import { t } from '../lib/i18n';
+import { askSurvey } from '../lib/survey/model';
 import { clientMoney } from '../cabinet/clientMoney';
 import { autoRenewOf, renewalOf, renewalText } from '../cabinet/autorenew';
 import type { Catalog, SubscriptionView } from '../cabinet/model';
@@ -47,6 +48,7 @@ export function MiniAutorenew({ view, full }: { view: SubscriptionView; full: bo
     setError(null);
     try {
       await api(`${path}/autorenew`, { method: 'PUT', body: { enabled: false, period_id } });
+      askSurvey();
       const fresh = await api<SubscriptionView>(path).catch(() => null);
       if (fresh) {
         setView(fresh);
@@ -70,6 +72,9 @@ export function MiniAutorenew({ view, full }: { view: SubscriptionView; full: bo
     setView({ ...view, subscription: { ...view.subscription, autorenew: { ...view.subscription.autorenew, enabled } } });
     try {
       await api(`${path}/autorenew`, { method: 'PUT', body: { enabled, period_id } });
+      if (!enabled) {
+        askSurvey();
+      }
     } catch (err) {
       setView(view);
       setError(failText(err, t('Автопродление не переключилось')));

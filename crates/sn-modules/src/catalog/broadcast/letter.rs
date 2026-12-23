@@ -45,7 +45,7 @@ impl Letter {
             .map(|button| {
                 let href = match (&button.url, &button.section) {
                     (Some(url), _) => url.clone(),
-                    (None, Some(section)) => format!("{}{}", site.base_url, section.web_path()),
+                    (None, Some(section)) => format!("{}{}", site.base_url, section.web_link()),
                     (None, None) => site.base_url.clone(),
                 };
                 (button.text.clone(), href)

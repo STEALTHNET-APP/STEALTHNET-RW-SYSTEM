@@ -62,6 +62,7 @@ import {
   hasEmail,
   timing,
   unitWord,
+  withoutSurveys,
   type AutoReach,
   type Channel,
   type Earlier,
@@ -380,7 +381,8 @@ function ruleExclude(option: { tariff: boolean; autorenew: boolean; connections:
   return out;
 }
 
-function RuleEditor({ options, rule, onSaved, onDeleted }: EditorProps) {
+function RuleEditor({ options: all, rule, onSaved, onDeleted }: EditorProps) {
+  const options = useMemo(() => withoutSurveys(all), [all]);
   const { me, can } = useSession();
   const phone = usePhone();
   const auto = options.auto;

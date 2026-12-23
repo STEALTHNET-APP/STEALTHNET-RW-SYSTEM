@@ -2,16 +2,14 @@ use super::labels;
 use super::metric::{BRow, Breakdown, Detail, Metric, Unit, num};
 use super::query::Sql;
 use super::tab::{Ctx, both, prev_points, prev_total};
-use crate::catalog::enabled_in_base;
 use crate::catalog::leaving::{self, ReportView, form, store};
 use chrono::{Datelike, NaiveDate};
-use sn_domain::module::ModuleId;
 use sn_store::StoreResult;
 
 pub async fn build(c: &Ctx<'_>) -> StoreResult<Option<Metric>> {
     let view = {
         let mut conn = c.store.conn().await?;
-        if !enabled_in_base(&mut conn, ModuleId::Leaving).await? {
+        if store::since(&mut conn).await?.is_none() {
             return Ok(None);
         }
         let span = store::Span {

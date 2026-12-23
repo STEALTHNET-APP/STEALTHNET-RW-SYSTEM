@@ -11,7 +11,9 @@ import '../broadcast/broadcast.css';
 
 type Props = { state: State; onState: (state: State) => void };
 
-export function Question({ state, onState }: Props) {
+type QuestionProps = Props & { on: boolean };
+
+export function Question({ state, on, onState }: QuestionProps) {
   const { can } = useSession();
   const editable = can('broadcast');
   const { limits } = state;
@@ -219,7 +221,7 @@ export function Question({ state, onState }: Props) {
       <div className="lv-side">
         <Preview text={shown(form.question)} image={null} buttons={form.options.map((o) => ({ text: shown(o.title) }))} />
       </div>
-      {editable ? <Before state={state} onState={onState} /> : null}
+      {editable && on ? <Before state={state} onState={onState} /> : null}
     </div>
   );
 }
@@ -295,7 +297,7 @@ function Before({ state, onState }: Props) {
           Ушедшие раньше
         </h2>
         <span className="muted">
-          Бот сам спрашивает только тех, у кого подписка закончилась после включения модуля. Здесь можно один раз спросить и остальных. Кого бот уже спрашивал за последние {count(limits.again_days, 'день', 'дня', 'дней')}, он не тронет.
+          Бот сам спрашивает только тех, у кого подписка закончилась после включения вопроса. Здесь можно один раз спросить и остальных. Кого бот уже спрашивал за последние {count(limits.again_days, 'день', 'дня', 'дней')}, он не тронет.
         </span>
       </div>
       <div className="row lv-before-row">

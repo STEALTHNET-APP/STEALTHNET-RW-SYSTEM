@@ -8,6 +8,11 @@ async fn enable(services: &Services, module: ModuleId, on: bool) {
         .set_enabled(services.store(), module, on, None)
         .await
         .unwrap();
+    let mut conn = services.store().conn().await.unwrap();
+    sqlx::query("UPDATE leaving_switch SET enabled = true, since = '2020-01-01'")
+        .execute(conn.conn())
+        .await
+        .unwrap();
 }
 
 async fn ask(services: &Services, chat: i64) -> i64 {

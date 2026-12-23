@@ -1,10 +1,11 @@
 pub mod form;
 mod routes;
 pub mod store;
+pub mod surveys;
 
 pub use form::{Form, Then, is_key, key};
 pub use routes::{ReportView, summary};
-pub use store::{OPEN, buttons};
+pub use store::buttons;
 
 use crate::catalog::{broadcast, db_now};
 use crate::context::ModuleContext;
@@ -187,6 +188,9 @@ pub async fn press(
         return Ok(Said::Over);
     }
     let mut tx = ctx.store.begin().await?;
+    if !store::switched_on(&mut tx).await? {
+        return Ok(Said::Over);
+    }
     let Some(shown) = store::shown(&mut tx, broadcast).await? else {
         return Ok(Said::Over);
     };
@@ -200,6 +204,9 @@ pub async fn press(
         None => store::answer(&mut tx, broadcast, client, &option.key, &option.title).await?,
         Some(given) if *given == option.key && ask.words.is_none() => {}
         Some(_) => return Ok(Said::Thanks(shown.thanks)),
+    }
+    if option.then != Then::Words {
+        surveys::after_leaving(&mut tx, client, broadcast).await?;
     }
     tx.commit().await?;
     Ok(Said::Reply {
@@ -219,12 +226,21 @@ pub async fn words(
         return Ok(Said::Over);
     }
     let mut tx = ctx.store.begin().await?;
+    if !store::switched_on(&mut tx).await? {
+        return Ok(Said::Over);
+    }
     let Some(shown) = store::shown(&mut tx, broadcast).await? else {
         return Ok(Said::Over);
     };
     if let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) {
         let text: String = text.chars().take(WORDS_MAX).collect();
         store::words(&mut tx, broadcast, client, &text).await?;
+    }
+    if store::find(&mut tx, broadcast, client)
+        .await?
+        .is_some_and(|ask| ask.answer.is_some())
+    {
+        surveys::after_leaving(&mut tx, client, broadcast).await?;
     }
     tx.commit().await?;
     Ok(Said::Thanks(shown.thanks))
@@ -239,17 +255,34 @@ impl Module for LeavingModule {
     }
 
     fn admin_routes(&self, ctx: ModuleContext) -> Option<Router> {
-        Some(routes::admin(ctx))
+        Some(routes::admin(ctx.clone()).merge(surveys::admin(ctx)))
+    }
+
+    fn client_routes(&self, ctx: ModuleContext) -> Option<Router> {
+        Some(surveys::client::routes(ctx))
     }
 
     fn tasks(&self) -> Vec<ScheduledTask> {
-        vec![ScheduledTask {
-            name: TASK,
-            every: Duration::from_secs(EVERY_SECS),
-        }]
+        vec![
+            ScheduledTask {
+                name: TASK,
+                every: Duration::from_secs(EVERY_SECS),
+            },
+            ScheduledTask {
+                name: surveys::TASK,
+                every: Duration::from_secs(surveys::EVERY_SECS),
+            },
+        ]
     }
 
     async fn run_task(&self, ctx: &ModuleContext, task: &str) -> Result<(), ModuleError> {
+        if task == surveys::TASK {
+            let opened = surveys::run(ctx).await?;
+            if opened > 0 {
+                tracing::info!(opened, "опросы: новые приглашения");
+            }
+            return Ok(());
+        }
         let report = match task {
             TASK => run(ctx).await?,
             EARLIER_TASK => earlier(ctx).await?,

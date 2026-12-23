@@ -541,6 +541,7 @@ async fn премиум_эмодзи_снимаются_если_telegram_их_�
         section: None,
         style: None,
         emoji_id: None,
+        beside: false,
     }];
     let delivery = sender
         .send(
@@ -583,6 +584,7 @@ async fn цвет_и_значок_кнопки_уходят_в_telegram_а_пр�
             section: None,
             style: Some("success".into()),
             emoji_id: Some("5368324170671202286".into()),
+            beside: false,
         },
         OutButton {
             text: "Канал".into(),
@@ -591,6 +593,7 @@ async fn цвет_и_значок_кнопки_уходят_в_telegram_а_пр�
             section: None,
             style: Some("primary".into()),
             emoji_id: None,
+            beside: false,
         },
     ];
     for chat in [42, 43] {

@@ -214,19 +214,7 @@ fn not_now(text: &str) -> ServiceError {
     ServiceError::rejected("remna_sync.state", text)
 }
 
-pub(crate) fn csv_cell(value: &str) -> String {
-    let clean = value.replace(['\r', '\n'], " ");
-    let clean = if clean.starts_with(['=', '+', '-', '@']) {
-        format!("'{clean}")
-    } else {
-        clean
-    };
-    if clean.contains([';', '"']) {
-        format!("\"{}\"", clean.replace('"', "\"\""))
-    } else {
-        clean
-    }
-}
+pub(crate) use sn_domain::csv::cell as csv_cell;
 
 fn outcome_line(direction: Direction, p: &Progress) -> String {
     let mut parts = Vec::new();

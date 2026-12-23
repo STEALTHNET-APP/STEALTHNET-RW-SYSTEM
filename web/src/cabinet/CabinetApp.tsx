@@ -43,6 +43,8 @@ import { showEntry, useCarryover } from '../lib/carryover';
 import { SecurityPage } from './Security';
 import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
+import { SurveyCorner } from './SurveyCorner';
+import { useSurvey } from '../lib/survey/useSurvey';
 import { useNews, type DropNews } from './useNews';
 import './cabinet.css';
 import './amber.css';
@@ -243,6 +245,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
   const { pathname } = useLocation();
   const amber = designOf(ctx.site.appearance.client) === 'c';
   const side = useMedia(SIDE_QUERY) && amber;
+  const survey = useSurvey(ctx.me.surveys === true);
   return (
     <Ctx.Provider value={ctx}>
       <div key={ctx.lang} className={ctx.phone ? 'cb cb-phone' : side ? 'cb cb-side' : 'cb'}>
@@ -269,7 +272,7 @@ export function CabinetShell({ ctx }: { ctx: CabinetCtx }) {
           </Routes>
         </main>
         <Footer />
-        <NewsCard />
+        {survey ? <SurveyCorner desk={survey} /> : <NewsCard />}
       </div>
     </Ctx.Provider>
   );

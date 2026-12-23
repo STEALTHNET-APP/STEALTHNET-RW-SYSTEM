@@ -23,12 +23,12 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tower::ServiceExt;
 
-async fn exec(store: &Store, sql: &str) {
+pub(super) async fn exec(store: &Store, sql: &str) {
     let mut conn = store.conn().await.unwrap();
     sqlx::query(sql).execute(conn.conn()).await.unwrap();
 }
 
-async fn number(store: &Store, sql: &str) -> i64 {
+pub(super) async fn number(store: &Store, sql: &str) -> i64 {
     let mut conn = store.conn().await.unwrap();
     sqlx::query_scalar(sql)
         .fetch_one(conn.conn())
@@ -36,7 +36,7 @@ async fn number(store: &Store, sql: &str) -> i64 {
         .unwrap()
 }
 
-async fn switch(store: &Store, enabled: bool, hours_ago: i64) {
+pub(super) async fn switch(store: &Store, enabled: bool, hours_ago: i64) {
     exec(
         store,
         &format!(
@@ -44,6 +44,11 @@ async fn switch(store: &Store, enabled: bool, hours_ago: i64) {
              VALUES ('leaving', {enabled}, now() - interval '{hours_ago} hours') \
              ON CONFLICT (module) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at"
         ),
+    )
+    .await;
+    exec(
+        store,
+        "UPDATE leaving_switch SET enabled = true, since = '2020-01-01'",
     )
     .await;
 }
@@ -507,7 +512,7 @@ fn форма_проверяет_варианты_и_тексты() {
     }));
 }
 
-async fn call(
+pub(super) async fn call(
     router: &Router,
     who: &AdminPrincipal,
     method: &str,
@@ -622,7 +627,7 @@ async fn ответы_видны_с_правом_на_клиентов_и_не_�
     db.cleanup().await;
 }
 
-fn leaving_router(ctx: &ModuleContext) -> Router {
+pub(super) fn leaving_router(ctx: &ModuleContext) -> Router {
     ModuleRegistry::new(crate::catalog::all())
         .unwrap()
         .get(ModuleId::Leaving)

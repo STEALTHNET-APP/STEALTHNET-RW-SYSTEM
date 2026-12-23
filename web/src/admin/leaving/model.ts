@@ -1,5 +1,6 @@
 export const BASE = '/api/admin/m/leaving';
 export const ROOT = '/admin/m/leaving';
+export const WHY = `${ROOT}/why`;
 
 export type Texts = { ru: string; en: string };
 

@@ -15,9 +15,10 @@ import { PROMO } from './en-promo';
 import { SALE } from './en-sale';
 import { SITE } from './en-site';
 import { SUPPORT } from './en-support';
+import { SURVEY } from './en-survey';
 import { VERIFY } from './en-verify';
 
-export const EN: Record<string, string> = { ...COMMON, ...CABINET, ...CABINET2, ...MINI, ...SITE, ...ACCOUNT, ...CONNECT, ...PROMO, ...VERIFY, ...SUPPORT, ...OPEN, ...SALE, ...NEWS, ...DEVICE, ...OWNSUB, ...BUY, ...HIGHLIGHTS, ...INVITED };
+export const EN: Record<string, string> = { ...COMMON, ...CABINET, ...CABINET2, ...MINI, ...SITE, ...ACCOUNT, ...CONNECT, ...PROMO, ...VERIFY, ...SUPPORT, ...OPEN, ...SALE, ...NEWS, ...DEVICE, ...OWNSUB, ...BUY, ...HIGHLIGHTS, ...INVITED, ...SURVEY };
 
 export const PLURALS: Record<string, [string, string]> = {
   день: ['day', 'days'],

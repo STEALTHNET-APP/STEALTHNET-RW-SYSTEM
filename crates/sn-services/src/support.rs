@@ -23,6 +23,7 @@ use sn_domain::support::{
     TicketFile, TicketFilter, TicketMessage, TicketOrder, TicketStatus,
 };
 use sn_modules::catalog::ai;
+use sn_modules::catalog::leaving::surveys;
 use sn_store::{ClientTicket, Db, NewReply, NewTicket};
 
 pub const MAX_MESSAGE_CHARS: usize = 4_000;
@@ -571,6 +572,9 @@ impl<'a> SupportOps<'a> {
             tell_client(&mut tx, &ticket, &body, close, &files).await?;
         }
         tx.commit().await?;
+        if close && ticket.status == TicketStatus::Open && matches!(actor, Actor::Admin(_)) {
+            self.ask_about(ticket.client_id, id).await;
+        }
         Ok(())
     }
 
@@ -597,17 +601,34 @@ impl<'a> SupportOps<'a> {
 
     pub async fn close(&self, id: TicketId, actor: Actor) -> ServiceResult<()> {
         let mut conn = self.services.store().conn().await?;
-        if let Actor::Client(client_id) = actor {
-            let owner: Option<i64> =
-                sqlx::query_scalar("SELECT client_id FROM tickets WHERE id = $1")
-                    .bind(id.0)
-                    .fetch_optional(conn.conn())
-                    .await?;
-            if owner != Some(client_id.0) {
-                return Err(ServiceError::NotFound("обращение"));
-            }
+        let ticket: Option<(i64, bool)> =
+            sqlx::query_as("SELECT client_id, status = 'open' FROM tickets WHERE id = $1")
+                .bind(id.0)
+                .fetch_optional(conn.conn())
+                .await?;
+        if let Actor::Client(client_id) = actor
+            && ticket.map(|(owner, _)| owner) != Some(client_id.0)
+        {
+            return Err(ServiceError::NotFound("обращение"));
         }
         conn.tickets().close(id).await?;
+        drop(conn);
+        if let Some((owner, true)) = ticket
+            && actor != Actor::System
+        {
+            self.ask_about(ClientId(owner), id).await;
+        }
         Ok(())
+    }
+
+    async fn ask_about(&self, client: ClientId, id: TicketId) {
+        let noted = async {
+            let mut conn = self.services.store().conn().await?;
+            surveys::after_ticket(&mut conn, client, id).await
+        }
+        .await;
+        if let Err(err) = noted {
+            tracing::warn!(ticket = id.0, error = %err, "опрос после обращения не назначен");
+        }
     }
 }

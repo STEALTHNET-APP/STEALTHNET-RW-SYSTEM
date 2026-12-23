@@ -70,6 +70,7 @@ mod signup;
 mod site_limits;
 pub(crate) mod siteverify;
 mod support_queue;
+mod surveys;
 mod telegram_bonus;
 mod telegram_link;
 mod torrents;

@@ -15,6 +15,7 @@ use sn_domain::subscription::{
     period_progress,
 };
 use sn_domain::tariff::Tariff;
+use sn_modules::catalog::leaving::surveys;
 use sn_modules::catalog::limits::quotas::offer::{self as quota_offer, SubQuota};
 use sn_remnawave::{
     DateRange, DropConnectionsRequest, HwidDevice, HwidDevices, RemnaError, RemnaUser,
@@ -1364,6 +1365,9 @@ impl<'a> SubscriptionOps<'a> {
             let mut conn = self.services.store().conn().await?;
             crate::renewals::live_link(&mut conn, subscription.id).await?
         };
+        let turned_off = !enabled
+            && (subscription.autorenew.enabled || live.is_some())
+            && matches!(actor, Actor::Client(_));
         if enabled
             && live.is_none()
             && actor == Actor::Client(subscription.client_id)
@@ -1426,7 +1430,26 @@ impl<'a> SubscriptionOps<'a> {
                 .await?;
         }
         tx.commit().await?;
+        if turned_off {
+            self.ask_why(&subscription).await;
+        }
         Ok(state)
+    }
+
+    async fn ask_why(&self, subscription: &Subscription) {
+        let noted = async {
+            let mut tx = self.services.store().begin().await?;
+            surveys::after_renewal_off(&mut tx, subscription.client_id, subscription.id).await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(err) = noted {
+            tracing::warn!(
+                subscription = subscription.id.0,
+                error = %err,
+                "опрос после отключения автопродления не назначен"
+            );
+        }
     }
 
     async fn autorenew_state(

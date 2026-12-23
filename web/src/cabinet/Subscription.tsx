@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
+import { askSurvey } from '../lib/survey/model';
 import { Captcha } from '../lib/captcha';
 import { Countries } from '../lib/Countries';
 import { dateLong, days } from '../lib/format';
@@ -148,6 +149,7 @@ export function SubscriptionPage() {
         method: 'PUT',
         body: { enabled: false, period_id: view.subscription.autorenew.period_id },
       });
+      askSurvey();
       setAsk('');
       const fresh = await api<typeof view>(`/api/client/subscriptions/${view.subscription.id}`).catch(() => null);
       if (fresh) {
@@ -176,6 +178,9 @@ export function SubscriptionPage() {
         method: 'PUT',
         body: { enabled, period_id: view.subscription.autorenew.period_id },
       });
+      if (!enabled) {
+        askSurvey();
+      }
     } catch (err) {
       detail.setView(prev);
       setError(failText(err, t('Автопродление не переключилось')));

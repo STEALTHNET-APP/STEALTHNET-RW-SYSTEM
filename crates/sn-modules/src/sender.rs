@@ -18,6 +18,8 @@ pub struct OutButton {
     pub style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emoji_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -957,6 +957,12 @@ async fn пустой_аккаунт_telegram_присоединяется_а_н
         empty,
     )
     .await;
+    used(
+        services,
+        "INSERT INTO survey_optouts (client_id) VALUES ($1)",
+        empty,
+    )
+    .await;
     let client = by_email(services, "alexey@mail.example").await;
     used(
         services,
@@ -977,6 +983,14 @@ async fn пустой_аккаунт_telegram_присоединяется_а_н
     );
     let linked = links.confirm(&param(&start), &profile(TG)).await.unwrap();
     assert_eq!((linked.client_id, linked.repeated), (client, false));
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        assert!(
+            sn_modules::catalog::leaving::surveys::store::opted_out(&mut conn, client)
+                .await
+                .unwrap()
+        );
+    }
     assert_eq!(owner_of(services, TG).await, Some(client));
     assert!(!exists(services, empty).await);
     assert!(matches!(

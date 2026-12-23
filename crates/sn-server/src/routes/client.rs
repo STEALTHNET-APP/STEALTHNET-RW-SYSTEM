@@ -648,6 +648,11 @@ async fn me(
         "photo": photo,
         "support_unread": support_unread,
         "news": news,
+        "surveys": client.0.full_access
+            && state
+                .services
+                .modules()
+                .is_enabled(sn_domain::module::ModuleId::Leaving),
         "maintenance_pass": maintenance_pass,
     })))
 }

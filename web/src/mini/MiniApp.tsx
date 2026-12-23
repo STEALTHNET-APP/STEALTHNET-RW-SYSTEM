@@ -37,6 +37,7 @@ import { MiniPlans } from './MiniPlans';
 import { MiniProfile } from './MiniProfile';
 import { MiniPromo } from './MiniPromo';
 import { MiniEmail, MiniLanguage, MiniPassword, MiniTotp } from './MiniAccount';
+import { MiniSurvey } from './MiniSurvey';
 import { MiniTopUp } from './MiniTopUp';
 import { MiniTrial } from './MiniTrial';
 import { MiniExtModule } from './MiniExtModule';
@@ -483,6 +484,7 @@ export function MiniApp() {
         </Routes>
         <MiniNav />
         <TelegramBack app={tg} />
+        <MiniSurvey on={ctx.me.surveys === true} />
       </div>
     </MiniContext.Provider>
   );

@@ -25,7 +25,7 @@ pub const TEMPLATE_LINKED: &str = "telegram_linked";
 pub const LINKED_AUDIT: &str = "client.telegram_linked";
 pub const MERGED_AUDIT: &str = "client.merged_into";
 
-const LEFT_BEHIND: [&str; 34] = [
+const LEFT_BEHIND: [&str; 36] = [
     "client_identities",
     "client_consents",
     "client_sessions",
@@ -60,6 +60,8 @@ const LEFT_BEHIND: [&str; 34] = [
     "client_tariff_blocks",
     "antishare_skips",
     "traffic_limit_rule_clients",
+    "survey_invites",
+    "survey_optouts",
 ];
 pub const EXPIRED: &str = "telegram_link.expired";
 pub const TAKEN: &str = "telegram_link.taken";
@@ -364,6 +366,9 @@ pub(crate) async fn close_empty(
     carry_codes(tx, empty, into).await?;
     carry_discounts(tx, empty, into).await?;
     crate::consent::carry(tx, empty, into).await?;
+    if sn_modules::catalog::leaving::surveys::store::opted_out(tx, empty).await? {
+        sn_modules::catalog::leaving::surveys::store::opt_out(tx, into).await?;
+    }
     tx.client_tariff_blocks().carry(empty, into).await?;
     sqlx::query("DELETE FROM client_balances WHERE client_id = $1 AND amount_minor = 0")
         .bind(empty.0)

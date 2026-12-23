@@ -717,6 +717,17 @@ async fn cleaned(
         promo: draft.promo.map(RulePromo::checked).transpose()?,
         site: draft.site.map(RuleShow::checked).transpose()?,
     };
+    let en_buttons = content.en.iter().flat_map(|en| &en.buttons);
+    if content
+        .buttons
+        .iter()
+        .chain(en_buttons)
+        .any(|button| matches!(button.section, Some(super::BotSection::Survey(_))))
+    {
+        return Err(invalid(
+            "Опрос не отправить автоматической рассылкой. Выберите повод в самом опросе",
+        ));
+    }
     super::check_bot_buttons(ctx, db, content.channel, &content.buttons).await?;
     if let Some(en) = &content.en {
         super::check_bot_buttons(ctx, db, content.channel, &en.buttons).await?;
