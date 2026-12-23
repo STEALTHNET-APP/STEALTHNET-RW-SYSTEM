@@ -7,6 +7,7 @@ import { FromMainDialog } from './FromMain';
 import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
+import { InvitedViewRow } from '../referral/InvitedView';
 import { PercentDialog } from '../referral/PercentDialog';
 import { useSession } from '../session';
 import {
@@ -433,6 +434,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
       </div>
     </>
   ) : null;
+  const viewRow = section.module_enabled && can('money') ? <InvitedViewRow clientId={clientId} phone={phone} onChanged={onChanged} /> : null;
   const percentDialog =
     percent && percentOpen ? (
       <PercentDialog
@@ -478,6 +480,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
           <p className={phone ? 'pc-rf-lead' : 'cc-rf-lead'}>{leadText(section, FMT, !purse)}</p>
           {purseRow}
           {percentRow}
+          {viewRow}
           <h3 className={capClass}>Пригласивший</h3>
           {inviterBlock}
         </>
@@ -486,6 +489,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
         <>
           {purseRow}
           {percentRow}
+          {viewRow}
         </>
       ) : null}
       {pick}

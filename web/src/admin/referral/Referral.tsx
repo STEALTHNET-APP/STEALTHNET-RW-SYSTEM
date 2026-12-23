@@ -29,6 +29,7 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsCard } from './GiftsCard';
+import { InvitedViewCard } from './InvitedView';
 import { NoticesCard } from './NoticesCard';
 import { PercentDialog } from './PercentDialog';
 import { ReferralPhone } from './ReferralPhone';
@@ -297,6 +298,8 @@ function ReferralDesk() {
       {data.full ? (
         <>
           <TermsCard data={terms} percentText={data.summary ? termsText(data.summary) : null} currency={data.summary?.earned.currency ?? null} />
+
+          <InvitedViewCard />
 
           <NoticesCard gift={gift} />
         </>

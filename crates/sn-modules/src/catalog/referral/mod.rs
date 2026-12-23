@@ -2,6 +2,9 @@
 mod first_tests;
 #[cfg(test)]
 mod gift_tests;
+pub mod invited;
+#[cfg(test)]
+mod invited_tests;
 mod numbers;
 pub mod rewards;
 mod routes;
@@ -1824,10 +1827,12 @@ impl Module for ReferralModule {
                 "Сообщение придёт, когда по его ссылке зарегистрируется новый клиент. Текст — «Новый реферал» в текстах бота",
             )
             .with_default("false"),
+            invited::setting(),
         ]
     }
 
     fn validate_config(&self, config: &ModuleConfig) -> Result<(), ModuleError> {
+        invited::check(config).map_err(ModuleError::Invalid)?;
         ReferralSettings::parse(config, Currency::Usd)
             .map(|_| ())
             .map_err(ModuleError::Invalid)

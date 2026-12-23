@@ -1,3 +1,4 @@
+use super::invited;
 use super::rewards::{self, AdminReward, Reward, RewardCounts, RewardFilter};
 use super::store::{self, AdminWithdrawal, Referrer, Totals, Withdrawal, WithdrawalFilter};
 use super::terms::{self, Model, Terms, TermsDraft};
@@ -25,8 +26,11 @@ use sn_domain::module::ModuleId;
 use sn_domain::money::Money;
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::settings::keys;
-use sn_store::Db;
+use sn_store::{Db, StoreError};
 use std::collections::BTreeSet;
+
+const REWARD_TEXT: &str = "notify.referral_reward";
+const REWARD_WAITING_TEXT: &str = "notify.referral_reward_waiting";
 
 impl From<ReferralError> for WebError {
     fn from(err: ReferralError) -> Self {
@@ -54,6 +58,7 @@ pub fn admin(ctx: ModuleContext) -> Router {
         .route("/notices", get(notices))
         .route("/rewards", get(list_rewards))
         .route("/rewards/{id}/retry", post(retry_reward))
+        .merge(invited::admin())
         .with_state(ctx)
 }
 
@@ -63,6 +68,7 @@ pub fn client(ctx: ModuleContext) -> Router {
         .route("/withdrawals", post(request_withdrawal))
         .route("/withdrawals/{id}/cancel", post(cancel))
         .route("/transfers", post(transfer))
+        .merge(invited::client())
         .with_state(ctx)
 }
 
@@ -206,19 +212,16 @@ struct Notices {
     common: Notice,
 }
 
-async fn notices(
-    State(ctx): State<ModuleContext>,
-    admin: Admin,
-) -> Result<Json<Notices>, WebError> {
-    admin.require(Permission::Money)?;
-    let mut conn = ctx.store.conn().await?;
-    let config: ContentConfig = conn
+async fn contents(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+) -> Result<(Content, Option<Content>), StoreError> {
+    let config: ContentConfig = db
         .settings()
         .get(keys::BOT_CONTENT)
         .await?
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    let joined_on = super::joined_notice(&module_config(&mut conn, ModuleId::Referral).await?);
     let russian = Content::new(config);
     let english = ctx
         .core
@@ -226,6 +229,52 @@ async fn notices(
         .languages
         .english
         .then(|| russian.clone().in_locale(Locale::En));
+    Ok((russian, english))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Reveal {
+    pub(super) title: &'static str,
+    pub(super) on: bool,
+}
+
+pub(super) async fn reveals(
+    ctx: &ModuleContext,
+    db: &mut impl Db,
+) -> Result<Vec<Reveal>, StoreError> {
+    let (russian, english) = contents(ctx, db).await?;
+    let joined_on = super::joined_notice(&module_config(db, ModuleId::Referral).await?);
+    let named = |key: &str| {
+        [Some(&russian), english.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|content| content.template(key).contains("{referral}"))
+    };
+    Ok([
+        REFERRAL_JOINED,
+        REFERRAL_LEVEL1,
+        REFERRAL_LEVEL2,
+        REFERRAL_CREDIT,
+        REWARD_TEXT,
+        REWARD_WAITING_TEXT,
+    ]
+    .into_iter()
+    .filter(|key| named(key))
+    .map(|key| Reveal {
+        title: entry(key).map(|e| e.label).unwrap_or_default(),
+        on: key != REFERRAL_JOINED || joined_on,
+    })
+    .collect())
+}
+
+async fn notices(
+    State(ctx): State<ModuleContext>,
+    admin: Admin,
+) -> Result<Json<Notices>, WebError> {
+    admin.require(Permission::Money)?;
+    let mut conn = ctx.store.conn().await?;
+    let (russian, english) = contents(&ctx, &mut conn).await?;
+    let joined_on = super::joined_notice(&module_config(&mut conn, ModuleId::Referral).await?);
     let notice = |key: &'static str| Notice {
         key,
         title: entry(key).map(|e| e.label).unwrap_or_default(),

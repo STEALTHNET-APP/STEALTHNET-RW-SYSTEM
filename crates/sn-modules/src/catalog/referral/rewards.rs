@@ -256,7 +256,7 @@ const PROMO_LINE: &str = r#"[{"kind": {"type": "adjustment", "source": {"type": 
 const PERSONAL_LINE: &str =
     r#"[{"kind": {"type": "adjustment", "source": {"type": "personal_discount"}}}]"#;
 
-fn own_money(payment: &str) -> String {
+pub(super) fn own_money(payment: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM balance_entries e LEFT JOIN payments t ON t.id = e.payment_id \
          WHERE e.client_id = {payment}.client_id AND e.wallet = 'main' AND e.kind = 'topup' AND e.delta_minor > 0 \

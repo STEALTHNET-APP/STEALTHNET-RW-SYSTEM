@@ -211,7 +211,7 @@ async fn private_audit(kit: &Kit, id: ClientId) -> i64 {
 }
 
 async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
-    let checks: [(&str, &str); 28] = [
+    let checks: [(&str, &str); 29] = [
         (
             "audit_log.disconnected",
             "SELECT count(*) FROM audit_log WHERE actor_kind = 'client' AND actor_id = $1 \
@@ -264,6 +264,10 @@ async fn leftovers(kit: &Kit, id: ClientId) -> Vec<(String, i64)> {
         (
             "referral_codes",
             "SELECT count(*) FROM referral_codes WHERE client_id = $1",
+        ),
+        (
+            "referral_aliases",
+            "SELECT count(*) FROM referral_aliases WHERE client_id = $1 OR referrer_id = $1",
         ),
         (
             "promo_codes",
@@ -544,6 +548,16 @@ async fn удалённый_клиент_возвращается_новым_а_
     let paid_user = remna_user(&kit, &paid_sub).await;
     let closed_user = closed_with_user(&kit, gone, &paid_user).await;
     personal_data(&kit, gone, &trial_sub).await;
+    sqlx::query(
+        "INSERT INTO referral_aliases (client_id, referrer_id, alias, shown_name) \
+         VALUES ($1, $2, 4827, 'Марина'), ($3, $1, 5120, NULL)",
+    )
+    .bind(gone.0)
+    .bind(inviter.0)
+    .bind(friend.0)
+    .execute(kit.services.store().pool())
+    .await
+    .unwrap();
 
     let earned = earnings(&kit, inviter).await;
     assert!(

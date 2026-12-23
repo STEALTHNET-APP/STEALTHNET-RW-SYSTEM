@@ -11,6 +11,7 @@ import { pick, profileBlock, profileOn, sectionPath, withPercent } from './confi
 import { FRIENDS_TEXTS } from './labels';
 import { InviteQr } from './InviteQr';
 import { BackHead, useMini } from './MiniApp';
+import { MiniInvitedCards } from './MiniInvited';
 import { openExternal } from './telegram';
 
 export function useReferral(): Referral | null | undefined {
@@ -135,6 +136,7 @@ function FriendsParts({ referral, part }: { referral: Referral; part?: string })
         )}
         <RefMoney referral={referral} />
       </section>
+      <MiniInvitedCards part={part} />
       {gift ? (
         <section className="mn-card mn-pad" aria-label={t('Подарок за друга')} data-part={part}>
           <p>{giftTerms(gift)}</p>

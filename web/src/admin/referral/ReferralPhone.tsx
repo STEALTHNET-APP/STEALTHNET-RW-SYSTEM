@@ -25,6 +25,7 @@ import {
   type Withdrawal,
 } from './model';
 import { GiftsPhone } from './GiftsCard';
+import { InvitedViewCard } from './InvitedView';
 import { NoticesCard } from './NoticesCard';
 import { PercentDialog } from './PercentDialog';
 import { TermsCard } from './TermsCard';
@@ -156,6 +157,8 @@ export function ReferralPhone() {
       {data.full ? (
         <>
           <TermsCard phone data={terms} percentText={data.summary ? termsText(data.summary) : null} currency={data.summary?.earned.currency ?? null} />
+
+          <InvitedViewCard phone />
 
           <NoticesCard phone gift={gift} />
         </>

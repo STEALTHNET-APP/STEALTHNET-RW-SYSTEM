@@ -5,6 +5,7 @@ import { t } from '../lib/i18n';
 import { friendBonusText, giftTerms, inviteShareUrl, inviteSheet, levelRows, siteInviteLink } from '../lib/referral';
 import { clientMoney } from './clientMoney';
 import { Card, useCabinet, useFriendsName } from './CabinetApp';
+import { InvitedCards } from './Invited';
 import { ReferralQr } from './ReferralQr';
 import type { PayoutOption, Referral, TransferDone, Withdrawal } from './model';
 import { amountBody, refHistory, requestId, TRANSFER_NOTE, wholeAmount } from './transfers';
@@ -390,6 +391,8 @@ export function FriendsPage() {
         </dl>
         {transferred ? <p className="cb-small cb-muted">{t('Переведено на основной баланс: {amount}', { amount: money(transferred) })}</p> : null}
       </Card>
+
+      <InvitedCards />
 
       <MoneyCard balance={balance} methods={methods} canWithdraw={canWithdraw} onDone={refresh} />
       {notice ? (

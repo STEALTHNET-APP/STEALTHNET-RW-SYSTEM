@@ -49,7 +49,7 @@ const BY_FREE_EMAIL: [&str; 4] = [
 const HELD_SINCE: &str = "SELECT 1 FROM client_identities i JOIN clients c ON c.id = i.client_id \
      AND c.deleted_at IS NULL WHERE i.created_at <= x.deleted_at";
 
-const BY_CLIENT: [&str; 70] = [
+const BY_CLIENT: [&str; 71] = [
     "DELETE FROM client_credentials t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_consents t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM client_sessions t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
@@ -92,6 +92,7 @@ const BY_CLIENT: [&str; 70] = [
     "DELETE FROM ticket_files t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM tickets t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM referral_codes t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
+    "DELETE FROM referral_aliases t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id OR t.referrer_id = d.id",
     "DELETE FROM promo_attempts t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM channel_bonus_hidden t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",
     "DELETE FROM email_reminders t USING unnest($1::bigint[]) d(id) WHERE t.client_id = d.id",

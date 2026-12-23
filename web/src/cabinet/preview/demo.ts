@@ -414,6 +414,7 @@ export function demoOf(site: Site, lang: Lang, state: PreviewState, asks = false
     [/^\/api\/client\/payment-methods\/\d+$/, () => ({ ok: true })],
     [/^\/api\/client\/topup$/, () => topup],
     [/^\/api\/client\/m\/referral\/me$/, () => referral],
+    [/^\/api\/client\/m\/referral\/invited$/, () => ({ summary: null, list: null, consent: null })],
     [/^\/api\/client\/m\/gifts\/offers$/, () => gifts],
     [/^\/api\/client\/m\/gifts\/mine$/, () => mine],
     [/^\/api\/client\/m\/roulette\/state$/, () => roulette],

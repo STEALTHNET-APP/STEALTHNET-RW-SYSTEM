@@ -587,6 +587,12 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           const was = before === null ? 'был общий' : `было ${before}%`;
           return { ...base, what: to === null ? 'Реферальный процент снова общий' : `Личный реферальный процент ${to}%`, note: `${actor}: ${was}`, sum: '' };
         }
+        case 'client.referral_invited_view': {
+          const seen: Record<string, string> = { none: 'ничего нового', summary: 'сводка', list: 'сводка и список' };
+          const now = str(details.view) ?? '';
+          const before = str(details.view_before) ?? '';
+          return { ...base, what: `Что видит о приглашённых: ${seen[now] ?? 'как у всех'}`, note: `${actor}: было «${seen[before] ?? 'как у всех'}»`, sum: '' };
+        }
         case 'client.discount_granted':
         case 'client.discount_revoked': {
           const percent = num(details.percent);

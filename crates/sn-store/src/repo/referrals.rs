@@ -12,6 +12,7 @@ pub mod referral_audit {
     pub const BALANCE_CREDITED: &str = "client.referral_credited";
     pub const BALANCE_DEBITED: &str = "client.referral_debited";
     pub const PERCENT_CHANGED: &str = "client.referral_percent";
+    pub const INVITED_VIEW_CHANGED: &str = "client.referral_invited_view";
     pub const FROM_MAIN: &str = "client.referral_from_main";
 }
 
@@ -328,6 +329,7 @@ impl<'c> ReferralsRepo<'c> {
         referrer: ClientId,
         by: Option<AdminId>,
     ) -> StoreResult<bool> {
+        self.hide_name(client).await?;
         let done = sqlx::query(
             "INSERT INTO referral_links (client_id, referrer_id, created_at, set_by, set_at) \
              SELECT c.id, $2, c.created_at, $3, now() FROM clients c WHERE c.id = $1 \
@@ -342,7 +344,16 @@ impl<'c> ReferralsRepo<'c> {
         Ok(done.rows_affected() > 0)
     }
 
+    async fn hide_name(&mut self, client: ClientId) -> StoreResult<()> {
+        sqlx::query("UPDATE referral_aliases SET shown_name = NULL WHERE client_id = $1 AND shown_name IS NOT NULL")
+            .bind(client.0)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
     pub async fn remove(&mut self, client: ClientId) -> StoreResult<bool> {
+        self.hide_name(client).await?;
         let done = sqlx::query("DELETE FROM referral_links WHERE client_id = $1")
             .bind(client.0)
             .execute(&mut *self.conn)

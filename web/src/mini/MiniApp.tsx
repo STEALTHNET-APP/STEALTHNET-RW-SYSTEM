@@ -28,6 +28,7 @@ import { MiniConsent } from './Consent';
 import { MiniConnect } from './MiniConnect';
 import { MiniFaq } from './MiniFaq';
 import { MiniFriends } from './MiniFriends';
+import { MiniInvited } from './MiniInvited';
 import { MiniHome } from './MiniHome';
 import { MiniPayments } from './MiniPayments';
 import { MiniAddons } from './MiniAddons';
@@ -460,6 +461,7 @@ export function MiniApp() {
           <Route path="connect" element={<MiniConnect />} />
           <Route path="profile" element={<MiniProfile />} />
           <Route path="friends" element={<MiniFriends />} />
+          <Route path="friends/list" element={<MiniInvited />} />
           <Route path="profile/email" element={<MiniEmail />} />
           <Route path="profile/password" element={<MiniPassword />} />
           <Route path="profile/totp" element={<MiniTotp />} />
