@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSize } from '../useSize';
 import { allFields, pagePath, sentFields, type SiteField } from './fields';
+import { siteState } from './look';
 import { sitePreviewUrl } from './model';
 import type { SiteFieldsState } from './useSiteFields';
 
 const SITE_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 
-export type SiteFocus = { field: SiteField; n: number };
+export type SiteFocus = { field?: SiteField; block?: string; n: number };
 
 type Props = {
   version: string;
@@ -55,15 +56,17 @@ export function SitePreview({ version, device, height, fields, page, focus, onPi
   const view = fields?.view;
   const draft = fields?.draft;
   const touched = fields?.touched;
+  const look = fields?.look;
+  const shelf = fields?.shelf;
   useEffect(() => {
-    if (ready && view && draft && touched) {
-      send({ fields: sentFields(allFields(view.blocks), touched, draft, view.images) });
+    if (ready && view && draft && touched && look) {
+      send({ look: siteState(view, look, shelf ?? null), fields: sentFields(allFields(view.blocks), touched, draft, view.images) });
     }
-  }, [ready, view, draft, touched, send]);
+  }, [ready, view, draft, touched, look, shelf, send]);
 
   useEffect(() => {
     if (ready && focus) {
-      send({ focus: { kind: focus.field.kind, key: focus.field.key } });
+      send({ focus: focus.field ? { kind: focus.field.kind, key: focus.field.key } : { block: focus.block } });
     }
   }, [ready, focus, send]);
 

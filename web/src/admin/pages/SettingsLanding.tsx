@@ -68,7 +68,8 @@ import { useSize } from '../useSize';
 import { MainPageCard, MainPagePicker, useOwnSite } from '../ownSite/OwnSite';
 import { fieldInputId, SiteBlocks } from '../ownSite/SiteBlocks';
 import { SitePreview, type SiteFocus } from '../ownSite/SitePreview';
-import { allFields, type SiteBlock, type SiteField } from '../ownSite/fields';
+import { allFields, type SiteField } from '../ownSite/fields';
+import { LOOK_KEY } from '../ownSite/look';
 import { useSiteFields } from '../ownSite/useSiteFields';
 import { mainPage, previewSource, type MainPage, type OwnSiteView, type PreviewSource } from '../ownSite/model';
 import { cssOut, joinStyles, linesOf, placeProblems, readTexts, sameCss, type CssTexts } from '../css/cssText';
@@ -1105,15 +1106,26 @@ export function SettingsLanding() {
     setSiteFocus(null);
     setSiteOpen(siteBlocks?.find((block) => block.key === 'hero')?.key ?? siteBlocks?.[0]?.key ?? null);
   }, [siteFields.view?.version]);
-  const focusField = (field: SiteField) => setSiteFocus((now) => (now?.field.id === field.id ? now : { field, n: (now?.n ?? 0) + 1 }));
-  const openBlock = (block: SiteBlock | null) => {
-    setSiteOpen(block?.key ?? null);
+  const focusField = (field: SiteField) => setSiteFocus((now) => (now?.field?.id === field.id ? now : { field, n: (now?.n ?? 0) + 1 }));
+  const openBlock = (key: string | null) => {
+    setSiteOpen(key);
+    const block = siteBlocks?.find((item) => item.key === key);
     const first = block?.fields[0];
-    if (first) {
+    if (first && !block.tariffs.length) {
       focusField(first);
+    } else if (block) {
+      setSiteFocus((now) => ({ block: block.key, n: (now?.n ?? 0) + 1 }));
     }
   };
   const pickField = (id: string) => {
+    if (id === 'look' || id.startsWith('block:')) {
+      const key = id === 'look' ? LOOK_KEY : id.slice(6);
+      if (key === LOOK_KEY || siteBlocks?.some((item) => item.key === key)) {
+        setSheet(false);
+        setSiteOpen(key);
+      }
+      return;
+    }
     const field = allFields(siteBlocks ?? []).find((item) => item.id === id);
     const block = siteBlocks?.find((item) => item.fields.some((one) => one.id === id));
     if (!field || !block) {
@@ -1619,7 +1631,7 @@ export function SettingsLanding() {
           </div>
         ) : null}
         <div className={wide ? 'lde-grid' : 'lde-grid single'}>
-          {editing ? <SiteBlocks site={siteFields} open={siteOpen} onOpen={openBlock} onFocus={focusField} /> : list}
+          {editing ? <SiteBlocks site={siteFields} open={siteOpen} phone={phone} onOpen={openBlock} onFocus={focusField} /> : list}
           {wide ? (
             <div className="card lde-pv">
               <PreviewTools device={device} theme={theme} lang={shownLang} english={bilingual} source={siteVersion ? source : null} onDevice={setDevice} onTheme={setTheme} onLang={setLang} onSource={setPicked} />

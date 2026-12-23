@@ -968,7 +968,7 @@ async fn поля_и_образец_только_с_правом_настрое�
     let owner = h.owner().await;
     let support = h.admin("support@example.com", AdminRole::Support).await;
     let sample = "/api/admin/settings/own-site/sample";
-    for path in [FIELDS, sample] {
+    for path in [FIELDS, TARIFFS, sample] {
         assert_eq!(h.get(path, &support).await.0, StatusCode::FORBIDDEN);
     }
     let body = json!({ "version": "x", "values": {} });
@@ -978,6 +978,10 @@ async fn поля_и_образец_только_с_правом_настрое�
     );
     assert_eq!(
         send_bytes(&h, &support, IMAGE, vec![1]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send_bytes(&h, &support, FONT, vec![1]).await.0,
         StatusCode::FORBIDDEN
     );
     let bearer = format!("Bearer {owner}");
@@ -1001,5 +1005,262 @@ async fn поля_и_образец_только_с_правом_настрое�
         .map(|block| block["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"Первый экран"), "{names:?}");
+    h.db.cleanup().await;
+}
+
+const TARIFFS: &str = "/api/admin/settings/own-site/tariffs";
+const FONT: &str = "/api/admin/settings/own-site/font";
+const STORE: &str = "<!doctype html><html lang=\"ru\"><head><style>:root{--main:#1f6b57;--font:serif}</style></head><body>\
+<header data-block=\"header\"><img src=\"media/a.png\" alt=\"\" data-logo></header>\
+<section data-block=\"hero\"><h1 data-edit=\"hero.title\">Первый</h1></section>\
+<section data-block=\"plans\"><div data-tariffs><p><b data-tariff=\"name\">Образец</b> <i data-tariff=\"term\">срок</i> <s data-tariff=\"old\">$9</s> <strong data-tariff=\"price\">$1</strong> <a data-tariff=\"link\" href=\"/x\">Купить</a></p><p>второй образец</p></div></section>\
+<section data-block=\"faq\">Вопросы</section></body></html>";
+const STORE_NAMES: &str = "{\"colors\":{\"--main\":\"Главный\"},\"font\":\"--font\"}";
+
+fn store_zip() -> Vec<u8> {
+    zip_of(&[
+        ("index.html", STORE.as_bytes()),
+        ("template.json", STORE_NAMES.as_bytes()),
+        ("media/a.png", b"png"),
+    ])
+}
+
+async fn tariff(h: &Http, name: &str, days: &[(u32, i64)]) -> i64 {
+    let mut conn = h.services().store().conn().await.unwrap();
+    let category = conn
+        .tariffs()
+        .create_category(&sn_store::NewCategory {
+            name: "Тарифы".into(),
+            sort: 0,
+            visible: true,
+        })
+        .await
+        .unwrap();
+    let periods = days
+        .iter()
+        .zip(0..)
+        .map(|(&(days, usd), sort)| sn_store::NewPeriod {
+            id: None,
+            traffic_limit_bytes: None,
+            days,
+            prices: sn_domain::tariff::CurrencyPrices {
+                usd: Some(usd),
+                rub: Some(usd * 80),
+            },
+            stars: None,
+            sort,
+            active: true,
+        })
+        .collect();
+    conn.tariffs()
+        .create(&sn_store::NewTariff {
+            traffic_addon: None,
+            category_id: category.id,
+            name: name.into(),
+            description: None,
+            on_sale: true,
+            sort: 0,
+            devices: sn_domain::tariff::DevicePolicy {
+                included: 5,
+                extra: None,
+            },
+            traffic: sn_domain::traffic::TrafficPolicy::UNLIMITED,
+            squads: vec![sn_domain::ids::SquadId(Uuid::from_u128(1))],
+            external_squad: None,
+            periods,
+        })
+        .await
+        .unwrap()
+        .id
+        .0
+}
+
+#[tokio::test]
+async fn тарифы_своего_сайта_берутся_из_каталога_а_без_них_блок_скрыт() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let (status, body) = upload(&h, &owner, store_zip()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let (_, _, page) = text(&web(&h), "/").await;
+    assert!(
+        !page.contains("Образец") && !page.contains("plans"),
+        "{page}"
+    );
+    assert!(page.contains("Вопросы"), "{page}");
+
+    let first = tariff(&h, "Стандарт", &[(30, 299), (90, 699)]).await;
+    let second = tariff(&h, "Семейный <5>", &[(30, 499), (365, 4_199)]).await;
+    h.services().reload().await.unwrap();
+    let state = web(&h);
+    let (_, headers, page) = text(&state, "/").await;
+    assert_eq!(page.matches("data-tariff=\"price\"").count(), 2, "{page}");
+    assert!(
+        !page.contains("образец") && !page.contains("Образец"),
+        "{page}"
+    );
+    assert!(!page.contains("<s "), "{page}");
+    assert!(
+        page.contains(&format!("href=\"/cabinet/pay?tariff={first}&amp;period=")),
+        "{page}"
+    );
+    let etag = headers[header::ETAG].to_str().unwrap().to_string();
+    let (status, _, _) = open(
+        &state,
+        Method::GET,
+        "/",
+        &[("if-none-match", etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
+    let (_, view) = h.get(FIELDS, &owner).await;
+    let version = view["version"].as_str().unwrap().to_string();
+    let save = |look: Value| json!({ "version": version, "values": {}, "look": look });
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            save(json!({ "tariffs": { "plans": second } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, after, page) = text(&state, "/").await;
+    assert!(page.contains("Семейный &lt;5&gt;"), "{page}");
+    assert_ne!(after[header::ETAG].to_str().unwrap(), etag);
+    let (_, _, preview) = text(&state, &format!("/api/public/own-site/{version}/?edit=1")).await;
+    assert!(preview.contains("Образец"), "{preview}");
+    let (_, _, preview) = text(&state, &format!("/api/public/own-site/{version}/")).await;
+    assert!(preview.contains("Семейный"), "{preview}");
+
+    h.write(
+        Method::PUT,
+        FIELDS,
+        &owner,
+        save(json!({ "tariffs": { "plans": 999_999 } })),
+    )
+    .await;
+    let (_, _, page) = text(&state, "/").await;
+    assert!(!page.contains("plans"), "{page}");
+    let (status, shelf) = h.get(TARIFFS, &owner).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shelf["every"], false);
+    assert_eq!(shelf["tariffs"].as_array().unwrap().len(), 2, "{shelf}");
+    assert_eq!(shelf["usual"].as_array().unwrap().len(), 2);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn порядок_логотип_цвета_и_шрифт_меняются_без_нового_архива() {
+    let Some(h) = own_http().await else { return };
+    let owner = h.owner().await;
+    let state = web(&h);
+    upload(&h, &owner, store_zip()).await;
+    switch(&h, &owner, true).await;
+    module(&h, &owner, "landing", false).await;
+    let (_, view) = h.get(FIELDS, &owner).await;
+    assert_eq!(
+        view["appearance"]["colors"][0]["light"], "#1f6b57",
+        "{view}"
+    );
+    let version = view["version"].as_str().unwrap().to_string();
+
+    let mut woff = b"wOF2\0\x01\0\0\0\0\0\0".to_vec();
+    woff.resize(64, 0);
+    woff[8..12].copy_from_slice(&64u32.to_be_bytes());
+    let (status, body) = send_bytes(&h, &owner, FONT, b"not a font".to_vec()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "own_site.font", "{body}");
+    let (status, font) = send_bytes(&h, &owner, FONT, woff).await;
+    assert_eq!(status, StatusCode::OK, "{font}");
+    let url = font["url"].as_str().unwrap().to_string();
+
+    let look = json!({
+        "order": ["faq", "hero", "plans"],
+        "hidden": ["plans"],
+        "colors": { "--main": { "light": "#2C5FA8" } },
+        "font": font["value"],
+    });
+    let (status, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            json!({ "version": version, "values": {}, "look": look }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, _, page) = text(&state, "/").await;
+    assert!(
+        page.find("Вопросы").unwrap() < page.find("Первый").unwrap(),
+        "{page}"
+    );
+    assert!(!page.contains("plans"), "{page}");
+    assert!(
+        page.contains("--main:#2c5fa8;") && page.contains(&url),
+        "{page}"
+    );
+    for path in [
+        url.as_str(),
+        "/api/public/own-site-font/onest-cyrillic.woff2",
+    ] {
+        let (status, headers, _) = open(&state, Method::GET, path, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], "font/woff2");
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    }
+    let (status, _, _) = open(
+        &state,
+        Method::GET,
+        "/api/public/own-site-font/0123456789abcdef.woff2",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            json!({ "version": version, "values": { "text:hero.title": "Новый" } }),
+        )
+        .await;
+    assert_eq!(body["look"]["hidden"][0], "plans", "{body}");
+    for bad in [
+        json!({ "order": ["header"] }),
+        json!({ "hidden": ["none"] }),
+        json!({ "colors": { "--main": { "light": "red}*{display:none" } } }),
+        json!({ "logo": "https://example.com/a.png" }),
+    ] {
+        let (status, body) = h
+            .write(
+                Method::PUT,
+                FIELDS,
+                &owner,
+                json!({ "version": version, "values": {}, "look": bad }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(body["error"]["code"], "own_site.look", "{body}");
+    }
+    let lost =
+        json!({ "version": version, "values": {}, "look": { "font": "0123456789abcdef.woff2" } });
+    let (status, body) = h.write(Method::PUT, FIELDS, &owner, lost).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "own_site.image", "{body}");
+    let (_, body) = h
+        .write(
+            Method::PUT,
+            FIELDS,
+            &owner,
+            json!({ "version": version, "values": {}, "look": {} }),
+        )
+        .await;
+    assert_eq!(body["look"]["order"], json!([]), "{body}");
+    let (_, _, page) = text(&state, "/").await;
+    assert!(!page.contains(":root:root"), "{page}");
     h.db.cleanup().await;
 }

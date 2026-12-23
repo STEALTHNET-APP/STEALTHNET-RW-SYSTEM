@@ -248,8 +248,257 @@ fn обрывки_разметки_не_роняют_разбор() {
         "<script></scrip",
     ] {
         let _ = html::tokens(source);
-        let _ = scan("a.html", source);
+        let _ = scan("a.html", source, &page_of("a.html", source));
         let _ = unsafe_places("a.html", source.as_bytes());
         let _ = html::decode(source);
     }
+}
+
+const SITE: &str = "<html lang=\"en\"><head><style>:root{--main:#1F6B57;--font:serif}@media (prefers-color-scheme: dark){:root{--main:#6fc}}</style></head><body>\n<header data-block=\"header\"><img src=\"l.svg\" srcset=\"l.svg 1x\" data-logo></header>\n<main>\n<section data-block=\"hero\"><h1 data-edit=\"hero.title\">А</h1></section>\n<section data-block=\"plans\"><h2 data-edit=\"plans.title\">Т</h2><div data-tariffs>\n<a data-tariff=\"link\" href=\"/x\"><b data-tariff=\"name\">x</b><s data-tariff=\"old\">9</s><i data-tariff=\"price\">1</i><u data-edit=\"plans.button\">Взять</u></a>\n<a href=\"/y\"><u data-edit=\"plans.second\">лишняя</u></a></div></section>\n<section data-block=\"faq\">В</section>\n</main><footer data-block=\"footer\"><p data-edit=\"footer.a\">П</p></footer></body></html>";
+const NAMED: &str = "{\"colors\":{\"--main\":\"Главный\"},\"font\":\"--font\"}";
+
+fn site() -> Template {
+    let read = read([
+        ("index.html", SITE.as_bytes()),
+        ("template.json", NAMED.as_bytes()),
+    ])
+    .unwrap();
+    assert_eq!(read.problems, []);
+    read.template
+}
+
+fn keys(list: &[&str]) -> Vec<String> {
+    list.iter().map(|key| key.to_string()).collect()
+}
+
+fn places(source: &str, words: &[&str]) -> Vec<usize> {
+    words
+        .iter()
+        .map(|word| {
+            source
+                .find(word)
+                .unwrap_or_else(|| panic!("{word}: {source}"))
+        })
+        .collect()
+}
+
+#[test]
+fn блоки_тарифы_и_цвета_видны_в_разборе() {
+    let site = site();
+    let shape: Vec<_> = site
+        .blocks
+        .iter()
+        .map(|b| {
+            (
+                b.key.as_str(),
+                b.group.is_some(),
+                b.tariffs.len(),
+                b.fields.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("header", false, 0, 0),
+            ("hero", true, 0, 1),
+            ("plans", true, 1, 2),
+            ("faq", true, 0, 0),
+            ("footer", false, 0, 1),
+        ]
+        .into_iter()
+        .filter(|block| block.0 != "header")
+        .collect::<Vec<_>>()
+    );
+    assert_eq!(site.language.as_deref(), Some("en"));
+    assert!(site.appearance.logo);
+    assert_eq!(site.appearance.font.as_deref(), Some("--font"));
+    let color = &site.appearance.colors[0];
+    assert_eq!(color.label, "Главный");
+    assert_eq!(color.light.as_deref(), Some("#1f6b57"));
+    assert_eq!(color.dark.as_deref(), Some("#66ffcc"));
+}
+
+#[test]
+fn порядок_переживает_новые_и_пропавшие_блоки() {
+    let order = keys(&["c", "gone", "a"]);
+    assert_eq!(arrange(&["a", "b", "c"], &order), [2, 0, 1]);
+    assert_eq!(arrange(&["n", "a", "c"], &order), [0, 2, 1]);
+    assert_eq!(arrange(&["a", "b", "c"], &[]), [0, 1, 2]);
+}
+
+#[test]
+fn блоки_переставляются_и_скрываются() {
+    let none = Appearance::default();
+    assert_eq!(
+        restyle("index.html", SITE, &Look::default(), &none, None),
+        None
+    );
+    let look = Look {
+        order: keys(&["faq", "plans", "hero"]),
+        hidden: ["plans".to_string(), "header".to_string()].into(),
+        ..Look::default()
+    };
+    let out = restyle("index.html", SITE, &look, &none, None).unwrap();
+    let at = places(&out, &["\"header\"", "\"faq\"", "\"hero\"", "\"footer\""]);
+    assert!(at.is_sorted(), "{out}");
+    assert!(!out.contains("plans"), "{out}");
+    assert!(restyle("a.css", SITE, &look, &none, None).is_none());
+}
+
+#[test]
+fn логотип_цвета_и_шрифт_подставляются() {
+    let site = site();
+    let look = Look {
+        colors: [(
+            "--main".to_string(),
+            Shade {
+                light: Some("#2C5FA8".into()),
+                dark: None,
+            },
+        )]
+        .into(),
+        logo: Some(BRAND_LOGO.into()),
+        font: Some(FONT_SYSTEM.into()),
+        ..Look::default()
+    };
+    let look = look.checked(&site, &Look::default()).unwrap();
+    let out = restyle(
+        "index.html",
+        SITE,
+        &look,
+        &site.appearance,
+        Some("/logo.png"),
+    )
+    .unwrap();
+    assert!(out.contains("<img src=\"/logo.png\"  data-logo>"), "{out}");
+    assert!(
+        out.contains(
+            "<style>:root:root{--main:#2c5fa8;--font:system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;}@media (prefers-color-scheme:dark){:root:root{--main:#66ffcc;}}</style></head>"
+        ),
+        "{out}"
+    );
+    let out = restyle("index.html", SITE, &look, &site.appearance, None).unwrap();
+    assert!(out.contains("src=\"l.svg\""), "{out}");
+}
+
+#[test]
+fn карточки_собираются_из_каталога() {
+    let card = |name: &str, old: Option<&str>| {
+        let mut card = Card::from([
+            ("name", name.to_string()),
+            ("price", "$2".to_string()),
+            ("link", "/cabinet/pay?tariff=1&period=2".to_string()),
+        ]);
+        card.extend(old.map(|old| ("old", old.to_string())));
+        card
+    };
+    let out = fill_cards(SITE, |id| {
+        assert_eq!(id, "plans");
+        vec![card("<b>", Some("$3")), card("Два", None)]
+    })
+    .unwrap();
+    assert_eq!(out.matches("Взять").count(), 2, "{out}");
+    assert_eq!(out.matches("data-tariff=\"old\"").count(), 1, "{out}");
+    assert!(!out.contains("лишняя"), "{out}");
+    assert!(out.contains(">&lt;b&gt;</b>"), "{out}");
+    assert!(
+        out.contains("href=\"/cabinet/pay?tariff=1&amp;period=2\""),
+        "{out}"
+    );
+    let empty = fill_cards(SITE, |_| Vec::new()).unwrap();
+    assert!(!empty.contains("data-block=\"plans\""), "{empty}");
+    assert!(empty.contains("data-block=\"faq\""), "{empty}");
+    assert!(has_cards(SITE) && !has_cards(PAGE));
+}
+
+#[test]
+fn настройки_вида_проверяются() {
+    let site = site();
+    let saved = Look::default();
+    let bad = [
+        Look {
+            order: keys(&["hero", "hero"]),
+            ..Look::default()
+        },
+        Look {
+            order: keys(&["footer"]),
+            ..Look::default()
+        },
+        Look {
+            hidden: ["footer".to_string()].into(),
+            ..Look::default()
+        },
+        Look {
+            tariffs: [("other".to_string(), 1)].into(),
+            ..Look::default()
+        },
+        Look {
+            colors: [("--x".to_string(), Shade::default())].into(),
+            ..Look::default()
+        },
+        Look {
+            colors: [(
+                "--main".to_string(),
+                Shade {
+                    light: Some("red;}body{display:none".into()),
+                    dark: None,
+                },
+            )]
+            .into(),
+            ..Look::default()
+        },
+        Look {
+            logo: Some("https://example.com/a.png".into()),
+            ..Look::default()
+        },
+        Look {
+            font: Some("x\";}".into()),
+            ..Look::default()
+        },
+    ];
+    for look in bad {
+        assert!(look.clone().checked(&site, &saved).is_err(), "{look:?}");
+    }
+    let old = Look {
+        order: keys(&["gone", "hero"]),
+        ..Look::default()
+    };
+    assert!(old.clone().checked(&site, &old).is_ok());
+}
+
+#[test]
+fn ошибки_разметки_тарифов_и_логотипа() {
+    for bad in [
+        "<div data-tariffs></div>",
+        "<div data-tariffs><p>нет частей</p></div>",
+        "<div data-tariffs><p><b data-tariff=\"cost\">1</b><i data-tariff=\"price\">1</i></p></div>",
+        "<div data-tariffs><p><b data-tariff=\"price\">1<i>2</i></b></p></div>",
+        "<div data-tariffs><p><b data-tariff=\"link\">1</b></p></div>",
+        "<div data-tariffs><p><b data-tariff=\"price\" data-edit=\"a\">1</b></p></div>",
+        "<b data-tariff=\"price\">1</b>",
+        "<i data-logo></i>",
+        "<img data-logo data-edit-image=\"a\" src=\"a\">",
+    ] {
+        let source = format!("<p data-edit=\"x\">1</p>{bad}");
+        assert_eq!(
+            read_one(&source).problems.len(),
+            1,
+            "{bad}: {:?}",
+            read_one(&source).problems
+        );
+    }
+    let named = |css: &str| {
+        super::read([
+            ("index.html", "<p data-edit=\"x\">1</p>".as_bytes()),
+            ("a.css", css.as_bytes()),
+            ("template.json", NAMED.as_bytes()),
+        ])
+        .unwrap()
+        .problems
+        .len()
+    };
+    assert_eq!(named(":root{--main:#fff;--font:x}"), 0);
+    assert_eq!(named("/* :root{--main:#fff} */ html{--font:x}"), 1);
+    assert_eq!(named(":root{--main:red;--font:x}"), 1);
 }

@@ -142,6 +142,14 @@ impl StaticLanding {
         })
     }
 
+    pub async fn offers(&self, state: &AppState, lang: Locale) -> Vec<PublicOffer> {
+        let cached = self.inputs(state, lang).await.offers.clone();
+        if cached.is_empty() {
+            return sn_domain::lang::scope(lang, catalog(state)).await;
+        }
+        cached
+    }
+
     async fn inputs(&self, state: &AppState, lang: Locale) -> Arc<Inputs> {
         let epoch = state.services.squad_countries_epoch();
         let mut cached = self.inputs.lock().await;
@@ -161,15 +169,19 @@ impl StaticLanding {
     }
 }
 
-async fn load(state: &AppState) -> Inputs {
-    let bot = crate::routes::system::bot_username(state).await;
-    let offers = match state.services.checkout().public_catalog().await {
+async fn catalog(state: &AppState) -> Vec<PublicOffer> {
+    match state.services.checkout().public_catalog().await {
         Ok(offers) => offers,
         Err(err) => {
             tracing::warn!(error = %err, "каталог для разметки лендинга не загрузился");
             Vec::new()
         }
-    };
+    }
+}
+
+async fn load(state: &AppState) -> Inputs {
+    let bot = crate::routes::system::bot_username(state).await;
+    let offers = catalog(state).await;
     Inputs { bot, offers }
 }
 
@@ -319,7 +331,7 @@ fn count(n: u64, key: &str, lang: Locale) -> String {
     format!("{}{NBSP}{}", group_digits(n, lang), plural(n, key, lang))
 }
 
-fn money(value: Money, lang: Locale) -> String {
+pub(crate) fn money(value: Money, lang: Locale) -> String {
     let sign = if value.minor < 0 {
         MINUS.to_string()
     } else {
@@ -400,7 +412,7 @@ fn servers_where(codes: &[String], lang: Locale) -> Option<String> {
     })
 }
 
-fn traffic_text(policy: &TrafficPolicy, lang: Locale) -> String {
+pub(crate) fn traffic_text(policy: &TrafficPolicy, lang: Locale) -> String {
     let limit = policy.limit_bytes.unwrap_or(0);
     if limit == 0 {
         return word("traffic.unlimited", lang).to_string();
@@ -464,7 +476,18 @@ fn row_traits(row: &[&PublicOffer], lang: Locale) -> (Vec<String>, Vec<Vec<Strin
     (common, own)
 }
 
-fn term_name(period: &PeriodOffer, lang: Locale) -> String {
+pub(crate) fn devices_text(devices: u32, lang: Locale) -> String {
+    count(devices.into(), "device", lang)
+}
+
+pub(crate) fn month_text(price: Money, lang: Locale) -> String {
+    fill(
+        word("plans.per_month", lang),
+        &[("price", &money(price, lang))],
+    )
+}
+
+pub(crate) fn term_name(period: &PeriodOffer, lang: Locale) -> String {
     if period.days >= MONTH_DAYS {
         count(period.months.into(), "month", lang)
     } else {

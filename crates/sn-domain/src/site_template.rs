@@ -6,9 +6,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 mod html;
+mod look;
+mod page;
 mod safety;
 
 use html::{Attr, Token, line_at, tokens};
+pub use look::{
+    Appearance, BRAND_LOGO, ColorVar, FONT_ONEST, FONT_SYSTEM, FONTS, Look, Shade, font_file,
+};
+use look::{COLORS_MAX, good_variable, hex_color, variables};
+pub use page::{PARTS, arrange, fill_cards, has_cards, restyle};
+use page::{Page, page_of};
 pub use safety::{link_problem, unsafe_places};
 
 pub const NAMES: &str = "template.json";
@@ -26,6 +34,9 @@ const EDIT_IMAGE: &str = "data-edit-image";
 const BLOCK: &str = "data-block";
 const OTHER_BLOCK: &str = "other";
 const NO_TEXT_IN: [&str; 6] = ["script", "style", "textarea", "iframe", "select", "svg"];
+
+pub type Card = BTreeMap<&'static str, String>;
+type Edits = Vec<(Range<usize>, String)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,12 +78,16 @@ pub struct Block {
     pub key: String,
     pub name: String,
     pub page: String,
+    pub group: Option<usize>,
+    pub tariffs: Vec<String>,
     pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Template {
     pub blocks: Vec<Block>,
+    pub appearance: Appearance,
+    pub language: Option<String>,
 }
 
 impl Template {
@@ -83,6 +98,7 @@ impl Template {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Slot {
+    at: usize,
     kind: FieldKind,
     key: String,
     block: String,
@@ -129,14 +145,44 @@ fn find<'t>(attrs: &'t [Attr], name: &str) -> Option<&'t Attr> {
     attrs.iter().find(|attr| attr.name == name)
 }
 
+fn has_mark(list: &[Token], names: &[&str]) -> bool {
+    list.iter().any(|token| match token {
+        Token::Open { attrs, .. } => names.iter().any(|name| find(attrs, name).is_some()),
+        _ => false,
+    })
+}
+
 pub fn marked(source: &str) -> bool {
-    source.to_ascii_lowercase().contains(EDIT)
-        && tokens(source).iter().any(|token| match token {
-            Token::Open { attrs, .. } => [EDIT, EDIT_LINK, EDIT_IMAGE]
-                .iter()
-                .any(|name| find(attrs, name).is_some()),
-            _ => false,
-        })
+    let lower = source.to_ascii_lowercase();
+    if !lower.contains(EDIT) && !lower.contains(page::CARDS) {
+        return false;
+    }
+    let list = tokens(source);
+    has_mark(&list, &[EDIT, EDIT_LINK, EDIT_IMAGE])
+        || (has_mark(&list, &[page::CARDS]) && has_mark(&list, &[page::PART]))
+}
+
+fn readable_marks(names: &[&str]) -> String {
+    names.join(", ")
+}
+
+fn apply(source: &str, mut edits: Edits) -> Option<String> {
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut out = String::with_capacity(source.len());
+    let mut from = 0;
+    for (range, text) in edits {
+        if range.start < from {
+            continue;
+        }
+        out.push_str(&source[from..range.start]);
+        out.push_str(&text);
+        from = range.end;
+    }
+    out.push_str(&source[from..]);
+    Some(out)
 }
 
 struct Scan<'s> {
@@ -285,6 +331,7 @@ impl Scan<'_> {
             .or_else(|| key.split_once('.').map(|(first, _)| first.to_string()))
             .unwrap_or_else(|| OTHER_BLOCK.to_string());
         self.slots.push(Slot {
+            at: range.start,
             kind,
             key,
             block,
@@ -294,7 +341,7 @@ impl Scan<'_> {
     }
 }
 
-fn scan(file: &str, source: &str) -> (Vec<Slot>, Vec<Problem>) {
+fn scan(file: &str, source: &str, page: &Page) -> (Vec<Slot>, Vec<Problem>) {
     let list = tokens(source);
     let mut out = Scan {
         file,
@@ -323,8 +370,13 @@ fn scan(file: &str, source: &str) -> (Vec<Slot>, Vec<Problem>) {
                     .clone()
                     .or_else(|| stack.iter().rev().find_map(|(_, block)| block.clone()));
                 let in_picture = stack.iter().any(|(name, _)| name == "picture");
-                for kind in [FieldKind::Text, FieldKind::Link, FieldKind::Image] {
-                    out.slot(&list, index, kind, block.as_deref(), in_picture);
+                let kinds: &[FieldKind] = if page.dropped(range.start) {
+                    &[]
+                } else {
+                    &[FieldKind::Text, FieldKind::Link, FieldKind::Image]
+                };
+                for kind in kinds {
+                    out.slot(&list, index, *kind, block.as_deref(), in_picture);
                 }
                 let foreign = stack
                     .iter()
@@ -348,6 +400,8 @@ fn scan(file: &str, source: &str) -> (Vec<Slot>, Vec<Problem>) {
 struct Names {
     blocks: HashMap<String, String>,
     fields: HashMap<String, String>,
+    colors: HashMap<String, String>,
+    font: Option<String>,
 }
 
 fn names(raw: &[u8]) -> Result<Names, Problem> {
@@ -360,7 +414,7 @@ fn names(raw: &[u8]) -> Result<Names, Problem> {
             return Ok(HashMap::new());
         };
         let Some(map) = found.as_object() else {
-            return Err(fail("blocks и fields — это списки «имя: название»"));
+            return Err(fail("blocks, fields и colors — это списки «имя: название»"));
         };
         map.iter()
             .map(|(key, label)| match label.as_str().map(str::trim) {
@@ -382,9 +436,28 @@ fn names(raw: &[u8]) -> Result<Names, Problem> {
     if !value.is_object() {
         return Err(fail("нужен объект с blocks и fields"));
     }
+    let colors = group("colors")?;
+    if colors.len() > COLORS_MAX {
+        return Err(fail(&format!("цветов может быть не больше {COLORS_MAX}")));
+    }
+    let font = value
+        .get("font")
+        .map(|raw| raw.as_str().unwrap_or_default());
+    if !colors
+        .keys()
+        .map(String::as_str)
+        .chain(font)
+        .all(good_variable)
+    {
+        return Err(fail(
+            "colors и font: нужны имена переменных CSS, например --main",
+        ));
+    }
     Ok(Names {
         blocks: group("blocks")?,
         fields: group("fields")?,
+        colors,
+        font: font.map(str::to_string),
     })
 }
 
@@ -442,24 +515,90 @@ pub struct Read {
     pub problems: Vec<Problem>,
 }
 
+fn appearance_of(names: &Names, css: &[&str]) -> (Appearance, Vec<Problem>) {
+    let mut problems = Vec::new();
+    let mut colors: Vec<ColorVar> = Vec::new();
+    let mut font = false;
+    for variable in css.iter().flat_map(|css| variables(css)) {
+        font |= names.font.as_ref() == Some(&variable.name);
+        let Some(label) = names.colors.get(&variable.name) else {
+            continue;
+        };
+        let at = colors
+            .iter()
+            .position(|color| color.name == variable.name)
+            .unwrap_or_else(|| {
+                colors.push(ColorVar {
+                    name: variable.name.clone(),
+                    label: label.clone(),
+                    light: None,
+                    dark: None,
+                });
+                colors.len() - 1
+            });
+        match hex_color(&variable.value) {
+            Some(value) if variable.dark => colors[at].dark = Some(value),
+            Some(value) => colors[at].light = Some(value),
+            None => problems.push(Problem::file(
+                NAMES,
+                format!("{}: в стилях нужен цвет вида #1F7A5A", variable.name),
+            )),
+        }
+    }
+    let mut lost: Vec<&String> = names
+        .colors
+        .keys()
+        .filter(|name| !colors.iter().any(|color| color.name == **name))
+        .chain(names.font.iter().filter(|_| !font))
+        .collect();
+    lost.sort();
+    problems.extend(lost.into_iter().map(|name| {
+        Problem::file(
+            NAMES,
+            format!("{name}: такой переменной нет в :root в стилях"),
+        )
+    }));
+    let appearance = Appearance {
+        colors,
+        font: names.font.clone().filter(|_| font),
+        logo: false,
+    };
+    (appearance, problems)
+}
+
+fn styles_in(source: &str) -> Vec<&str> {
+    let list = tokens(source);
+    list.windows(2)
+        .filter_map(|pair| match pair {
+            [Token::Open { name, .. }, Token::Text(text)] if name == "style" => {
+                Some(&source[text.clone()])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn read<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Option<Read> {
     let mut pages: Vec<(&str, &str)> = Vec::new();
     let mut problems = Vec::new();
     let mut labels: Option<&[u8]> = None;
+    let mut css: Vec<&str> = Vec::new();
     let mut any = false;
     for (path, bytes) in files {
         if path == NAMES {
             labels = Some(bytes);
         }
+        if content_type(path) == "text/css" {
+            css.extend(std::str::from_utf8(bytes));
+        }
         if !is_html(path) {
             continue;
         }
         match std::str::from_utf8(bytes) {
-            Ok(source) if marked(source) => {
-                any = true;
+            Ok(source) => {
+                any |= marked(source);
                 pages.push((path, source));
             }
-            Ok(_) => {}
             Err(_) if marked(&String::from_utf8_lossy(bytes)) => {
                 any = true;
                 problems.push(Problem::file(path, "сохраните страницу в кодировке UTF-8"));
@@ -479,17 +618,73 @@ pub fn read<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Option<
         }
         None => Names::default(),
     };
+    css.extend(pages.iter().flat_map(|(_, source)| styles_in(source)));
+    let (mut appearance, found) = appearance_of(&labels, &css);
+    problems.extend(found);
     let mut blocks: Vec<Block> = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut groups: Vec<(&str, usize)> = Vec::new();
+    let mut language = None;
+    let add = |blocks: &mut Vec<Block>, key: &str, path: &str, group: Option<usize>| -> usize {
+        if let Some(at) = blocks.iter().position(|block| block.key == key) {
+            return at;
+        }
+        blocks.push(Block {
+            name: labels
+                .blocks
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| readable(key)),
+            key: key.to_string(),
+            page: path.to_string(),
+            group,
+            tariffs: Vec::new(),
+            fields: Vec::new(),
+        });
+        blocks.len() - 1
+    };
     for (path, source) in pages {
-        let (slots, found) = scan(path, source);
+        let page = page_of(path, source);
+        let (slots, found) = scan(path, source, &page);
         problems.extend(found);
-        for slot in slots {
+        appearance.logo |= page.logo;
+        if path == crate::own_site::INDEX {
+            language = page.language.clone();
+        }
+        let mut sections = page.sections.iter().peekable();
+        let mut shelves = page.cards.iter().peekable();
+        let ends = slots.iter().map(|slot| slot.at).chain([usize::MAX]);
+        let mut slots = slots.iter();
+        for end in ends {
+            while let Some(section) = sections.next_if(|section| section.at <= end) {
+                let group = section.group.map(|parent| {
+                    let place = (path, parent);
+                    groups
+                        .iter()
+                        .position(|group| *group == place)
+                        .unwrap_or_else(|| {
+                            groups.push(place);
+                            groups.len() - 1
+                        })
+                });
+                add(&mut blocks, &section.key, path, group);
+            }
+            while let Some(cards) = shelves.next_if(|cards| cards.at <= end) {
+                let key = cards.block.as_deref().unwrap_or(&cards.id);
+                let at = add(&mut blocks, key, path, None);
+                if !blocks.iter().any(|block| block.tariffs.contains(&cards.id)) {
+                    blocks[at].tariffs.push(cards.id.clone());
+                }
+            }
+            let Some(slot) = slots.next() else {
+                continue;
+            };
             let id = field_id(slot.kind, &slot.key);
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let field = Field {
+            let at = add(&mut blocks, &slot.block, path, None);
+            blocks[at].fields.push(Field {
                 id,
                 kind: slot.kind,
                 name: labels
@@ -497,25 +692,15 @@ pub fn read<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Option<
                     .get(&slot.key)
                     .cloned()
                     .unwrap_or_else(|| readable(&slot.key)),
-                key: slot.key,
-                original: slot.original,
-            };
-            if let Some(block) = blocks.iter_mut().find(|block| block.key == slot.block) {
-                block.fields.push(field);
-            } else {
-                blocks.push(Block {
-                    name: labels
-                        .blocks
-                        .get(&slot.block)
-                        .cloned()
-                        .unwrap_or_else(|| readable(&slot.block)),
-                    key: slot.block,
-                    page: path.to_string(),
-                    fields: vec![field],
-                });
-            }
+                key: slot.key.clone(),
+                original: slot.original.clone(),
+            });
         }
+        problems.extend(page.problems);
     }
+    blocks.retain(|block| {
+        block.group.is_some() || !block.tariffs.is_empty() || !block.fields.is_empty()
+    });
     if seen.len() > FIELDS_MAX {
         problems.push(Problem::file(
             crate::own_site::INDEX,
@@ -523,7 +708,11 @@ pub fn read<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> Option<
         ));
     }
     Some(Read {
-        template: Template { blocks },
+        template: Template {
+            blocks,
+            appearance,
+            language,
+        },
         problems,
     })
 }
@@ -532,8 +721,8 @@ pub fn render(path: &str, source: &str, values: &BTreeMap<String, String>) -> Op
     if values.is_empty() || !is_html(path) || !marked(source) {
         return None;
     }
-    let (slots, _) = scan(path, source);
-    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let (slots, _) = scan(path, source, &page_of(path, source));
+    let mut edits: Edits = Vec::new();
     for slot in slots {
         let Some(value) = values.get(&field_id(slot.kind, &slot.key)) else {
             continue;
@@ -554,22 +743,7 @@ pub fn render(path: &str, source: &str, values: &BTreeMap<String, String>) -> Op
             }
         }
     }
-    if edits.is_empty() {
-        return None;
-    }
-    edits.sort_by_key(|(range, _)| range.start);
-    let mut out = String::with_capacity(source.len());
-    let mut from = 0;
-    for (range, text) in edits {
-        if range.start < from {
-            continue;
-        }
-        out.push_str(&source[from..range.start]);
-        out.push_str(&text);
-        from = range.end;
-    }
-    out.push_str(&source[from..]);
-    Some(out)
+    apply(source, edits)
 }
 
 pub fn image_file(value: &str) -> Option<&str> {

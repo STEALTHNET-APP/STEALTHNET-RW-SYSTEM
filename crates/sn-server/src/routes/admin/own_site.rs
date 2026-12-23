@@ -1,6 +1,7 @@
 use super::themes::{rejection, zip_response};
 use crate::error::ApiResult;
 use crate::extract::{ApiJson, ApiQuery, CurrentAdmin};
+use crate::own_site_cards::{Shelf, shelf_of};
 use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
@@ -11,13 +12,15 @@ use serde::Deserialize;
 use sn_domain::access::Permission;
 use sn_domain::image::LANDING_MAX_BYTES;
 use sn_domain::own_site::ARCHIVE_MAX_BYTES;
-use sn_domain::site_template::VALUES_MAX_BYTES;
+use sn_domain::site_template::{Look, VALUES_MAX_BYTES};
+use sn_domain::theme::FONT_MAX_BYTES;
 use sn_services::own_site::{INVALID, OwnSiteView, Uploaded};
 use sn_services::own_site_fields::{FieldImage, FieldsView};
 use std::collections::BTreeMap;
 
 const UPLOAD_LIMIT: usize = ARCHIVE_MAX_BYTES as usize + 64 * 1024;
 const IMAGE_LIMIT: usize = LANDING_MAX_BYTES + 64 * 1024;
+const FONT_LIMIT: usize = FONT_MAX_BYTES + 64 * 1024;
 const FIELDS_LIMIT: usize = VALUES_MAX_BYTES * 4;
 
 pub fn routes() -> Router<AppState> {
@@ -29,6 +32,11 @@ pub fn routes() -> Router<AppState> {
             put(save_fields)
                 .get(fields)
                 .layer(DefaultBodyLimit::max(FIELDS_LIMIT)),
+        )
+        .route("/settings/own-site/tariffs", get(tariffs))
+        .route(
+            "/settings/own-site/font",
+            post(upload_font).layer(DefaultBodyLimit::max(FONT_LIMIT)),
         )
         .route(
             "/settings/own-site/image",
@@ -51,6 +59,8 @@ struct Switch {
 struct SavedFields {
     version: String,
     values: BTreeMap<String, String>,
+    #[serde(default)]
+    look: Option<Look>,
     #[serde(default)]
     forget_lost: bool,
 }
@@ -118,9 +128,36 @@ async fn save_fields(
             .save_fields(
                 &body.version,
                 body.values,
+                body.look,
                 body.forget_lost,
                 admin.0.admin_id,
             )
+            .await?,
+    ))
+}
+
+async fn tariffs(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Option<Shelf>>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(match state.services.own_site().files().await? {
+        Some(files) => Some(shelf_of(&state, &files).await),
+        None => None,
+    }))
+}
+
+async fn upload_font(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    body: Bytes,
+) -> ApiResult<Json<FieldImage>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .own_site()
+            .upload_font(&body, admin.0.admin_id)
             .await?,
     ))
 }

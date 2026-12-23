@@ -15,7 +15,7 @@ use sn_domain::own_site::{
     SITE_MAX_BYTES, SKIPPED_SHOWN, SkipReason, Skipped,
 };
 use sn_domain::settings::keys;
-use sn_domain::site_template::{self, Template};
+use sn_domain::site_template::{self, Look, Template};
 use sn_domain::theme::{PROBLEMS_SHOWN, Problem};
 use sn_store::{Db, OwnSiteFile};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,18 +89,30 @@ pub struct SiteFile {
     pub content_type: String,
     pub bytes: Bytes,
     pub etag: String,
+    pub draft: Option<Bytes>,
+    pub cards: bool,
 }
 
 #[derive(Debug)]
 pub struct SiteFiles {
     pub version: String,
     pub template: Option<Template>,
-    rev: String,
+    pub look: Look,
+    mark: String,
     files: HashMap<String, Arc<SiteFile>>,
 }
 
+fn mark_of(fields: &OwnSiteFields, brand: Option<&str>) -> String {
+    format!("{}|{}", fields.rev, brand.unwrap_or_default())
+}
+
 impl SiteFiles {
-    fn of(mut files: Vec<OwnSiteFile>, template: bool, fields: &OwnSiteFields) -> SiteFiles {
+    fn of(
+        mut files: Vec<OwnSiteFile>,
+        template: bool,
+        fields: &OwnSiteFields,
+        brand: Option<&str>,
+    ) -> SiteFiles {
         let version = version_of(&files);
         let template = template
             .then(|| read_template(&files).map(|read| read.template))
@@ -110,7 +122,27 @@ impl SiteFiles {
         }
         let files = files
             .into_iter()
-            .map(|file| {
+            .map(|mut file| {
+                let mut draft = None;
+                let mut cards = false;
+                if let Some(template) = &template
+                    && own_site::is_page(&file.content_type)
+                    && let Ok(source) = std::str::from_utf8(&file.bytes)
+                {
+                    cards = site_template::has_cards(source);
+                    let look = &fields.look;
+                    if let Some(next) = site_template::restyle(
+                        &file.path,
+                        source,
+                        look,
+                        &template.appearance,
+                        brand,
+                    ) {
+                        file.sha256 = hex::encode(Sha256::digest(next.as_bytes()));
+                        let before = std::mem::replace(&mut file.bytes, next.into_bytes());
+                        draft = Some(Bytes::from(before));
+                    }
+                }
                 let etag = format!("\"{}\"", &file.sha256[..file.sha256.len().min(ETAG_LEN)]);
                 (
                     file.path,
@@ -118,6 +150,8 @@ impl SiteFiles {
                         content_type: file.content_type,
                         bytes: Bytes::from(file.bytes),
                         etag,
+                        draft,
+                        cards,
                     }),
                 )
             })
@@ -125,7 +159,8 @@ impl SiteFiles {
         SiteFiles {
             version,
             template,
-            rev: fields.rev.clone(),
+            look: fields.look.clone(),
+            mark: mark_of(fields, brand),
             files,
         }
     }
@@ -146,12 +181,12 @@ pub struct SiteCache {
 }
 
 impl SiteCache {
-    fn matching(&self, version: &str, rev: &str) -> Option<Arc<SiteFiles>> {
+    fn matching(&self, version: &str, mark: &str) -> Option<Arc<SiteFiles>> {
         let current = match self.current.read() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        current.filter(|files| files.version == version && files.rev == rev)
+        current.filter(|files| files.version == version && files.mark == mark)
     }
 
     fn put(&self, files: Option<Arc<SiteFiles>>) {
@@ -660,19 +695,21 @@ impl<'a> OwnSiteOps<'a> {
         } else {
             &empty
         };
+        let brand = settings.logo_url();
+        let mark = mark_of(fields, brand.as_deref());
         let cache = self.services.own_site_cache();
-        if let Some(files) = cache.matching(version, &fields.rev) {
+        if let Some(files) = cache.matching(version, &mark) {
             return Ok(Some(files));
         }
         let _loading = cache.loading.lock().await;
-        if let Some(files) = cache.matching(version, &fields.rev) {
+        if let Some(files) = cache.matching(version, &mark) {
             return Ok(Some(files));
         }
         let rows = self.services.store().conn().await?.own_site().all().await?;
         if rows.is_empty() {
             return Ok(None);
         }
-        let files = Arc::new(SiteFiles::of(rows, template, fields));
+        let files = Arc::new(SiteFiles::of(rows, template, fields, brand.as_deref()));
         if files.version != version {
             tracing::info!(
                 expected = version,

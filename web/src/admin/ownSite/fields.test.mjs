@@ -6,7 +6,7 @@ const title = { id: 'text:hero.title', kind: 'text', key: 'hero.title', name: '�
 const button = { id: 'text:hero.button', kind: 'text', key: 'hero.button', name: 'Кнопка', original: 'Войти' };
 const link = { id: 'link:hero.button', kind: 'link', key: 'hero.button', name: 'Кнопка', original: '/cabinet' };
 const image = { id: 'image:hero.image', kind: 'image', key: 'hero.image', name: 'Картинка', original: 'images/a.svg' };
-const block = { key: 'hero', name: 'Первый экран', page: 'index.html', fields: [title, button, link, image] };
+const block = { key: 'hero', name: 'Первый экран', page: 'index.html', group: 0, tariffs: [], fields: [title, button, link, image] };
 const limits = { text: 10, link: 30, image_bytes: 100 };
 
 test('текст кнопки и её ссылка стоят вместе', () => {

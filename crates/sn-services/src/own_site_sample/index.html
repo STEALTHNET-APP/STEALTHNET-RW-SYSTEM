@@ -8,8 +8,12 @@
   </head>
   <body>
     <header class="top" data-block="header">
-      <strong data-edit="header.name">Мой сервис</strong>
+      <span class="brand">
+        <img src="images/logo.svg" alt="" width="36" height="36" data-logo />
+        <strong data-edit="header.name">Мой сервис</strong>
+      </span>
       <nav>
+        <a href="#plans" data-edit="header.plans">Тарифы</a>
         <a href="#faq" data-edit="header.faq">Вопросы</a>
         <a href="/cabinet" data-edit="header.login" data-edit-link>Войти</a>
       </nav>
@@ -26,6 +30,22 @@
           </p>
         </div>
         <img src="images/hero.svg" alt="" width="640" height="440" data-edit-image="hero.image" />
+      </section>
+
+      <section id="plans" data-block="plans">
+        <h2 data-edit="plans.title">Тарифы</h2>
+        <div class="plans" data-tariffs>
+          <article class="plan">
+            <h3 data-tariff="name">Стандарт</h3>
+            <p data-tariff="term">1 месяц</p>
+            <p class="price">
+              <strong data-tariff="price">$2.99</strong>
+              <s data-tariff="old">$3.99</s>
+            </p>
+            <p class="soft" data-tariff="month">$2.99 в месяц</p>
+            <a class="button" data-tariff="link" href="/cabinet/pay" data-edit="plans.button">Выбрать</a>
+          </article>
+        </div>
       </section>
 
       <section id="faq" data-block="faq">

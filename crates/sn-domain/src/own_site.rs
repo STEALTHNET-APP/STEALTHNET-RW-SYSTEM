@@ -48,6 +48,8 @@ pub struct OwnSiteFields {
     pub rev: String,
     #[serde(default)]
     pub values: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub look: crate::site_template::Look,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

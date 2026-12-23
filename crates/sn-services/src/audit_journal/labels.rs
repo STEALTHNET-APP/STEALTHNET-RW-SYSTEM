@@ -3108,6 +3108,7 @@ const VALUES: &[(&str, &str, &str)] = &[
         "Изменены тексты, ссылки и картинки",
     ),
     ("action", "image_uploaded", "Загружена картинка"),
+    ("action", "font_uploaded", "Загружен шрифт"),
     ("action", "enabled", "Включено"),
     ("action", "disabled", "Выключено"),
     ("action", "removed", "Удалено"),

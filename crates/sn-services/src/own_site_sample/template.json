@@ -2,15 +2,25 @@
   "blocks": {
     "header": "Шапка",
     "hero": "Первый экран",
+    "plans": "Тарифы",
     "faq": "Вопросы",
     "footer": "Подвал"
   },
   "fields": {
     "page.title": "Заголовок вкладки",
     "header.name": "Название сервиса",
-    "header.faq": "Пункт меню",
+    "header.plans": "Меню: тарифы",
+    "header.faq": "Меню: вопросы",
     "header.login": "Кнопка входа",
     "hero.button2": "Вторая кнопка",
     "footer.contact": "Связь с вами"
-  }
+  },
+  "colors": {
+    "--main": "Главный",
+    "--on-main": "Текст кнопок",
+    "--back": "Фон",
+    "--card": "Карточки",
+    "--text": "Текст"
+  },
+  "font": "--font"
 }

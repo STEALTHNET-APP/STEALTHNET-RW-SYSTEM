@@ -1,5 +1,6 @@
 use crate::cookies::readable;
 use crate::extract::{client_ip, cookie};
+use crate::own_site_cards::with_cards;
 use crate::routes::module_pages::SANDBOX;
 use crate::state::AppState;
 use crate::web::{UNSEARCHABLE, preview_bot, robots_header};
@@ -13,6 +14,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 use sn_domain::module::ModuleId;
 use sn_domain::own_site::{self, Found, INDEX};
+use sn_domain::site_template::font_file;
 use sn_modules::catalog::referral::clean_code;
 use sn_modules::catalog::start_param::Utm;
 use sn_modules::catalog::utm::visit::record_visit;
@@ -33,6 +35,7 @@ const ENTRY_MARK: &str = "-tg";
 const TELEGRAM_ENTRY: &str = "<script>(function(){var h=location.hash;if(/[#&?]tgWebAppData=/.test(h))location.replace('/app'+location.search+h)})()</script>";
 const EDIT_ENTRY: &str = include_str!("own_site_edit.js");
 const EDIT_QUERY: &str = "edit=1";
+const ETAG_LEN: usize = 24;
 const EDIT_ETAG: &str = "-edit";
 static SCRIPTS: LazyLock<String> = LazyLock::new(|| {
     let entry = TELEGRAM_ENTRY
@@ -48,6 +51,21 @@ static SCRIPTS: LazyLock<String> = LazyLock::new(|| {
         })
         .join(" ")
 });
+const FONT_CACHE: &str = "public, max-age=31536000, immutable";
+const ONEST: [(&str, &[u8]); 3] = [
+    (
+        "onest-latin.woff2",
+        include_bytes!("own_site_fonts/onest-latin.woff2"),
+    ),
+    (
+        "onest-latin-ext.woff2",
+        include_bytes!("own_site_fonts/onest-latin-ext.woff2"),
+    ),
+    (
+        "onest-cyrillic.woff2",
+        include_bytes!("own_site_fonts/onest-cyrillic.woff2"),
+    ),
+];
 const ROBOT_WORDS: [&str; 5] = ["bot", "crawl", "spider", "preview", "headless"];
 pub const PREVIEW_PREFIX: &str = "/api/public/own-site/";
 const PREVIEW_GONE: &str =
@@ -58,6 +76,36 @@ pub fn routes() -> Router<AppState> {
         .route("/api/public/own-site/{version}", get(preview))
         .route("/api/public/own-site/{version}/", get(preview))
         .route("/api/public/own-site/{version}/{*rest}", get(preview))
+        .route("/api/public/own-site-font/{file}", get(font))
+}
+
+async fn font(
+    State(state): State<AppState>,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    let found = match ONEST.iter().find(|(name, _)| *name == file) {
+        Some((_, bytes)) => Bytes::from_static(bytes),
+        None => {
+            let Some(tag) = font_file(&file) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            match state.services.own_site().font_file(tag).await {
+                Ok(Some(bytes)) => Bytes::from(bytes),
+                Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+                Err(err) => return crate::error::ApiError::from(err).into_response(),
+            }
+        }
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "font/woff2"),
+            (header::CACHE_CONTROL, FONT_CACHE),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
+        found,
+    )
+        .into_response()
 }
 
 async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> Response {
@@ -92,11 +140,17 @@ async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> R
             Some(file) if editing && own_site::is_page(&file.content_type) => {
                 deliver(&state, &asked, &with_editor(&file), StatusCode::OK, false)
             }
-            Some(file) => deliver(&state, &asked, &file, StatusCode::OK, false),
+            Some(file) => {
+                let file = with_cards(&state, &files, file).await;
+                deliver(&state, &asked, &file, StatusCode::OK, false)
+            }
             None => StatusCode::NOT_FOUND.into_response(),
         },
         None => match files.get(NOT_FOUND_PAGE) {
-            Some(page) => deliver(&state, &asked, &page, StatusCode::NOT_FOUND, false),
+            Some(page) => {
+                let page = with_cards(&state, &files, page).await;
+                deliver(&state, &asked, &page, StatusCode::NOT_FOUND, false)
+            }
             None => StatusCode::NOT_FOUND.into_response(),
         },
     };
@@ -141,7 +195,7 @@ fn restrict(response: &mut Response, policy: Option<HeaderValue>) {
 }
 
 fn with_editor(file: &SiteFile) -> SiteFile {
-    let mut bytes = file.bytes.to_vec();
+    let mut bytes = file.draft.as_ref().unwrap_or(&file.bytes).to_vec();
     bytes.extend_from_slice(b"\n<script>");
     bytes.extend_from_slice(EDIT_ENTRY.as_bytes());
     bytes.extend_from_slice(b"</script>");
@@ -149,7 +203,14 @@ fn with_editor(file: &SiteFile) -> SiteFile {
         content_type: file.content_type.clone(),
         bytes: Bytes::from(bytes),
         etag: format!("{}{EDIT_ETAG}\"", file.etag.trim_end_matches('"')),
+        draft: None,
+        cards: false,
     }
+}
+
+pub(crate) fn etag_of(bytes: &[u8]) -> String {
+    let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(bytes));
+    format!("\"{}\"", &digest[..ETAG_LEN])
 }
 
 fn gone() -> Response {
@@ -213,7 +274,7 @@ pub async fn respond(state: &AppState, dir: &Path, ask: Ask<'_>) -> Option<Respo
             if !ask.page && panel_has(dir, &key).await {
                 return None;
             }
-            let file = files.get(&key)?;
+            let file = with_cards(state, &files, files.get(&key)?).await;
             let entry = ask.opens_app && key == INDEX;
             let mut response = deliver(state, ask.headers, &file, StatusCode::OK, entry);
             if own_site::is_page(&file.content_type) {
@@ -243,7 +304,7 @@ async fn missing(
     {
         return None;
     }
-    let page = files.get(NOT_FOUND_PAGE)?;
+    let page = with_cards(state, files, files.get(NOT_FOUND_PAGE)?).await;
     Some(deliver(
         state,
         ask.headers,

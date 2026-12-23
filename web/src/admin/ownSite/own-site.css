@@ -124,16 +124,6 @@
   font-weight: 600;
 }
 
-.lde-row.ows-row {
-  padding-left: 16px;
-}
-
-@media (max-width: 600px) {
-  .lde-row.ows-row {
-    padding-left: 12px;
-  }
-}
-
 .ows-field-head {
   display: flex;
   flex-wrap: wrap;
@@ -168,4 +158,98 @@
 
 .ows-lost .muted {
   overflow-wrap: anywhere;
+}
+
+.ows-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.ows-logo-pic {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+
+.ows-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ows-color-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  align-items: center;
+  gap: 8px;
+}
+
+.ows-colors.two .ows-color-row {
+  grid-template-columns: minmax(0, 1fr) 128px 128px;
+}
+
+.ows-color-head {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ows-color-name {
+  overflow-wrap: anywhere;
+}
+
+.ows-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ows-swatch {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ows-swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.ows-swatch::-webkit-color-swatch {
+  border: 0;
+}
+
+.ows-swatch::-moz-color-swatch {
+  border: 0;
+}
+
+.lde-body .ows-hex {
+  min-width: 0;
+  width: 90px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .ows-colors.two .ows-color-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .ows-colors.two .ows-color-row:not(.ows-color-head) > .ows-color-name {
+    grid-column: 1 / -1;
+  }
+
+  .ows-colors.two .ows-color-head > :first-child {
+    display: none;
+  }
+
+  .ows-color {
+    min-width: 0;
+  }
 }

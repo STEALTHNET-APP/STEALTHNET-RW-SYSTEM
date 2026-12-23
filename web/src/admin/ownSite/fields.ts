@@ -1,8 +1,10 @@
+import type { Appearance, Look } from './look';
+
 export type FieldKind = 'text' | 'link' | 'image';
 
 export type SiteField = { id: string; kind: FieldKind; key: string; name: string; original: string };
 
-export type SiteBlock = { key: string; name: string; page: string; fields: SiteField[] };
+export type SiteBlock = { key: string; name: string; page: string; group: number | null; tariffs: string[]; fields: SiteField[] };
 
 export type Values = Record<string, string>;
 
@@ -11,8 +13,12 @@ export type FieldsView = {
   blocks: SiteBlock[];
   values: Values;
   lost: { id: string; value: string }[];
+  look: Look;
+  appearance: Appearance;
+  brand_logo: string | null;
   images: string;
-  limits: { text: number; link: number; image_bytes: number };
+  fonts: string;
+  limits: { text: number; link: number; image_bytes: number; font_bytes: number };
 };
 
 export type FieldGroup = { key: string; name: string; text?: SiteField; link?: SiteField; image?: SiteField };
@@ -109,6 +115,9 @@ export function linkChoice(value: string): string {
 export function summaryOf(block: SiteBlock, draft: Values): string {
   const texts = block.fields.filter((field) => field.kind === 'text').map((field) => valueOf(field, draft).replace(/\s+/g, ' ').trim());
   const first = texts.find((text) => text && text !== block.name) ?? texts.find(Boolean);
+  if (!first && !block.fields.length) {
+    return '';
+  }
   if (!first) {
     return block.fields.some((field) => field.kind === 'image') ? 'Картинка' : 'Ссылка';
   }
