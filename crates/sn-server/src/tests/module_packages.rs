@@ -642,6 +642,7 @@ pub(super) async fn page_get(
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
+        .header(header::HOST, "panel.example.com")
         .header(header::AUTHORIZATION, "Bearer module-page-token");
     if let Some(cookie) = cookie {
         builder = builder.header(header::COOKIE, cookie);
@@ -702,7 +703,12 @@ async fn страница_модуля_из_архива_открывается_
         .iter()
         .map(|v| v.to_str().unwrap().to_string())
         .collect();
-    assert!(csp.contains(&"default-src 'self'".to_string()), "{csp:?}");
+    assert!(
+        csp.contains(
+            &"default-src 'self' https://panel.example.com http://panel.example.com".to_string()
+        ),
+        "{csp:?}"
+    );
     assert!(
         csp.iter()
             .any(|v| v.starts_with("sandbox allow-scripts") && v.contains("frame-ancestors 'self'")),

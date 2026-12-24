@@ -159,7 +159,7 @@ async fn preview(State(state): State<AppState>, uri: Uri, asked: HeaderMap) -> R
     response
 }
 
-fn source_host(asked: &HeaderMap) -> Option<&str> {
+pub(crate) fn source_host(asked: &HeaderMap) -> Option<&str> {
     asked
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())

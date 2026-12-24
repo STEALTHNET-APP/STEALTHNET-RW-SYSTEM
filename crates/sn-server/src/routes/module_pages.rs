@@ -1,3 +1,4 @@
+use crate::own_site::source_host;
 use crate::state::AppState;
 use axum::Router;
 use axum::body::Body;
@@ -14,6 +15,60 @@ pub fn routes() -> Router<AppState> {
         .route("/m/{id}/{cap}", any(bare))
         .route("/m/{id}/{cap}/", any(root))
         .route("/m/{id}/{cap}/{*rest}", any(page))
+}
+
+fn panel_addresses(headers: &HeaderMap, public_url: Option<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Some(host) = source_host(headers) {
+        found.push(format!("https://{host}"));
+        found.push(format!("http://{host}"));
+    }
+    let public = public_url
+        .and_then(|url| url.parse::<Uri>().ok())
+        .and_then(|url| {
+            let (scheme, host) = (url.scheme_str()?, url.host()?);
+            Some(match url.port_u16() {
+                Some(port) => format!("{scheme}://{host}:{port}"),
+                None => format!("{scheme}://{host}"),
+            })
+        });
+    if let Some(public) = public.filter(|address| !found.contains(address)) {
+        found.push(public);
+    }
+    found
+}
+
+fn reachable(policy: &str, addresses: &[String]) -> String {
+    policy
+        .split(',')
+        .map(|part| {
+            part.split(';')
+                .map(|directive| widened(directive, addresses))
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn widened(directive: &str, addresses: &[String]) -> String {
+    let mut words = directive.split_ascii_whitespace();
+    let fetches = words.next().is_some_and(|name| {
+        let name = name.to_ascii_lowercase();
+        name == "form-action" || name.ends_with("-src") || name.ends_with("-src-elem")
+    });
+    let sources: Vec<&str> = words.collect();
+    if !fetches || !sources.iter().any(|s| s.eq_ignore_ascii_case("'self'")) {
+        return directive.to_string();
+    }
+    let mut out = directive.trim_end().to_string();
+    for address in addresses {
+        if !sources.iter().any(|s| s.eq_ignore_ascii_case(address)) {
+            out.push(' ');
+            out.push_str(address);
+        }
+    }
+    out
 }
 
 fn guarded(mut response: Response) -> Response {
@@ -191,6 +246,7 @@ async fn serve(state: AppState, id: String, cap: String, incoming: Incoming) -> 
         })
         .collect();
     let public_url = state.services.settings().public_url.clone();
+    let addresses = panel_addresses(&headers, public_url.as_deref());
     let result = proxy::forward(
         &entry,
         proxy::Outgoing {
@@ -213,6 +269,11 @@ async fn serve(state: AppState, id: String, cap: String, incoming: Incoming) -> 
     *response.status_mut() = status;
     let out = response.headers_mut();
     for (name, value) in forwarded.headers {
+        let value = if name.eq_ignore_ascii_case("content-security-policy") {
+            reachable(&value, &addresses)
+        } else {
+            value
+        };
         if let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(name.as_bytes()),
             HeaderValue::from_str(&value),
@@ -225,8 +286,12 @@ async fn serve(state: AppState, id: String, cap: String, incoming: Incoming) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::raw_rest;
-    use axum::http::Uri;
+    use super::{panel_addresses, raw_rest, reachable};
+    use axum::http::{HeaderMap, HeaderValue, Uri, header};
+
+    fn addresses() -> Vec<String> {
+        vec!["https://example.com".into(), "http://example.com".into()]
+    }
 
     #[test]
     fn путь_страницы_берётся_как_есть() {
@@ -236,5 +301,58 @@ mod tests {
         assert_eq!(raw_rest(&uri, "nodes", "abc.def"), "/");
         let uri: Uri = "/m/nodes/abc.def/a%2Fb".parse().unwrap();
         assert_eq!(raw_rest(&uri, "nodes", "abc.def"), "/a%2Fb");
+    }
+
+    #[test]
+    fn к_своему_адресу_в_политике_модуля_добавлен_адрес_панели() {
+        let module = "default-src 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'; \
+                      base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+        assert_eq!(
+            reachable(module, &addresses()),
+            "default-src 'none'; script-src 'self' https://example.com http://example.com; \
+             img-src 'self' data: https://example.com http://example.com; \
+             connect-src 'self' https://example.com http://example.com; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        );
+    }
+
+    #[test]
+    fn политика_без_своего_адреса_не_расширяется() {
+        for policy in [
+            "",
+            "default-src 'none'; connect-src https://api.example.com",
+            "frame-ancestors 'self'; base-uri 'self'",
+            "sandbox allow-scripts",
+        ] {
+            assert_eq!(reachable(policy, &addresses()), policy);
+        }
+        assert_eq!(
+            reachable(
+                "connect-src 'self' https://example.com, default-src 'self'",
+                &addresses()
+            ),
+            "connect-src 'self' https://example.com http://example.com, \
+             default-src 'self' https://example.com http://example.com"
+        );
+    }
+
+    #[test]
+    fn адрес_панели_берётся_из_запроса_и_из_настроек() {
+        let mut headers = HeaderMap::new();
+        assert!(panel_addresses(&headers, None).is_empty());
+        headers.insert(header::HOST, HeaderValue::from_static("example.com"));
+        assert_eq!(
+            panel_addresses(&headers, Some("https://example.com/")),
+            addresses()
+        );
+        assert_eq!(
+            panel_addresses(&headers, Some("https://panel.example.com:8443/x"))[2],
+            "https://panel.example.com:8443"
+        );
+        headers.insert(
+            header::HOST,
+            HeaderValue::from_static("a.com; script-src *"),
+        );
+        assert!(panel_addresses(&headers, Some("не адрес")).is_empty());
     }
 }
