@@ -10,6 +10,7 @@ use sn_domain::payment::{RefundMethod, RefundSubscriptionAction};
 use sn_domain::tariff::Tariff;
 use sn_modules::catalog::mail::MailModule;
 use sn_payments::{PaymentRef, ProviderStatus, WebhookOutcome, WebhookReply};
+use sn_remnawave::RemnawaveApi;
 use std::sync::Arc;
 
 struct Shop {
@@ -960,4 +961,27 @@ async fn скрытый_тариф_не_покупается_без_регист
         }
     }
     shop.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn гость_назван_по_почте_покупки_в_админке_и_в_remnawave() {
+    let Some(shop) = shop().await else { return };
+    let mut names = Vec::new();
+    for email in ["Anna.K@example.com", "anna.k@example.org"] {
+        let started = shop.bought(email).await;
+        let guest = shop.guest(&started).await;
+        assert!(shop.emails(guest).await.is_empty());
+        let card = shop.kit.services.clients().card(guest).await.unwrap();
+        assert_eq!(card.login_name.as_deref(), Some("anna.k"));
+        assert!(card.identities.is_empty());
+        let user = card.subscriptions[0].remna.clone().unwrap();
+        names.push(user.username.clone());
+        let created = shop.kit.remna.get_user(user.user_id).await.unwrap();
+        assert_eq!((created.username, created.email), (user.username, None));
+    }
+    assert_eq!(names[0], "anna_k");
+    assert!(
+        names[1].starts_with("anna_k") && names[1] != names[0],
+        "{names:?}"
+    );
 }

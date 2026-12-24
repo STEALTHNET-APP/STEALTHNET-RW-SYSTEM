@@ -188,7 +188,9 @@ pub(super) fn needle_condition(needle: &Needle, args: &mut SqlArgs) -> String {
                  WHERE q.ended_at IS NULL AND q.remna_username IS NOT NULL \
                  AND NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(lower(q.remna_username), w) = 0) \
                  AND NOT EXISTS (SELECT 1 FROM client_identities i WHERE i.client_id = q.client_id \
-                     AND i.kind IN ('telegram', 'email')))",
+                     AND i.kind IN ('telegram', 'email')) \
+                 UNION ALL SELECT q.client_id FROM guest_purchases q WHERE q.email IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM unnest({w}::text[]) w WHERE strpos(lower(q.email), w) = 0))",
                 text = crate::login_search_text!("q"),
             )
         }

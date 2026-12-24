@@ -17,7 +17,8 @@ macro_rules! open_login_email {
 macro_rules! login_name_join {
     ($client:literal) => {
         concat!(
-            "LEFT JOIN LATERAL (SELECT v.name FROM client_identities i CROSS JOIN LATERAL (VALUES \
+            "LEFT JOIN LATERAL (SELECT p.name FROM (SELECT v.rank, i.id, v.name FROM client_identities i \
+                 CROSS JOIN LATERAL (VALUES \
                  (1, CASE WHEN i.kind <> 'yandex' THEN btrim(i.meta ->> 'name') END), \
                  (2, split_part(",
             $crate::open_login_email!("i"),
@@ -25,7 +26,11 @@ macro_rules! login_name_join {
              WHERE tg.meta IS NULL AND em.value IS NULL AND i.client_id = ",
             $client,
             " AND i.kind IN ('google', 'apple', 'yandex', 'clerk') AND v.name <> '' \
-             ORDER BY v.rank, i.id LIMIT 1) login ON true"
+             UNION ALL SELECT 4, g.id, split_part(g.email, '@', 1) FROM guest_purchases g \
+             WHERE tg.meta IS NULL AND em.value IS NULL AND g.client_id = ",
+            $client,
+            " AND g.paid_at IS NOT NULL AND g.email <> '') p \
+             ORDER BY p.rank, p.id LIMIT 1) login ON true"
         )
     };
 }

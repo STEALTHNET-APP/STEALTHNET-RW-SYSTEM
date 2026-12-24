@@ -441,3 +441,90 @@ async fn клиент_сервиса_входа_находится_по_почт
     }
     db.cleanup().await;
 }
+
+async fn guest(conn: &mut Conn, email: &str, paid: bool, number: u8) -> ClientId {
+    let id = client(conn, &Person::NOBODY).await;
+    let purchase = conn
+        .guest_purchases()
+        .create(id, &[number; 32], Utc::now())
+        .await
+        .unwrap();
+    conn.guest_purchases()
+        .fill(
+            purchase.id,
+            &GuestDraft {
+                email: Some(email),
+                start_param: None,
+                referral: None,
+                accepted: &[],
+            },
+        )
+        .await
+        .unwrap();
+    if paid {
+        sqlx::query("UPDATE guest_purchases SET paid_at = now() WHERE id = $1")
+            .bind(purchase.id)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE clients SET awaiting_payment = false WHERE id = $1")
+            .bind(id.0)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    id
+}
+
+async fn listed(conn: &mut Conn, query: Option<&str>) -> Vec<(ClientId, Option<String>)> {
+    conn.clients()
+        .search_at(
+            &ClientFilter {
+                query: query.map(str::to_string),
+                ..ClientFilter::default()
+            },
+            PageRequest::default(),
+            Utc::now(),
+            Currency::Usd,
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.client.id, item.name))
+        .collect()
+}
+
+#[tokio::test]
+async fn покупатель_без_регистрации_назван_по_почте_покупки() {
+    let Some(db) = test_store().await else { return };
+    let mut conn = db.store.conn().await.unwrap();
+    let paid = guest(&mut conn, "anna.guest@example.com", true, 1).await;
+    let waiting = guest(&mut conn, "waiting@example.com", false, 2).await;
+    let nobody = client(&mut conn, &Person::NOBODY).await;
+    let name = Some("anna.guest".to_string());
+    assert_eq!(conn.clients().login_name(paid).await.unwrap(), name);
+    assert_eq!(conn.clients().login_name(waiting).await.unwrap(), None);
+    assert_eq!(conn.clients().login_name(nobody).await.unwrap(), None);
+    let people = conn.clients().people(&[paid]).await.unwrap();
+    assert_eq!((&people[&paid].name, &people[&paid].email), (&name, &None));
+    let all: HashMap<_, _> = listed(&mut conn, None).await.into_iter().collect();
+    assert_eq!(all, HashMap::from([(paid, name.clone()), (nobody, None)]));
+    for query in ["anna", "GUEST anna", "anna.guest@example.com"] {
+        assert_eq!(
+            listed(&mut conn, Some(query)).await,
+            vec![(paid, name.clone())],
+            "{query}"
+        );
+    }
+    assert!(listed(&mut conn, Some("waiting")).await.is_empty());
+    conn.clients()
+        .add_identity(
+            paid,
+            &NewIdentity::new(IdentityKind::Email, "entered@example.com", true).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conn.clients().login_name(paid).await.unwrap(), None);
+    db.cleanup().await;
+}

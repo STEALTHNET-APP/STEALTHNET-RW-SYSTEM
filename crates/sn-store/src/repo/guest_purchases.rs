@@ -276,6 +276,16 @@ impl<'c> GuestPurchasesRepo<'c> {
         .flatten())
     }
 
+    pub async fn email(&mut self, client_id: ClientId) -> StoreResult<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT email FROM guest_purchases WHERE client_id = $1")
+                .bind(client_id.0)
+                .fetch_optional(&mut *self.conn)
+                .await?
+                .flatten(),
+        )
+    }
+
     pub async fn is_open(&mut self, client_id: ClientId) -> StoreResult<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM guest_purchases WHERE client_id = $1 \

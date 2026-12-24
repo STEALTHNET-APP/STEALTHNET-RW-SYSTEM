@@ -584,10 +584,13 @@ pub(crate) async fn name_base(
     let telegram_username = telegram
         .and_then(|i| i.meta.get("username"))
         .and_then(|v| v.as_str());
-    let email = sn_domain::client::shown_email(&identities);
+    let email = match sn_domain::client::shown_email(&identities) {
+        Some(email) => Some(email.to_string()),
+        None => db.guest_purchases().email(client_id).await?,
+    };
     Ok(template.name_base(&NameSource {
         telegram_username,
-        email,
+        email: email.as_deref(),
         telegram_id: telegram.and_then(|i| i.value.parse().ok()),
         client_id,
     }))

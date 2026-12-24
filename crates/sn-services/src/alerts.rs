@@ -1439,9 +1439,18 @@ async fn client_face(db: &mut impl Db, client_id: i64) -> ClientFace {
             telegram: link,
         };
     }
-    match sn_domain::client::shown_email(&identities) {
-        Some(email) => ClientFace {
-            label: email.to_string(),
+    let email = match sn_domain::client::shown_email(&identities) {
+        Some(email) => Some(email.to_string()),
+        None => db
+            .guest_purchases()
+            .email(ClientId(client_id))
+            .await
+            .ok()
+            .flatten(),
+    };
+    match email {
+        Some(label) => ClientFace {
+            label,
             telegram: None,
         },
         None => nameless(None),
