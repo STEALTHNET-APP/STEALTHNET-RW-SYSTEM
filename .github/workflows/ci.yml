@@ -149,6 +149,8 @@ jobs:
           docker tag "$PUBLISHED:check-$GITHUB_SHA" "$LOCAL:sha-$GITHUB_SHA"
           docker push "$LOCAL:sha-$GITHUB_SHA"
           docker image rm "$LOCAL:sha-$GITHUB_SHA" "$PUBLISHED:check-$GITHUB_SHA"
+      - name: ports 80 and 443 are free
+        run: bash tests/ci/free_ports.sh
       - name: install as root
         run: sudo SN_IMAGE_REPO="$LOCAL" SN_OWNER_EMAIL=owner@example.com SN_DOMAIN=panel.localhost SN_WWW=1 ./install.sh | tee "$RUNNER_TEMP/install.log"
       - name: the stealthnet command works from any folder
