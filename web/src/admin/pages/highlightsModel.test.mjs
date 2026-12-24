@@ -52,12 +52,13 @@ test('пробелы и пустой английский не считаютс�
   assert.equal(sameItems([full()], [{ ...full(), seconds: 9 }]), false);
 });
 
-test('обложка обрезается до квадрата, баннер вписывается в 1080×1920', () => {
+test('обложка обрезается до квадрата, баннер вписывается в 1080×2400', () => {
   assert.deepEqual(cutOf('cover', 1200, 800), { sx: 200, sy: 0, sw: 800, sh: 800, width: 256, height: 256 });
   assert.deepEqual(cutOf('cover', 100, 100), { sx: 0, sy: 0, sw: 100, sh: 100, width: 100, height: 100 });
   assert.equal(cutOf('cover', 50, 900), null);
   assert.deepEqual(cutOf('banner', 2160, 3840), { sx: 0, sy: 0, sw: 2160, sh: 3840, width: 1080, height: 1920 });
-  assert.equal(cutOf('banner', 1000, 4000).height, 1920);
+  assert.deepEqual(cutOf('banner', 1080, 2340), { sx: 0, sy: 0, sw: 1080, sh: 2340, width: 1080, height: 2340 });
+  assert.equal(cutOf('banner', 1000, 4000).height, 2400);
   assert.equal(cutOf('banner', 6000, 600), null);
 });
 

@@ -22,7 +22,7 @@ export const HIGHLIGHTS_API = '/api/admin/settings/highlights';
 
 const SIZES: Record<Place, { width: number; height: number; least: number }> = {
   cover: { width: 256, height: 256, least: 64 },
-  banner: { width: 1080, height: 1920, least: 200 },
+  banner: { width: 1080, height: 2400, least: 200 },
 };
 
 export type Cut = { sx: number; sy: number; sw: number; sh: number; width: number; height: number };

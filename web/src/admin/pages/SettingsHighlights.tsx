@@ -206,7 +206,7 @@ function HighlightEditor({ item, name, lang, limits, sections, busy, onPatch, on
           ) : null}
           {more.field}
         </div>
-        <span className="cap">Лучше всего 1080×1920, PNG, JPEG или WebP. Большие картинки уменьшим перед загрузкой</span>
+        <span className="cap">Лучше всего 1080×1920, а под высокий экран iPhone — 1080×2340. PNG, JPEG или WebP, большие картинки уменьшим перед загрузкой</span>
         {error ? (
           <span className="err" role="alert">
             {error}

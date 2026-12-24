@@ -204,6 +204,7 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
       </button>
       <div className="hv-card" ref={card}>
         <div className="hv-stage" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={letGo} onContextMenu={(event) => event.preventDefault()}>
+          {loaded && ready.ok ? <div className="hv-fill" style={{ backgroundImage: `url("${banner.image}")` }} /> : null}
           <img
             key={banner.image}
             src={banner.image}
