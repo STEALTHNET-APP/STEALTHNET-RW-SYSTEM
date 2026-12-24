@@ -2,8 +2,8 @@ import { isSection, type ImageKind, type Phrase } from '../../mini/config';
 import { chars, normalizeUrl, urlProblem, type SectionInfo } from '../miniapp/model';
 
 export type Picture = { tag: string; kind?: ImageKind };
-export type Banner = { image: Picture; button?: { label: Phrase; to: string | null } | null };
-export type Item = { on: boolean; title: Phrase; cover?: Picture | null; miniapp: boolean; cabinet: boolean; seconds: number; banners: Banner[] };
+export type Banner = { image: Picture; image_light?: Picture | null; button?: { label: Phrase; to: string | null } | null };
+export type Item = { on: boolean; title: Phrase; cover?: Picture | null; cover_light?: Picture | null; miniapp: boolean; cabinet: boolean; seconds: number; banners: Banner[] };
 export type HighlightLimits = {
   items: number;
   banners: number;
@@ -69,10 +69,11 @@ export function canonical(items: Item[]): { items: Item[] } {
       on: item.on,
       title: cleanPhrase(item.title),
       ...(item.cover ? { cover: cleanPicture(item.cover) } : {}),
+      ...(item.cover_light ? { cover_light: cleanPicture(item.cover_light) } : {}),
       miniapp: item.miniapp,
       cabinet: item.cabinet,
       seconds: item.seconds,
-      banners: item.banners.map((banner) => ({ image: cleanPicture(banner.image), ...cleanButton(banner.button) })),
+      banners: item.banners.map((banner) => ({ image: cleanPicture(banner.image), ...(banner.image_light ? { image_light: cleanPicture(banner.image_light) } : {}), ...cleanButton(banner.button) })),
     })),
   };
 }

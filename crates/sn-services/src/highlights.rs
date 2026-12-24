@@ -181,11 +181,14 @@ impl<'a> HighlightsOps<'a> {
             .map(|info| (info.name.clone(), info))
             .collect();
         for item in &mut next.items {
-            if let Some(cover) = &mut item.cover {
+            for cover in item.cover.iter_mut().chain(&mut item.cover_light) {
                 settle(cover, Place::Cover, &stored)?;
             }
             for banner in &mut item.banners {
                 settle(&mut banner.image, Place::Banner, &stored)?;
+                if let Some(light) = &mut banner.image_light {
+                    settle(light, Place::Banner, &stored)?;
+                }
             }
         }
         if next == self.services.settings().highlights {

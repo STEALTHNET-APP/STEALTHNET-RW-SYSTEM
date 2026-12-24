@@ -1,9 +1,10 @@
 export type HighlightPhrase = { ru?: string | null; en?: string | null };
 export type HighlightButton = { label: HighlightPhrase; to: string };
-export type HighlightBanner = { image: string; button?: HighlightButton | null };
+export type HighlightBanner = { image: string; image_light?: string | null; button?: HighlightButton | null; lit?: boolean };
 export type Highlight = {
   title: HighlightPhrase;
   cover: string;
+  cover_light?: string | null;
   miniapp: boolean;
   cabinet: boolean;
   seconds: number;
@@ -21,6 +22,21 @@ const SWIPE = 60;
 
 export function highlightsIn(list: Highlight[] | null | undefined, place: Place): Highlight[] {
   return (list ?? []).filter((item) => item[place] && item.banners.length > 0);
+}
+
+export function inTheme(list: Highlight[], theme: 'dark' | 'light'): Highlight[] {
+  if (theme === 'dark') {
+    return list;
+  }
+  return list.map((item) => ({
+    ...item,
+    cover: item.cover_light || item.cover,
+    banners: item.banners.map((banner) => (banner.image_light ? { ...banner, image: banner.image_light, lit: true } : banner)),
+  }));
+}
+
+export function leadsTo(list: Highlight[] | null | undefined, place: 'miniapp' | 'cabinet', key: string): boolean {
+  return highlightsIn(list, place).some((item) => item.banners.some((banner) => banner.button?.to === key));
 }
 
 export function stepFrom(list: Highlight[], at: Spot, way: 'next' | 'back'): Spot | null {
@@ -66,6 +82,7 @@ export type CabinetSections = {
   gifts: boolean;
   roulette: boolean;
   faq: boolean;
+  carryover: boolean;
   support: HighlightTarget | null;
 };
 
@@ -96,6 +113,8 @@ export function cabinetTarget(to: string, open: CabinetSections): HighlightTarge
       return open.support;
     case 'faq':
       return at('/cabinet/help/faq', open.faq);
+    case 'carryover':
+      return at('/cabinet/carryover', open.carryover);
     case 'profile':
       return at('/cabinet/security');
     default:

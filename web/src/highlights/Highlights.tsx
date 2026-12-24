@@ -8,7 +8,7 @@ export type HighlightsProps = {
   list: Highlight[];
   target: (to: string) => HighlightTarget | null;
   onUrl?: (url: string) => void;
-  frame?: (close: () => void) => ReactNode;
+  frame?: (close: () => void, lit: boolean) => ReactNode;
 };
 
 export function wordsOf(phrase: HighlightPhrase, lang: 'ru' | 'en'): string {
@@ -41,9 +41,7 @@ export function Highlights({ list, target, onUrl, frame }: HighlightsProps) {
     <>
       <HighlightsRow list={list} onOpen={setOpen} />
       {open !== null && open < list.length ? (
-        <HighlightsViewer list={list} start={open} target={target} onUrl={onUrl} onClose={close}>
-          {frame?.(close)}
-        </HighlightsViewer>
+        <HighlightsViewer list={list} start={open} target={target} onUrl={onUrl} onClose={close} frame={frame} />
       ) : null}
     </>
   );

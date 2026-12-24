@@ -370,37 +370,6 @@
   color: var(--accent-ink);
 }
 
-.mce-image {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.mce-thumb {
-  width: 128px;
-  height: auto;
-  max-height: 96px;
-  object-fit: contain;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-}
-
-.mce-image-side {
-  flex: 1 1 200px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.mce-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .mce-add {
   align-self: flex-start;
   display: inline-flex;

@@ -10,6 +10,7 @@ import {
   standardConfig,
   standardHome,
   standardProfile,
+  TARGET_KEYS,
   type Audience,
   type Banner,
   type HomeBlock,
@@ -159,7 +160,12 @@ export const SECTION_TITLES: Record<SectionKey, string> = {
   renew: 'Продлить',
   devices: 'Устройства',
   faq: 'Частые вопросы',
+  carryover: 'Перенос подписки',
 };
+
+export function targetKeys(sections: SectionInfo[], to: string | null | undefined): SectionKey[] {
+  return TARGET_KEYS.filter((key) => key !== 'carryover' || key === to || !sections.find((section) => section.key === key)?.off);
+}
 
 export const TAB_NOTES: Partial<Record<SectionKey, string>> = {
   home: 'без неё клиент не увидит подписку',
@@ -248,6 +254,7 @@ function bannerOut(banner: Banner): Banner {
   return compact({
     on: shown(banner.on),
     image: imageOut(banner.image),
+    image_light: imageOut(banner.image_light),
     image_en: imageOut(banner.image_en),
     title: phraseOut(banner.title),
     text: phraseOut(banner.text),

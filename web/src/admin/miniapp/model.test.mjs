@@ -237,3 +237,21 @@ test('подписи блоков показывают, что внутри', ()
   assert.ok(model.tabFixed('plans'));
   assert.ok(!model.tabFixed('connect'));
 });
+
+test('светлая картинка баннера уходит в запрос и считается изменением', () => {
+  const banners = (more) => home({ kind: 'banners', items: [{ image: { tag: 'abc', kind: 'png', url: '/x' }, ...more }] });
+  const light = banners({ image_light: { tag: 'def', kind: 'png', width: 10, height: 5, url: '/y' } });
+  assert.deepEqual(model.canonical(light).home[0].items, [{ image: { tag: 'abc' }, image_light: { tag: 'def' } }]);
+  assert.ok(!model.sameConfig(light, banners({})));
+  assert.ok(model.sameConfig(banners({ image_light: null }), banners({})));
+});
+
+test('перенос подписки пропадает из списка при выключенном модуле, а выбранный остаётся', () => {
+  const sections = (off) => [{ key: 'carryover', title: 'Перенос подписки', off }, { key: 'gifts', title: 'Подарки', off: 'Модуль «Подарки» выключен' }];
+  const off = 'Модуль «Перенос подписки» выключен';
+  assert.ok(model.targetKeys(sections(null), null).includes('carryover'));
+  assert.ok(!model.targetKeys(sections(off), null).includes('carryover'));
+  assert.ok(!model.targetKeys(sections(off), 'plans').includes('carryover'));
+  assert.ok(model.targetKeys(sections(off), 'carryover').includes('carryover'));
+  assert.ok(model.targetKeys(sections(off), null).includes('gifts'));
+});

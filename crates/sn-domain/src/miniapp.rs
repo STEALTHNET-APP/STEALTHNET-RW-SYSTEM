@@ -26,7 +26,7 @@ pub const ACTIONS_MAX: usize = 4;
 pub const TABS_MIN: usize = 3;
 pub const TABS_MAX: usize = 5;
 pub const LINKS_MAX: usize = 8;
-pub const STORED_IMAGES_MAX: usize = 40;
+pub const STORED_IMAGES_MAX: usize = 45;
 
 const URL_HINT: &str = "нужна ссылка вида https://… или t.me/…";
 
@@ -101,10 +101,11 @@ pub enum Section {
     Renew,
     Devices,
     Faq,
+    Carryover,
 }
 
 impl Section {
-    pub const ALL: [Section; 17] = [
+    pub const ALL: [Section; 18] = [
         Section::Home,
         Section::Plans,
         Section::Connect,
@@ -122,6 +123,7 @@ impl Section {
         Section::Renew,
         Section::Devices,
         Section::Faq,
+        Section::Carryover,
     ];
 
     pub const ROWS: [Section; 8] = [
@@ -163,7 +165,7 @@ impl Section {
         Section::Topup,
     ];
 
-    pub const TARGETS: [Section; 13] = [
+    pub const TARGETS: [Section; 14] = [
         Section::Plans,
         Section::Connect,
         Section::Trial,
@@ -176,6 +178,7 @@ impl Section {
         Section::Payments,
         Section::Support,
         Section::Faq,
+        Section::Carryover,
         Section::Profile,
     ];
 
@@ -200,6 +203,7 @@ impl Section {
             Section::Renew => "renew",
             Section::Devices => "devices",
             Section::Faq => "faq",
+            Section::Carryover => "carryover",
         }
     }
 
@@ -226,6 +230,7 @@ impl Section {
             Section::Renew => "Продлить",
             Section::Devices => "Устройства",
             Section::Faq => "Частые вопросы",
+            Section::Carryover => "Перенос подписки",
         }
     }
 }
@@ -383,6 +388,8 @@ pub struct Banner {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Picture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_light: Option<Picture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_en: Option<Picture>,
     #[serde(default, skip_serializing_if = "Phrase::is_unset")]
     pub title: Phrase,
@@ -399,6 +406,7 @@ impl Default for Banner {
         Banner {
             on: true,
             image: None,
+            image_light: None,
             image_en: None,
             title: Phrase::default(),
             text: Phrase::default(),
@@ -1058,7 +1066,13 @@ impl MiniAppConfig {
     pub fn images(&self) -> Vec<&Picture> {
         self.banners()
             .iter()
-            .flat_map(|banner| banner.image.iter().chain(banner.image_en.iter()))
+            .flat_map(|banner| {
+                banner
+                    .image
+                    .iter()
+                    .chain(&banner.image_light)
+                    .chain(&banner.image_en)
+            })
             .collect()
     }
 
@@ -1072,6 +1086,9 @@ impl MiniAppConfig {
                 let place = format!("Главная, баннер {}", index + 1);
                 if let Some(image) = banner.image.as_mut() {
                     found.push((format!("{place}, картинка"), image));
+                }
+                if let Some(image) = banner.image_light.as_mut() {
+                    found.push((format!("{place}, картинка для светлой темы"), image));
                 }
                 if let Some(image) = banner.image_en.as_mut() {
                     found.push((format!("{place}, картинка на английском"), image));
@@ -1600,6 +1617,7 @@ impl Banners {
 impl Banner {
     fn clean(self, at: &At) -> Checked<Banner> {
         let image = clean_picture(self.image, &at.then("картинка"))?;
+        let image_light = clean_picture(self.image_light, &at.then("картинка для светлой темы"))?;
         let image_en = clean_picture(self.image_en, &at.then("картинка на английском"))?;
         let title = self.title.line(&at.then("заголовок"), BANNER_TITLE_MAX)?;
         let text = self.text.paragraph(&at.then("текст"), BANNER_TEXT_MAX)?;
@@ -1610,6 +1628,7 @@ impl Banner {
         Ok(Banner {
             on: self.on,
             image,
+            image_light,
             image_en,
             title,
             text,
@@ -2443,6 +2462,49 @@ mod tests {
             )),
             "Профиль, друзья, заголовок: не длиннее 40 символов"
         );
+    }
+
+    #[test]
+    fn картинка_для_светлой_темы_необязательна_и_не_заменяет_основную() {
+        let banners =
+            |banner: Value| parse(json!({ "home": [{ "kind": "banners", "items": [banner] }] }));
+        let plain = banners(json!({ "image": { "tag": "0123456789abcdef" } })).unwrap();
+        assert!(!serde_json::to_string(&plain).unwrap().contains("light"));
+        let mut config = banners(json!({
+            "image": { "tag": "0123456789abcdef" },
+            "image_light": { "tag": "00112233445566FF" },
+            "image_en": { "tag": "fedcba9876543210" },
+            "to": "carryover"
+        }))
+        .unwrap();
+        assert_eq!(config.banners()[0].to.as_deref(), Some("carryover"));
+        assert_eq!(
+            config
+                .images()
+                .iter()
+                .map(|image| image.tag.as_str())
+                .collect::<Vec<_>>(),
+            ["0123456789abcdef", "00112233445566ff", "fedcba9876543210"]
+        );
+        assert_eq!(
+            config.images_mut()[1].0,
+            "Главная, баннер 1, картинка для светлой темы"
+        );
+        assert_eq!(
+            message(banners(
+                json!({ "image_light": { "tag": "0123456789abcdef" } })
+            )),
+            "Главная, баннер 1: нужна картинка или заголовок"
+        );
+    }
+
+    #[test]
+    fn перенос_подписки_только_в_списке_куда_ведёт() {
+        assert!(Section::TARGETS.contains(&Section::Carryover));
+        for list in [&Section::ROWS[..], &Section::ACTIONS, &Section::TABS] {
+            assert!(!list.contains(&Section::Carryover));
+        }
+        assert_eq!(target("carryover").as_deref(), Ok("carryover"));
     }
 
     #[test]

@@ -190,7 +190,7 @@ export function SettingsMiniApp() {
 
   const shownLang: Lang = meta.english ? lang : 'ru';
   const text = useCallback((ru: string) => (shownLang === 'en' ? (english?.[ru] ?? ru) : ru), [shownLang, english]);
-  const kit: Kit = useMemo(() => ({ lang: shownLang, phone, limits: meta.limits, rules: meta.rules, sections: meta.sections, text }), [shownLang, phone, meta, text]);
+  const kit: Kit = useMemo(() => ({ lang: shownLang, phone, limits: meta.limits, rules: meta.rules, sections: meta.sections, english: meta.english, text }), [shownLang, phone, meta, text]);
   const off = useMemo(() => meta.sections.filter((section) => section.off).map((section) => section.key), [meta.sections]);
   const dirty = useMemo(() => (saved && draft ? !sameConfig(saved, draft) || !sameCss(MINI_PLACES, cssDraft, cssSaved) : false), [saved, draft, cssDraft, cssSaved]);
   const blockProblems = useMemo(() => (draft ? problemsOf(draft, meta.limits) : []), [draft, meta.limits]);

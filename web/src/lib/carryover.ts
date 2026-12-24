@@ -27,6 +27,10 @@ export function showEntry(state: CarryState | null): boolean {
   return !!state && (state.allowed || !!state.request);
 }
 
+export function openEntry(state: CarryState | null): boolean {
+  return !!state && (state.allowed || state.request?.status === 'open');
+}
+
 export const SHOT_ACCEPT = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 
 const SHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);

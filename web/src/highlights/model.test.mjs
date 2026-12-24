@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { cabinetTarget, gestureOf, highlightsIn, imageAhead, stepFrom } = await import('./model.ts');
+const { cabinetTarget, gestureOf, highlightsIn, imageAhead, inTheme, leadsTo, stepFrom } = await import('./model.ts');
 const { highlightsOpen, holdHighlights, onHighlightsOpen } = await import('./openState.ts');
 
 const item = (name, banners, more = {}) => ({
@@ -38,6 +38,27 @@ test('заранее грузится только следующий банне
   assert.equal(imageAhead(list, { item: 1, banner: 0 }), null);
 });
 
+test('в светлой теме берётся светлая картинка, а без неё — основная', () => {
+  const list = [item('a', 2, { cover_light: '/a-light.jpg' }), item('b', 1)];
+  list[0].banners[0].image_light = '/a-0-light.jpg';
+  assert.equal(inTheme(list, 'dark'), list);
+  const light = inTheme(list, 'light');
+  assert.deepEqual(light.map((x) => x.cover), ['/a-light.jpg', '/b.jpg']);
+  assert.deepEqual(light[0].banners.map((x) => [x.image, x.lit === true]), [['/a-0-light.jpg', true], ['/a-1.jpg', false]]);
+  assert.equal(light[1].banners[0].image, '/b-0.jpg');
+  assert.equal(imageAhead(light, { item: 0, banner: 1 }), '/b-0.jpg');
+  assert.equal(list[0].cover, '/a.jpg');
+});
+
+test('ссылка на раздел ищется только в подборках этого места', () => {
+  const list = [item('a', 1, { cabinet: false })];
+  list[0].banners[0].button = { label: { ru: 'Перенести' }, to: 'carryover' };
+  assert.equal(leadsTo(list, 'miniapp', 'carryover'), true);
+  assert.equal(leadsTo(list, 'cabinet', 'carryover'), false);
+  assert.equal(leadsTo(list, 'miniapp', 'plans'), false);
+  assert.equal(leadsTo(null, 'miniapp', 'carryover'), false);
+});
+
 test('касание листает, удержание только останавливает, смахивание вниз закрывает', () => {
   const base = { dx: 0, dy: 0, ms: 90, x: 300, width: 390 };
   assert.equal(gestureOf(base), 'next');
@@ -51,10 +72,10 @@ test('касание листает, удержание только остан�
 });
 
 test('кнопка баннера в кабинете ведёт только в открытые разделы', () => {
-  const none = { topup: false, addons: false, promo: false, connect: false, trial: false, friends: false, gifts: false, roulette: false, faq: false, support: null };
-  const all = { topup: true, addons: true, promo: true, connect: true, trial: true, friends: true, gifts: true, roulette: true, faq: true, support: { to: '/cabinet/help' } };
+  const none = { topup: false, addons: false, promo: false, connect: false, trial: false, friends: false, gifts: false, roulette: false, faq: false, carryover: false, support: null };
+  const all = { topup: true, addons: true, promo: true, connect: true, trial: true, friends: true, gifts: true, roulette: true, faq: true, carryover: true, support: { to: '/cabinet/help' } };
   assert.deepEqual(cabinetTarget('plans', none), { to: '/cabinet/pay' });
-  for (const key of ['topup', 'addons', 'promo', 'connect', 'trial', 'friends', 'gifts', 'roulette', 'faq', 'support']) {
+  for (const key of ['topup', 'addons', 'promo', 'connect', 'trial', 'friends', 'gifts', 'roulette', 'faq', 'carryover', 'support']) {
     assert.equal(cabinetTarget(key, none), null, key);
     assert.match(cabinetTarget(key, all).to, /^\/cabinet/, key);
   }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
+import { openEntry, useCarryover } from '../lib/carryover';
 import { count, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
@@ -10,12 +11,13 @@ import { renewPath } from '../cabinet/buyAsk';
 import type { Referral } from '../cabinet/model';
 import { listStamp } from '../cabinet/subs';
 import { lastTrialName, loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
-import { friendsPath, isSection, linkIcon, linkUrl, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
+import { leadsTo as highlightsLeadTo } from '../highlights/model';
+import { friendsPath, isSection, leadsTo, linkIcon, linkUrl, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
 import { actionText, rowText, tabText } from './labels';
 import { useMini } from './MiniApp';
 import { openExternal } from './telegram';
 
-export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean; trialName?: string | null; preparing: boolean; refreshTrial: () => Promise<void> };
+export type Extras = { referral: Referral | null; gifts: boolean; spins: number | null; trial: boolean; trialName?: string | null; preparing: boolean; carryover: boolean; refreshTrial: () => Promise<void> };
 
 export type Target = { to?: string; url?: string };
 
@@ -69,12 +71,13 @@ export function useGifts(wanted: boolean): boolean {
 }
 
 export function useExtras(wanted = true): Extras {
-  const { demo, site, subs, view, reload } = useMini();
+  const { demo, site, subs, view, config, reload } = useMini();
   const [referral, setReferral] = useState<Referral | null>(null);
   const gifts = useGifts(wanted);
   const [spins, setSpins] = useState<number | null>(null);
   const [offer, setOffer] = useState<TrialOffer>(NO_TRIAL);
   const load = wanted && !demo;
+  const carryover = useCarryover(load && (leadsTo(config, 'carryover') || highlightsLeadTo(site.highlights, 'miniapp', 'carryover')));
   const noSub = !view;
   const trialOn = !!site.trial?.enabled;
   const each = trialOn && site.trial?.each === true;
@@ -113,7 +116,7 @@ export function useExtras(wanted = true): Extras {
       .catch(() => undefined);
   }, [reload]);
 
-  return demo ?? { referral, gifts, spins, trial: offer.available, trialName: lastTrialName(offer, each), preparing: offer.preparing === true, refreshTrial };
+  return demo ?? { referral, gifts, spins, trial: offer.available, trialName: lastTrialName(offer, each), preparing: offer.preparing === true, carryover: openEntry(carryover.state), refreshTrial };
 }
 
 export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
@@ -139,6 +142,8 @@ export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
         return supportEntry(site);
       case 'faq':
         return site.faq ? { to: sectionPath(key) } : null;
+      case 'carryover':
+        return extras.carryover ? { to: sectionPath(key) } : null;
       case 'renew':
         return view ? { to: renewPath(sectionPath(key), me, view) } : null;
       case 'devices':

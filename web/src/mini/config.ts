@@ -23,7 +23,8 @@ export type SectionKey =
   | 'trial'
   | 'renew'
   | 'devices'
-  | 'faq';
+  | 'faq'
+  | 'carryover';
 
 export type Glyph = 'send' | 'globe' | 'chat' | 'mail' | 'book' | 'file' | 'gift' | 'percent' | 'trophy' | 'zap' | 'flag' | 'phone';
 
@@ -34,6 +35,7 @@ export type MiniImage = { tag: string; kind?: ImageKind; width?: number; height?
 export type Banner = {
   on?: boolean;
   image?: MiniImage | null;
+  image_light?: MiniImage | null;
   image_en?: MiniImage | null;
   title?: Phrase;
   text?: Phrase;
@@ -75,7 +77,7 @@ export const PROFILE_KINDS: ProfileKind[] = ['person', 'balance', 'friends', 'he
 export const ROW_KEYS: SectionKey[] = ['friends', 'roulette', 'addons', 'gifts', 'promo', 'payments', 'guide', 'support'];
 export const ACTION_KEYS: SectionKey[] = ['renew', 'devices', 'addons', 'topup', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'guide', 'support'];
 export const TAB_KEYS: SectionKey[] = ['home', 'plans', 'connect', 'profile', 'friends', 'support', 'roulette', 'gifts', 'promo', 'payments', 'topup'];
-export const TARGET_KEYS: SectionKey[] = ['plans', 'connect', 'trial', 'topup', 'addons', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'support', 'faq', 'profile'];
+export const TARGET_KEYS: SectionKey[] = ['plans', 'connect', 'trial', 'topup', 'addons', 'friends', 'gifts', 'promo', 'roulette', 'payments', 'support', 'faq', 'carryover', 'profile'];
 export const ALWAYS_TABS: SectionKey[] = ['home', 'plans', 'profile'];
 export const STANDARD_ACTIONS: SectionKey[] = ['renew', 'devices'];
 export const STANDARD_TABS: SectionKey[] = ['home', 'plans', 'connect', 'profile'];
@@ -102,6 +104,7 @@ export const SECTION_ICONS: Record<SectionKey, IconName> = {
   renew: 'refresh',
   devices: 'phone',
   faq: 'book',
+  carryover: 'refresh',
 };
 
 const PATHS: Record<SectionKey, string> = {
@@ -122,6 +125,7 @@ const PATHS: Record<SectionKey, string> = {
   renew: '/app/plans',
   devices: '/app/connect',
   faq: '/app/support/faq',
+  carryover: '/app/carryover',
 };
 
 const HOME_PATHS = ['/app', '/app/', '/app/topup', '/app/payments', '/app/roulette', '/app/promo'];
@@ -375,8 +379,24 @@ export function shownTo(list: Audience[] | null | undefined, state: Audience): b
   return !list || list.length === 0 || list.includes(state);
 }
 
-export function imageOf(banner: Banner, lang: Lang): MiniImage | null {
-  return (lang === 'en' ? banner.image_en : null) ?? banner.image ?? null;
+export function imageOf(banner: Banner, lang: Lang, theme: 'dark' | 'light'): MiniImage | null {
+  return (lang === 'en' ? banner.image_en : null) ?? (theme === 'light' ? banner.image_light : null) ?? banner.image ?? null;
+}
+
+export type ShownBanner<T> = { banner: Banner; target: T | null; index: number };
+
+export function shownBanners<T>(items: Banner[] | undefined, state: Audience, lang: Lang, theme: 'dark' | 'light', link: (to: string) => T | null): ShownBanner<T>[] {
+  return (items ?? []).flatMap((banner, index) => {
+    if (banner.on === false || !shownTo(banner.for, state) || (!imageOf(banner, lang, theme) && !say(banner.title, lang))) {
+      return [];
+    }
+    const target = banner.to ? link(banner.to) : null;
+    return banner.to && !target ? [] : [{ banner, target, index }];
+  });
+}
+
+export function leadsTo(config: MiniConfig, key: SectionKey): boolean {
+  return [...config.home, ...config.profile].some((block) => 'items' in block && block.on !== false && (block.items ?? []).some((item: Banner | Item) => item.on !== false && item.to === key));
 }
 
 export function imageUrl(image: MiniImage | null | undefined): string | null {

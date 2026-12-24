@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Lang } from '../../lib/i18n';
 import { Icon } from '../../lib/icons';
-import { ACTION_KEYS, isSection, TAB_KEYS, type Banner, type Header, type HomeBlock, type Item, type ProfileBlock, type SectionKey, type Tab } from '../../mini/config';
+import { ACTION_KEYS, imageUrl, isSection, TAB_KEYS, type Banner, type Header, type HomeBlock, type Item, type MiniImage, type ProfileBlock, type SectionKey, type Tab } from '../../mini/config';
 import { actionText, EMPTY_TEXTS, FRIENDS_TEXTS, rowText, tabText } from '../../mini/labels';
 import { Switch } from '../ui';
-import { AddSelect, AudienceField, GlyphField, Grip, MoveButtons, PhraseField, PictureField, sectionOff, TargetField, useDragOrder, weight } from './fields';
+import { AddSelect, AudienceField, Field, GlyphField, Grip, MoveButtons, PhraseField, sectionOff, sendImage, TargetField, useDragOrder, weight } from './fields';
 import {
   audienceText,
   bannerProblem,
@@ -21,6 +21,7 @@ import {
   type Limits,
   type SectionInfo,
 } from './model';
+import { PictureSlots } from './PictureSlots';
 
 export type Kit = {
   lang: Lang;
@@ -28,6 +29,7 @@ export type Kit = {
   limits: Limits;
   rules: ImageRules;
   sections: SectionInfo[];
+  english: boolean;
   text: (ru: string) => string;
 };
 
@@ -195,6 +197,14 @@ export function HeaderBody({ header, onChange }: { header: Header; onChange: (ne
   );
 }
 
+function pictureOrder(english: boolean): string {
+  return english ? 'Клиент с английским видит английскую в обеих темах. Остальные в светлой теме видят светлую, а если её нет — основную.' : 'В светлой теме клиент видит светлую, а если её нет — основную.';
+}
+
+function sizeOf(image: MiniImage | null | undefined): string | undefined {
+  return image?.width && image.height ? `${image.width}×${image.height}` : undefined;
+}
+
 function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind: 'banners' }>>) {
   const items = block.items ?? [];
   const [open, setOpen] = useState<number | null>(items.length === 1 ? 0 : null);
@@ -214,7 +224,6 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
             const set = (next: Banner) => commit(replace(items, index, next));
             const off = isSection(banner.to) ? sectionOff(kit.sections, banner.to) : null;
             const hidden = banner.on === false;
-            const english = kit.lang === 'en';
             return (
               <Row
                 key={index}
@@ -229,25 +238,19 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
                 onOpen={() => setOpen(open === index ? null : index)}
                 end={<Switch on={!hidden} onToggle={() => set({ ...banner, on: hidden ? undefined : false })} label={`Показывать «${name}»`} />}
               >
-                {english ? (
-                  <PictureField
-                    label="Картинка для английского"
-                    image={banner.image_en}
-                    rules={kit.rules}
+                <Field label="Картинка" hint={`${pictureOrder(kit.english)} PNG, JPEG, WebP до ${weight(kit.rules.max_bytes)} или SVG до 256 КБ, лучше горизонтальная от 1000 точек в ширину`}>
+                  <PictureSlots
+                    shape="wide"
                     what={name}
-                    hint={banner.image ? 'Необязательно: без неё покажем картинку на русском' : `PNG, JPEG, WebP до ${weight(kit.rules.max_bytes)} или SVG до 256 КБ`}
-                    onChange={(image_en) => set({ ...banner, image_en: image_en ?? undefined })}
+                    types={kit.rules.types}
+                    send={(file) => sendImage(file, kit.rules)}
+                    slots={[
+                      { key: 'main', name: 'Основная', back: 'dark', src: imageUrl(banner.image), size: sizeOf(banner.image), onChange: (image) => set({ ...banner, image: image ?? undefined }) },
+                      { key: 'light', name: 'Светлая тема', back: 'light', src: imageUrl(banner.image_light), size: sizeOf(banner.image_light), onChange: (image) => set({ ...banner, image_light: image ?? undefined }) },
+                      ...(kit.english ? [{ key: 'en', name: 'Английский', back: 'plain' as const, src: imageUrl(banner.image_en), size: sizeOf(banner.image_en), onChange: (image: MiniImage | null) => set({ ...banner, image_en: image ?? undefined }) }] : []),
+                    ]}
                   />
-                ) : (
-                  <PictureField
-                    label="Картинка"
-                    image={banner.image}
-                    rules={kit.rules}
-                    what={name}
-                    hint={`PNG, JPEG, WebP до ${weight(kit.rules.max_bytes)} или SVG до 256 КБ. Лучше горизонтальная, от 1000 точек в ширину`}
-                    onChange={(image) => set({ ...banner, image: image ?? undefined })}
-                  />
-                )}
+                </Field>
                 <PhraseField label="Заголовок" value={banner.title} lang={kit.lang} max={kit.limits.banner_title} onChange={(title) => set({ ...banner, title })} />
                 <PhraseField label="Текст" value={banner.text} lang={kit.lang} max={kit.limits.banner_text} multiline rows={2} onChange={(text) => set({ ...banner, text })} />
                 <TargetField label="Куда ведёт" to={banner.to} none="Никуда" sections={kit.sections} max={kit.limits.url} onChange={(to) => set({ ...banner, to: to ?? undefined })} />

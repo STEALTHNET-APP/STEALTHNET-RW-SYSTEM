@@ -11,7 +11,7 @@ pub const BUTTON_MAX: usize = 30;
 pub const SECONDS_MIN: u8 = 3;
 pub const SECONDS_MAX: u8 = 30;
 pub const SECONDS: u8 = 7;
-pub const STORED_IMAGES_MAX: usize = ITEMS_MAX * (BANNERS_MAX + 1) + 40;
+pub const STORED_IMAGES_MAX: usize = 2 * ITEMS_MAX * (BANNERS_MAX + 1) + 40;
 pub const KINDS: &[ImageKind] = &[ImageKind::Png, ImageKind::Jpeg, ImageKind::Webp];
 
 pub const COVER_RULES: ImageRules = ImageRules {
@@ -94,6 +94,8 @@ pub struct Button {
 pub struct Banner {
     pub image: Picture,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_light: Option<Picture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
 }
 
@@ -105,6 +107,8 @@ pub struct Highlight {
     pub title: Phrase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<Picture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_light: Option<Picture>,
     #[serde(default = "yes")]
     pub miniapp: bool,
     #[serde(default = "yes")]
@@ -125,6 +129,8 @@ pub struct Highlights {
 pub struct ShownBanner {
     pub image: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_light: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
 }
 
@@ -132,6 +138,8 @@ pub struct ShownBanner {
 pub struct ShownHighlight {
     pub title: Phrase,
     pub cover: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_light: Option<String>,
     pub miniapp: bool,
     pub cabinet: bool,
     pub seconds: u8,
@@ -210,6 +218,10 @@ impl Highlight {
             .cover
             .map(|cover| picture(cover, &format!("{place}, обложка")))
             .transpose()?;
+        let cover_light = self
+            .cover_light
+            .map(|cover| picture(cover, &format!("{place}, обложка для светлой темы")))
+            .transpose()?;
         let banners = self
             .banners
             .into_iter()
@@ -218,6 +230,10 @@ impl Highlight {
                 let place = format!("{place}, баннер {}", at + 1);
                 Ok(Banner {
                     image: picture(banner.image, &place)?,
+                    image_light: banner
+                        .image_light
+                        .map(|image| picture(image, &format!("{place}, светлая тема")))
+                        .transpose()?,
                     button: match banner.button {
                         Some(button) => button.clean(&place)?,
                         None => None,
@@ -244,6 +260,7 @@ impl Highlight {
         Ok(Highlight {
             title,
             cover,
+            cover_light,
             banners,
             ..self
         })
@@ -258,6 +275,7 @@ impl Highlight {
         open.then(|| ShownHighlight {
             title: self.title.clone(),
             cover: cover.url(),
+            cover_light: self.cover_light.as_ref().map(Picture::url),
             miniapp: self.miniapp,
             cabinet: self.cabinet,
             seconds: self.seconds.clamp(SECONDS_MIN, SECONDS_MAX),
@@ -266,6 +284,7 @@ impl Highlight {
                 .iter()
                 .map(|banner| ShownBanner {
                     image: banner.image.url(),
+                    image_light: banner.image_light.as_ref().map(Picture::url),
                     button: banner.button.clone(),
                 })
                 .collect(),
@@ -290,9 +309,11 @@ impl Highlights {
 
     pub fn pictures(&self) -> impl Iterator<Item = &Picture> {
         self.items.iter().flat_map(|item| {
-            item.cover
-                .iter()
-                .chain(item.banners.iter().map(|banner| &banner.image))
+            item.cover.iter().chain(item.cover_light.iter()).chain(
+                item.banners.iter().flat_map(|banner| {
+                    std::iter::once(&banner.image).chain(banner.image_light.iter())
+                }),
+            )
         })
     }
 
@@ -362,6 +383,47 @@ mod tests {
     }
 
     #[test]
+    fn светлые_картинки_необязательны_и_учитываются_как_нужные() {
+        const LIGHT: &str = "fedcba9876543210";
+        const COVER: &str = "00112233445566ff";
+        let plain = parse(json!({ "items": [full()] })).unwrap();
+        let saved = serde_json::to_string(&plain).unwrap();
+        let sent = serde_json::to_string(&plain.shown()).unwrap();
+        assert!(!saved.contains("_light"), "{saved}");
+        assert!(!sent.contains("_light"), "{sent}");
+
+        let mut item = full();
+        item["cover_light"] = json!({ "tag": COVER, "kind": "webp" });
+        item["banners"][0]["image_light"] = json!({ "tag": LIGHT, "kind": "png" });
+        let light = parse(json!({ "items": [item.clone()] })).unwrap();
+        assert_eq!(
+            light.pictures().map(|p| p.tag.as_str()).collect::<Vec<_>>(),
+            [TAG, COVER, TAG, LIGHT]
+        );
+        let shown = light.shown();
+        assert_eq!(
+            shown[0].cover_light.as_deref(),
+            Some("/api/public/highlights/00112233445566ff.webp")
+        );
+        assert_eq!(
+            shown[0].banners[0].image_light.as_deref(),
+            Some("/api/public/highlights/fedcba9876543210.png")
+        );
+        assert_eq!(shown[0].cover, plain.shown()[0].cover);
+
+        let mut lost = item.clone();
+        lost["cover_light"]["tag"] = json!("../x");
+        assert!(message(json!({ "items": [lost] })).contains("обложка для светлой темы"));
+        item["banners"][0]["image_light"]["tag"] = json!("../x");
+        assert!(message(json!({ "items": [item] })).contains("баннер 1, светлая тема"));
+
+        let mut only = full();
+        only["cover"] = json!(null);
+        only["cover_light"] = json!({ "tag": COVER });
+        assert!(message(json!({ "items": [only] })).contains("загрузите обложку"));
+    }
+
+    #[test]
     fn включить_недоделанную_подборку_нельзя_а_сохранить_черновик_можно() {
         for (key, value, why) in [
             ("title", json!({ "ru": " " }), "напишите заголовок"),
@@ -417,6 +479,10 @@ mod tests {
                 .map(|b| b.to)
         };
         assert_eq!(to(button("Тарифы", "plans")).as_deref(), Some("plans"));
+        assert_eq!(
+            to(button("Перенести", "carryover")).as_deref(),
+            Some("carryover")
+        );
         assert_eq!(
             to(button("Канал", "t.me/example")).as_deref(),
             Some("https://t.me/example")

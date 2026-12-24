@@ -6,14 +6,14 @@ import { DEFAULT_SITE, useSite } from '../lib/site';
 import { usePreviewStyles } from '../lib/ownStyles';
 import { designOf, useSurface } from '../lib/theme';
 import { useThemeStyles } from '../lib/themeStyles';
-import type { Currency, Site } from '../lib/types';
+import type { Currency } from '../lib/types';
 import type { ClientMe, SubscriptionView, TrafficReset } from '../cabinet/model';
 import { isPart, MINI_PREVIEW, normalizeConfig, type Audience, type MiniDraft } from './config';
+import { demoExtras } from './demo';
 import { MiniContext, MiniNav, type MiniCtx } from './MiniApp';
 import { MiniFriends } from './MiniFriends';
 import { MiniHome } from './MiniHome';
 import { MiniProfile } from './MiniProfile';
-import type { Extras } from './sections';
 
 type DemoTariff = { id: number; category_id?: number; name: string; devices: { included: number }; traffic: { limit_bytes: number | null; reset: TrafficReset } };
 
@@ -62,31 +62,6 @@ function demoView(state: Audience, tariff: DemoTariff | null): SubscriptionView 
     subscription_url: null,
     countries: [],
     tariff: trial || !tariff ? null : { id: tariff.id, name: tariff.name, on_sale: true, devices: { included: devices, extra: null }, traffic: tariff.traffic },
-  };
-}
-
-function demoExtras(draft: MiniDraft, site: Site, currency: Currency): Extras {
-  const earned: Money = { minor: currency === 'RUB' ? 34_000 : 420, currency };
-  return {
-    referral: draft.off.includes('friends')
-      ? null
-      : {
-          code: 'demo',
-          bot_link: site.bot_username ? `https://t.me/${site.bot_username.replace(/^@/, '')}?start=demo` : null,
-          invited: 2,
-          earned,
-          balance: { minor: 0, currency },
-          levels: [draft.percent, ...(draft.levels ?? []).slice(1)],
-          gift: draft.gift ? { ...draft.gift, received: 1, waiting: 0 } : null,
-          first: draft.gift ? null : (draft.first ?? null),
-          friend: draft.friend ?? null,
-          withdrawals_enabled: false,
-        },
-    gifts: !draft.off.includes('gifts'),
-    spins: draft.off.includes('roulette') ? null : 1,
-    trial: !draft.off.includes('trial'),
-    preparing: false,
-    refreshTrial: async () => undefined,
   };
 }
 

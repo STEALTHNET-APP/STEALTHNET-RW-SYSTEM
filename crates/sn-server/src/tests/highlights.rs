@@ -177,6 +177,68 @@ async fn ненужные_картинки_удаляются_а_нужные_о
 }
 
 #[tokio::test]
+async fn светлые_картинки_отдаются_клиенту_и_живут_пока_стоят_в_подборке() {
+    let Some(h) = http().await else { return };
+    let owner = h.admin("owner@example.com", AdminRole::Owner).await;
+    let cover = picture(&h, &owner, "cover", 1).await;
+    let banner = picture(&h, &owner, "banner", 2).await;
+    let cover_light = picture(&h, &owner, "cover", 3).await;
+    let banner_light = picture(&h, &owner, "banner", 4).await;
+    let save = async |item: Value| {
+        let (status, saved) = h
+            .write(Method::PUT, PATH, &owner, json!({ "items": [item] }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        saved
+    };
+    let plain = json!({
+        "on": true,
+        "title": { "ru": "Новости" },
+        "cover": cover,
+        "banners": [{ "image": banner }]
+    });
+    let mut light = plain.clone();
+    light["cover_light"] = json!({ "tag": cover_light["tag"] });
+    light["banners"][0]["image_light"] = json!({ "tag": banner_light["tag"] });
+
+    let before = save(plain.clone()).await["bytes"].as_i64().unwrap();
+    let list = shown(&h).await;
+    assert!(list[0].get("cover_light").is_none());
+    assert!(list[0]["banners"][0].get("image_light").is_none());
+    let saved = save(light).await;
+    assert!(saved["bytes"].as_i64().unwrap() > before);
+    age(&h).await;
+    let list = shown(&h).await;
+    assert_eq!(list[0]["cover"], json!(path_of(&cover)));
+    assert_eq!(list[0]["cover_light"], json!(path_of(&cover_light)));
+    assert_eq!(
+        list[0]["banners"][0]["image_light"],
+        json!(path_of(&banner_light))
+    );
+
+    let mut one = plain.clone();
+    one["cover_light"] = cover_light.clone();
+    save(one).await;
+    for (picture, status) in [
+        (&cover, StatusCode::OK),
+        (&banner, StatusCode::OK),
+        (&cover_light, StatusCode::OK),
+        (&banner_light, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(file(&h, &path_of(picture)).await.0, status);
+    }
+
+    let mut lost = plain;
+    lost["banners"][0]["image_light"] = banner_light;
+    let (status, body) = h
+        .write(Method::PUT, PATH, &owner, json!({ "items": [lost] }))
+        .await;
+    assert!(status.is_client_error(), "{body}");
+    assert_eq!(body["error"]["code"], json!("highlights.invalid"));
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn неподходящие_картинки_и_недоделанные_подборки_не_принимаются() {
     let Some(h) = http().await else { return };
     let owner = h.admin("owner@example.com", AdminRole::Owner).await;

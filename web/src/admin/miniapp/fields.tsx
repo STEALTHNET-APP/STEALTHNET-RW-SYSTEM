@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type DragEvent, type ReactNode } from 'react';
 import { ApiError, upload } from '../../lib/api';
 import type { Lang } from '../../lib/i18n';
 import { Icon } from '../../lib/icons';
-import { AUDIENCES, GLYPHS, imageUrl, isSection, TARGET_KEYS, type Audience, type Glyph, type ImageKind, type MiniImage, type Phrase, type SectionKey } from '../../mini/config';
-import { AUDIENCE_NAMES, chars, dropIndex, normalizeUrl, SECTION_TITLES, setPhrase, urlProblem, type ImageRules, type SectionInfo } from './model';
+import { AUDIENCES, GLYPHS, isSection, type Audience, type Glyph, type ImageKind, type MiniImage, type Phrase, type SectionKey } from '../../mini/config';
+import { AUDIENCE_NAMES, chars, dropIndex, normalizeUrl, SECTION_TITLES, setPhrase, targetKeys, urlProblem, type ImageRules, type SectionInfo } from './model';
 
 type Uploaded = { tag: string; kind: ImageKind; width: number; height: number; size: number; url: string };
 
@@ -128,7 +128,7 @@ export function TargetField({ label, to, onChange, sections, max, none }: Target
     <Field label={label} id={id} problem={problem ? problem.charAt(0).toUpperCase() + problem.slice(1) : null} hint={off ? `Сейчас не показывается: ${off.charAt(0).toLowerCase()}${off.slice(1)}` : undefined}>
       <select id={id} className="field" value={choice} aria-describedby={problem || off ? `${id}-n` : undefined} onChange={(e) => pick(e.target.value)}>
         {none || choice === 'none' ? <option value="none">{none ?? 'Выберите'}</option> : null}
-        {TARGET_KEYS.map((key) => (
+        {targetKeys(sections, to).map((key) => (
           <option key={key} value={key}>
             Раздел «{SECTION_TITLES[key]}»
           </option>
@@ -201,64 +201,6 @@ export async function sendImage(file: File, rules: ImageRules): Promise<MiniImag
   }
   const saved = await upload<Uploaded>('/api/admin/settings/miniapp/images', new Blob([file], { type: file.type }));
   return { tag: saved.tag, kind: saved.kind, width: saved.width, height: saved.height, url: saved.url };
-}
-
-type PictureProps = { image: MiniImage | null | undefined; onChange: (next: MiniImage | null) => void; rules: ImageRules; label: string; hint: string; what: string };
-
-export function PictureField({ image, onChange, rules, label, hint, what }: PictureProps) {
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const src = imageUrl(image);
-
-  const send = async (file: File | undefined) => {
-    if (!file) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      onChange(await sendImage(file, rules));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Картинка не загрузилась');
-    } finally {
-      setBusy(false);
-      if (input.current) {
-        input.current.value = '';
-      }
-    }
-  };
-
-  return (
-    <div className="mce-field">
-      <span className="mce-label">{label}</span>
-      <div className="mce-image">
-        {src ? <img className="mce-thumb" src={src} alt="" draggable={false} /> : null}
-        <div className="mce-image-side">
-          <span className="mce-btns">
-            <button type="button" className="b36" onClick={() => input.current?.click()} disabled={busy} aria-label={src ? `Заменить картинку: ${what}` : `Загрузить картинку: ${what}`}>
-              {busy ? 'Загружаем…' : src ? 'Заменить' : 'Загрузить'}
-            </button>
-            {src ? (
-              <button type="button" className="b36" onClick={() => onChange(null)} disabled={busy} aria-label={`Убрать картинку: ${what}`}>
-                Убрать
-              </button>
-            ) : null}
-          </span>
-          <span className="cap">
-            {image?.width && image.height ? `${image.width}×${image.height}. ` : ''}
-            {hint}
-          </span>
-          {error ? (
-            <span className="err" role="alert">
-              {error}
-            </span>
-          ) : null}
-        </div>
-        <input ref={input} type="file" accept={rules.types.join(',')} hidden onChange={(e) => void send(e.target.files?.[0])} />
-      </div>
-    </div>
-  );
 }
 
 export type DragOrder = {

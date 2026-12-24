@@ -4,12 +4,6 @@
   gap: 14px;
 }
 
-.hla-cover {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .hla-round {
   flex: 0 0 auto;
   width: 56px;
@@ -105,6 +99,27 @@
   background: var(--surface-2);
 }
 
+.hla-pics {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 20px;
+}
+
+.hla-pics .psl.tall .psl-one {
+  width: 132px;
+}
+
+.hla-side {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.adm[data-layout='phone'] .hla-pics .psl.tall .psl-one {
+  width: auto;
+}
+
+.adm[data-layout='phone'] .hla-pics,
 .adm[data-layout='phone'] .hla-two {
   grid-template-columns: 1fr;
 }

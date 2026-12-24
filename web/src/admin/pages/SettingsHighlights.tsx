@@ -6,6 +6,7 @@ import { Icon } from '../../lib/icons';
 import { usePhone } from '../../lib/media';
 import { Field, Grip, MoveButtons, PhraseField, TargetField, useDragOrder, weight } from '../miniapp/fields';
 import { moved, type SectionInfo } from '../miniapp/model';
+import { PictureSlots } from '../miniapp/PictureSlots';
 import { Switch } from '../ui';
 import '../form.css';
 import '../miniapp/mini-editor.css';
@@ -26,6 +27,7 @@ import {
   type HighlightLimits,
   type HighlightsView,
   type Item,
+  type Place,
 } from './highlightsModel';
 import { SettingsLayout } from './SettingsLayout';
 
@@ -99,14 +101,17 @@ function HighlightEditor({ item, name, lang, limits, sections, busy, onPatch, on
     }
   };
 
-  const cover = usePicker(false, ([file]) => {
-    if (file) {
-      void work('cover', async () => {
-        const image = await sendPicture(file, 'cover', limits.cover_bytes);
-        onPatch(() => ({ cover: image }));
-      });
+  const send = (place: Place, max: number) => async (file: File) => {
+    setLoading(place);
+    setError(null);
+    onLoading(1);
+    try {
+      return await sendPicture(file, place, max);
+    } finally {
+      setLoading(null);
+      onLoading(-1);
     }
-  });
+  };
 
   const more = usePicker(true, (files) => {
     const room = limits.banners - item.banners.length;
@@ -124,33 +129,28 @@ function HighlightEditor({ item, name, lang, limits, sections, busy, onPatch, on
   const at = Math.min(chosen, item.banners.length - 1);
   const banner = item.banners[at];
   const setBanner = (index: number, patch: Partial<Banner>) => onPatch((now) => ({ banners: now.banners.map((other, n) => (n === index ? { ...other, ...patch } : other)) }));
-  const swap = usePicker(false, ([file]) => {
-    if (file) {
-      void work('swap', async () => {
-        const image = await sendPicture(file, 'banner', limits.banner_bytes);
-        setBanner(at, { image });
-      });
-    }
-  });
   const shift = (to: number) => {
     onPatch((now) => ({ banners: moved(now.banners, at, to) }));
     setChosen(to);
   };
-  const coverUrl = pictureUrl(item.cover);
   const problem = banner ? bannerProblem(banner, limits) : null;
 
   return (
     <>
       <div className="hla-two">
         <PhraseField label="Заголовок" value={item.title} lang={lang} max={limits.title} onChange={(title) => onPatch(() => ({ title: title ?? { ru: '' } }))} hint={`До ${limits.title} символов, под кругом видно около 10`} placeholder="Например: Скидки" />
-        <Field label="Обложка" hint="Лишнее по краям обрежем до квадрата">
-          <span className="hla-cover">
-            {coverUrl ? <img className="hla-round" src={coverUrl} alt="" /> : null}
-            <button type="button" className="b36" onClick={cover.pick} disabled={locked} aria-label={`${coverUrl ? 'Заменить' : 'Загрузить'} обложку: ${name}`}>
-              {loading === 'cover' ? 'Загружаем…' : coverUrl ? 'Заменить' : 'Загрузить'}
-            </button>
-            {cover.field}
-          </span>
+        <Field label="Обложка" hint="Лишнее по краям обрежем до квадрата. Без светлой в обеих темах видна основная">
+          <PictureSlots
+            shape="round"
+            what={`обложка «${name}»`}
+            types={IMAGE_TYPES}
+            send={send('cover', limits.cover_bytes)}
+            disabled={locked}
+            slots={[
+              { key: 'main', name: 'Основная', back: 'dark', src: pictureUrl(item.cover), required: true, onChange: (cover) => onPatch(() => ({ cover })) },
+              { key: 'light', name: 'Светлая тема', back: 'light', src: pictureUrl(item.cover_light), onChange: (cover_light) => onPatch(() => ({ cover_light })) },
+            ]}
+          />
         </Field>
         <div className="mce-field">
           <span className="mce-label">Где показывать</span>
@@ -217,27 +217,38 @@ function HighlightEditor({ item, name, lang, limits, sections, busy, onPatch, on
       {banner ? (
         <div className="hla-banner" role="group" aria-label={`Баннер ${at + 1}`}>
           <strong>Баннер {at + 1}</strong>
-          <div className="hla-two">
-            <PhraseField
-              key={`text-${at}`}
-              label="Текст кнопки"
-              value={banner.button?.label}
-              lang={lang}
-              max={limits.button}
-              onChange={(label) => setBanner(at, { button: { label: label ?? { ru: '' }, to: banner.button?.to ?? null } })}
-              hint={lang === 'en' && banner.button?.label.ru ? undefined : 'Пусто — баннер без кнопки'}
-              placeholder="Например: Выбрать тариф"
+          <div className="hla-pics">
+            <PictureSlots
+              key={`pics-${at}`}
+              shape="tall"
+              what={`баннер ${at + 1}`}
+              types={IMAGE_TYPES}
+              send={send('banner', limits.banner_bytes)}
+              disabled={locked}
+              slots={[
+                { key: 'main', name: 'Основная', back: 'dark', src: pictureUrl(banner.image), required: true, onChange: (image) => image && setBanner(at, { image }) },
+                { key: 'light', name: 'Светлая тема', back: 'light', src: pictureUrl(banner.image_light), onChange: (image_light) => setBanner(at, { image_light }) },
+              ]}
             />
-            {banner.button?.label.ru || banner.button?.label.en ? (
-              <TargetField key={`to-${at}`} label="Куда ведёт" to={banner.button.to} onChange={(to) => setBanner(at, { button: { label: banner.button?.label ?? { ru: '' }, to } })} sections={sections} max={limits.url} />
-            ) : null}
+            <div className="hla-side">
+              <PhraseField
+                key={`text-${at}`}
+                label="Текст кнопки"
+                value={banner.button?.label}
+                lang={lang}
+                max={limits.button}
+                onChange={(label) => setBanner(at, { button: { label: label ?? { ru: '' }, to: banner.button?.to ?? null } })}
+                hint={lang === 'en' && banner.button?.label.ru ? undefined : 'Пусто — баннер без кнопки'}
+                placeholder="Например: Выбрать тариф"
+              />
+              {banner.button?.label.ru || banner.button?.label.en ? (
+                <TargetField key={`to-${at}`} label="Куда ведёт" to={banner.button.to} onChange={(to) => setBanner(at, { button: { label: banner.button?.label ?? { ru: '' }, to } })} sections={sections} max={limits.url} />
+              ) : null}
+              <span className="cap">Светлая необязательна: без неё в обеих темах видна основная</span>
+            </div>
           </div>
           {problem && !problem.startsWith('укажите') ? <span className="err">{upper(problem)}</span> : null}
           <div className="mce-foot">
-            <button type="button" className="b36" onClick={swap.pick} disabled={locked}>
-              {loading === 'swap' ? 'Загружаем…' : 'Заменить картинку'}
-            </button>
-            {swap.field}
             <button type="button" className="b36" disabled={at === 0 || locked} onClick={() => shift(at - 1)} aria-label={`Баннер ${at + 1}: раньше`}>
               Раньше
             </button>

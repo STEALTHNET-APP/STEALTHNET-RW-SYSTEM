@@ -11,6 +11,7 @@ import {
   imageOf,
   imageUrl,
   isPart,
+  leadsTo,
   linkIcon,
   linkUrl,
   normalizeConfig,
@@ -20,6 +21,7 @@ import {
   profileButtons,
   profileOn,
   say,
+  shownBanners,
   siteFriendsName,
   shownTo,
   standardConfig,
@@ -214,10 +216,12 @@ test('значок своей ссылки выбирается сам, если
 test('картинка баннера по языку, без английской — русская', () => {
   const ru = { tag: 'a', kind: 'png', url: '/ru.png' };
   const en = { tag: 'b', kind: 'jpeg' };
-  assert.equal(imageOf({ image: ru, image_en: en }, 'ru'), ru);
-  assert.equal(imageOf({ image: ru, image_en: en }, 'en'), en);
-  assert.equal(imageOf({ image: ru }, 'en'), ru);
-  assert.equal(imageOf({ image_en: en }, 'ru'), null);
+  for (const theme of ['dark', 'light']) {
+    assert.equal(imageOf({ image: ru, image_en: en }, 'ru', theme), ru);
+    assert.equal(imageOf({ image: ru, image_en: en }, 'en', theme), en);
+    assert.equal(imageOf({ image: ru }, 'en', theme), ru);
+    assert.equal(imageOf({ image_en: en }, 'ru', theme), null);
+  }
   assert.equal(imageUrl(ru), '/ru.png');
   assert.equal(imageUrl(en), '/api/public/miniapp/b.jpg');
   assert.equal(imageUrl(null), null);
@@ -268,4 +272,36 @@ test('кабинет берёт то же название «Друзей» из
   assert.equal(siteFriendsName({ miniapp }, 'en', 'Friends'), 'Invite');
   assert.equal(siteFriendsName({ miniapp: null }, 'ru', 'Друзья'), 'Друзья');
   assert.equal(siteFriendsName({}, 'en', 'Friends'), 'Friends');
+});
+
+test('в светлой теме видна светлая картинка, но английская важнее', () => {
+  const [image, image_light, image_en] = ['a', 'b', 'c'].map((tag) => ({ tag, kind: 'png' }));
+  assert.equal(imageOf({ image, image_light }, 'ru', 'light'), image_light);
+  assert.equal(imageOf({ image, image_light }, 'ru', 'dark'), image);
+  assert.equal(imageOf({ image, image_light }, 'en', 'light'), image_light);
+  assert.equal(imageOf({ image, image_light, image_en }, 'en', 'light'), image_en);
+  assert.equal(imageOf({ image, image_light, image_en }, 'en', 'dark'), image_en);
+  assert.equal(imageOf({ image, image_light, image_en }, 'ru', 'light'), image_light);
+  assert.equal(imageOf({ image, image_light: null }, 'ru', 'light'), image);
+});
+
+test('баннер с недоступным разделом не показывается, без ссылки и со своей ссылкой остаётся', () => {
+  const image = { tag: 'a', kind: 'png' };
+  const items = [{ image, to: 'carryover' }, { image }, { image, to: 'https://example.com' }, { image, to: 'plans', on: false }, { image, to: 'plans', for: ['new'] }];
+  const shown = (open) => shownBanners(items, 'active', 'ru', 'light', (to) => (open.includes(to) ? { to } : to.startsWith('https') ? { url: to } : null)).map((item) => item.index);
+  assert.deepEqual(shown(['plans']), [1, 2]);
+  assert.deepEqual(shown(['plans', 'carryover']), [0, 1, 2]);
+  assert.deepEqual(shownBanners(undefined, 'new', 'ru', 'dark', () => null), []);
+});
+
+test('ссылка на раздел ищется в баннерах, кнопках и своих ссылках', () => {
+  const find = (raw) => leadsTo(normalizeConfig(raw), 'carryover');
+  const own = { label: { ru: 'Перенос' }, to: 'carryover' };
+  assert.equal(find({}), false);
+  assert.equal(find({ home: [{ kind: 'banners', items: [{ title: { ru: 'Перенос' }, to: 'carryover' }] }] }), true);
+  assert.equal(find({ home: [{ kind: 'actions', items: [own] }] }), true);
+  assert.equal(find({ home: [{ kind: 'sections', items: [own] }] }), true);
+  assert.equal(find({ profile: [{ kind: 'links', items: [own] }] }), true);
+  assert.equal(find({ profile: [{ kind: 'links', items: [{ ...own, on: false }] }] }), false);
+  assert.equal(find({ profile: [{ kind: 'links', on: false, items: [own] }] }), false);
 });

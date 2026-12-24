@@ -1,0 +1,124 @@
+.psl {
+  display: flex;
+  gap: 12px;
+}
+
+.psl-one {
+  flex: 0 1 176px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.psl.tall .psl-one,
+.psl.round .psl-one {
+  flex-basis: 132px;
+}
+
+.psl-name {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.psl-box {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.psl.wide .psl-box {
+  aspect-ratio: 5 / 2;
+}
+
+.psl.tall .psl-box {
+  aspect-ratio: 9 / 16;
+}
+
+.psl.round .psl-box {
+  height: 84px;
+}
+
+.psl-box.none {
+  border-style: dashed;
+  background: none;
+}
+
+.psl-box.on-dark {
+  background: #0b0c0f;
+  color: #fff;
+}
+
+.psl-box.on-light {
+  background: #fff;
+  color: #0e1116;
+}
+
+.psl-box:disabled,
+.psl-acts button:disabled {
+  cursor: default;
+}
+
+.psl-box img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.psl.round .psl-box img {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.psl-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.psl-acts button {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.psl-acts button + button {
+  color: var(--ink-2);
+}
+
+.adm[data-layout='phone'] .psl {
+  gap: 8px;
+}
+
+.adm[data-layout='phone'] .psl-one {
+  flex: 1 1 0;
+}
+
+.adm[data-layout='phone'] .psl-acts {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.adm[data-layout='phone'] .psl-acts button {
+  min-height: 36px;
+}

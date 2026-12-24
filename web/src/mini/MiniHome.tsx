@@ -24,6 +24,7 @@ import {
   pick,
   say,
   SECTION_ICONS,
+  shownBanners,
   shownTo,
   withName,
   type ActionsBlock,
@@ -120,8 +121,8 @@ function Header() {
 }
 
 function BannerCard({ banner, target }: { banner: Banner; target: Target | null }) {
-  const { lang } = useMini();
-  const image = imageOf(banner, lang);
+  const { lang, theme } = useMini();
+  const image = imageOf(banner, lang, theme);
   const src = imageUrl(image);
   const title = say(banner.title, lang);
   const text = say(banner.text, lang);
@@ -158,16 +159,9 @@ function BannerCard({ banner, target }: { banner: Banner; target: Target | null 
 }
 
 function Banners({ block, extras }: { block: BannersBlock; extras: Extras }) {
-  const { subs, lang } = useMini();
+  const { subs, lang, theme } = useMini();
   const link = useLinkTarget(extras);
-  const state = audienceOf(subs);
-  const shown = (block.items ?? []).flatMap((banner, index) => {
-    if (banner.on === false || !shownTo(banner.for, state) || (!imageOf(banner, lang) && !say(banner.title, lang))) {
-      return [];
-    }
-    const target = banner.to ? link(banner.to) : null;
-    return banner.to && !target ? [] : [{ banner, target, index }];
-  });
+  const shown = shownBanners(block.items, audienceOf(subs), lang, theme, link);
   if (shown.length === 0) {
     return null;
   }

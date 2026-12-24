@@ -66,3 +66,15 @@ test('адрес картинки зависит от формата', () => {
   assert.equal(pictureUrl({ ...image, kind: 'webp' }), '/api/public/highlights/0123456789abcdef.webp');
   assert.equal(pictureUrl(null), null);
 });
+
+test('светлые картинки уходят в запрос, а убранные не остаются', () => {
+  const light = { tag: 'fedcba9876543210', kind: 'png' };
+  const item = { ...full(), cover_light: light, banners: [{ image, image_light: light }] };
+  const [out] = canonical([item]).items;
+  assert.deepEqual(out.cover_light, light);
+  assert.deepEqual(out.banners, [{ image, image_light: light }]);
+  assert.equal(sameItems([full()], [item]), false);
+  const [cleared] = canonical([{ ...full(), cover_light: null, banners: [{ image, image_light: null }] }]).items;
+  assert.equal('cover_light' in cleared, false);
+  assert.deepEqual(cleared.banners, [{ image }]);
+});

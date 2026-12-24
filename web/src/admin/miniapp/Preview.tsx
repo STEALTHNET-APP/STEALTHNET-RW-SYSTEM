@@ -101,7 +101,7 @@ function withImages(config: MiniConfig): MiniConfig {
     home: plain.home.map((block) => {
       const source = config.home.find((other) => other.kind === block.kind);
       return block.kind === 'banners' && source?.kind === 'banners'
-        ? { ...block, items: (block.items ?? []).map((banner, index) => ({ ...banner, image: source.items?.[index]?.image ?? undefined, image_en: source.items?.[index]?.image_en ?? undefined })) }
+        ? { ...block, items: (block.items ?? []).map((banner, index) => ({ ...banner, image: source.items?.[index]?.image ?? undefined, image_light: source.items?.[index]?.image_light ?? undefined, image_en: source.items?.[index]?.image_en ?? undefined })) }
         : block;
     }),
   };

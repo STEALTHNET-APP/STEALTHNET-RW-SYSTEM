@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { dayBounds, daysLeft, formProblem, showEntry } = await import('./carryover.ts');
+const { dayBounds, daysLeft, formProblem, openEntry, showEntry } = await import('./carryover.ts');
 
 const limits = { max_files: 5, max_bytes: 10 * 1024 * 1024, service: 100, message: 1000, max_ahead_days: 730 };
 const today = new Date(2026, 11, 18);
@@ -21,6 +21,18 @@ test('кнопка видна, когда можно подать или уже 
   assert.equal(showEntry({ request: null, allowed: false, limits }), false);
   assert.equal(showEntry({ request: null, allowed: true, limits }), true);
   assert.equal(showEntry({ request: { id: 1, status: 'approved' }, allowed: false, limits }), true);
+});
+
+test('баннер на перенос видят те, кто может подать заявку или ждёт ответа', () => {
+  const state = (allowed, status) => ({ request: status ? { id: 1, status } : null, allowed, limits });
+  assert.equal(openEntry(null), false);
+  assert.equal(openEntry(state(false)), false);
+  assert.equal(openEntry(state(true)), true);
+  assert.equal(openEntry(state(false, 'open')), true);
+  assert.equal(openEntry(state(false, 'approved')), false);
+  assert.equal(openEntry(state(true, 'rejected')), true);
+  assert.equal(openEntry(state(false, 'rejected')), false);
+  assert.equal(openEntry(state(true, 'cancelled')), true);
 });
 
 test('дни до окончания считаются по календарю', () => {

@@ -12,7 +12,7 @@ type Props = {
   target: (to: string) => HighlightTarget | null;
   onUrl?: (url: string) => void;
   onClose: () => void;
-  children?: ReactNode;
+  frame?: (close: () => void, lit: boolean) => ReactNode;
 };
 
 type Touch = { id: number; x: number; y: number; at: number };
@@ -40,7 +40,7 @@ function useAway(): boolean {
   return away;
 }
 
-export function HighlightsViewer({ list, start, target, onUrl, onClose, children }: Props) {
+export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }: Props) {
   const lang = useLang();
   const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -185,7 +185,7 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, children
   return (
     <dialog
       ref={dialog}
-      className="hv"
+      className={banner.lit ? 'hv lit' : 'hv'}
       aria-label={title}
       tabIndex={-1}
       onKeyDown={onKey}
@@ -253,7 +253,7 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, children
       <button type="button" className="hv-side" aria-label={t('Дальше')} onClick={() => go('next')}>
         <Icon name="chevron-right" size={24} />
       </button>
-      {children}
+      {frame?.(onClose, banner.lit === true)}
     </dialog>
   );
 }

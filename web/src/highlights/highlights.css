@@ -369,3 +369,42 @@
     transition: opacity 0.15s ease;
   }
 }
+
+.hv.lit .hv-card,
+.hv.lit .hv-fail {
+  background: #f1f3f7;
+  color: #0e1116;
+}
+
+.hv.lit .hv-top {
+  background: linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.78) calc(100% - 48px), transparent);
+}
+
+.hv.lit .hv-bar {
+  background: rgba(14, 17, 22, 0.24);
+}
+
+.hv.lit .hv-bar.full,
+.hv.lit .hv-bar i {
+  background: #0e1116;
+}
+
+.hv.lit .hv-card .hv-icon {
+  color: #0e1116;
+}
+
+.hv.lit .hv-go {
+  background: #0e1116;
+  color: #fff;
+}
+
+.hv.lit .hv-card button:focus-visible,
+.hv.lit .hv-card a:focus-visible {
+  outline-color: #0e1116;
+}
+
+@media (max-width: 760px) {
+  .hv.lit {
+    background: #f1f3f7;
+  }
+}

@@ -164,6 +164,7 @@ impl<'a> MiniAppOps<'a> {
         match section {
             Section::Roulette => self.roulette_off().await,
             Section::Addons => self.module_off(ModuleId::Options),
+            Section::Carryover => self.module_off(ModuleId::Carryover),
             Section::Trial => (!self.services.settings().trial.is_offered())
                 .then(|| "Пробный период выключен в «Тарифы»".to_string()),
             Section::Faq => (!self.services.settings().faq.visible())
@@ -765,6 +766,7 @@ mod tests {
         assert_eq!(off(Section::Gifts), module(ModuleId::Gifts));
         assert_eq!(off(Section::Promo), module(ModuleId::Promo));
         assert_eq!(off(Section::Addons), module(ModuleId::Options));
+        assert_eq!(off(Section::Carryover), module(ModuleId::Carryover));
         assert!(off(Section::Roulette).is_some());
         assert!(off(Section::Faq).unwrap().contains("Частые вопросы"));
         ops.update(
@@ -892,14 +894,22 @@ mod tests {
             .await
             .unwrap()
             .tag;
-        age(&env, &[&kept, &unused]).await;
+        let light = ops
+            .upload_image(&png(800, 600, 4), env.admin)
+            .await
+            .unwrap()
+            .tag;
+        age(&env, &[&kept, &light, &unused]).await;
         ops.update(
-            &json!({ "home": [{ "kind": "banners", "items": [{ "image": { "tag": kept } }] }] }),
+            &json!({ "home": [{ "kind": "banners", "items": [
+                { "image": { "tag": kept }, "image_light": { "tag": light } }
+            ] }] }),
             env.admin,
         )
         .await
         .unwrap();
         assert!(stored(&env, &kept).await);
+        assert!(stored(&env, &light).await);
         assert!(!stored(&env, &unused).await);
         assert!(stored(&env, &fresh).await);
         assert_eq!(
@@ -908,6 +918,7 @@ mod tests {
         );
         ops.update(&json!({}), env.admin).await.unwrap();
         assert!(!stored(&env, &kept).await);
+        assert!(!stored(&env, &light).await);
         assert!(
             env.services
                 .landing()
@@ -924,7 +935,7 @@ mod tests {
         }
         let (code, message) = rejected(ops.upload_image(&png(400, 300, 200), env.admin).await);
         assert_eq!(code, "miniapp_image.limit");
-        assert!(message.contains("40"), "{message}");
+        assert!(message.contains("45"), "{message}");
         assert!(ops.upload_image(&png(800, 600, 3), env.admin).await.is_ok());
         env.db.cleanup().await;
     }

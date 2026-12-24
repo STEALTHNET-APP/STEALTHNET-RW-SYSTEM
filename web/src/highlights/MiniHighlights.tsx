@@ -3,19 +3,20 @@ import { useMini } from '../mini/MiniApp';
 import { useLinkTarget, type Extras } from '../mini/sections';
 import { openExternal, paintTelegram, webApp } from '../mini/telegram';
 import { Highlights } from './Highlights';
-import { highlightsIn } from './model';
+import { highlightsIn, inTheme } from './model';
 
 const DARK = '#0b0c0f';
+const LIT = '#f1f3f7';
 
-function TelegramFrame({ onBack }: { onBack: () => void }) {
+function TelegramFrame({ lit, onBack }: { lit: boolean; onBack: () => void }) {
   useEffect(() => {
     const app = webApp();
     if (!app) {
       return;
     }
-    paintTelegram(app, DARK);
+    paintTelegram(app, lit ? LIT : DARK);
     return () => paintTelegram(app, getComputedStyle(document.querySelector('.mn') ?? document.documentElement).getPropertyValue('--bg').trim());
-  }, []);
+  }, [lit]);
   useEffect(() => {
     const back = webApp()?.BackButton;
     if (!back) {
@@ -32,7 +33,7 @@ function TelegramFrame({ onBack }: { onBack: () => void }) {
 }
 
 export function MiniHighlights({ extras }: { extras: Extras }) {
-  const { site, demo } = useMini();
+  const { site, demo, theme } = useMini();
   const target = useLinkTarget(extras);
-  return demo ? null : <Highlights list={highlightsIn(site.highlights, 'miniapp')} target={target} onUrl={openExternal} frame={(close) => <TelegramFrame onBack={close} />} />;
+  return demo ? null : <Highlights list={inTheme(highlightsIn(site.highlights, 'miniapp'), theme)} target={target} onUrl={openExternal} frame={(close, lit) => <TelegramFrame lit={lit} onBack={close} />} />;
 }
