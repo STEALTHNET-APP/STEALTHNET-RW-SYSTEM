@@ -45,6 +45,7 @@ import { SubscriptionPage } from './Subscription';
 import { TopUpPage } from './TopUp';
 import { SurveyCorner } from './SurveyCorner';
 import { useSurvey } from '../lib/survey/useSurvey';
+import { CookieLink } from '../lib/visits/CookieLink';
 import { useNews, type DropNews } from './useNews';
 import './cabinet.css';
 import './amber.css';
@@ -736,6 +737,7 @@ function Footer() {
           {documentTitle(doc)}
         </a>
       ))}
+      <CookieLink />
     </footer>
   );
 }

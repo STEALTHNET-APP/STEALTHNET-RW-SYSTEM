@@ -8,6 +8,8 @@ import { useSession } from '../session';
 import { fromRaw, toRaw } from '../tariffs/model';
 import { Switch } from '../ui';
 import '../form.css';
+import { CountersSection } from './CounterSettings';
+import { countersBody, countersChanged, countersForm, countersProblem, type CountersForm, type CountersView } from './counterForm';
 import { MaintenanceSection, maintenanceChanged, maintenanceForm, maintenanceProblem, saveMaintenance, type MaintenanceForm, type MaintenanceView } from './MaintenanceSettings';
 import { ProxySection, proxyChanged, proxyForm, proxyProblem, saveProxy, type ProxyForm, type ProxyView } from './ProxySettings';
 import { SettingsLayout } from './SettingsLayout';
@@ -106,15 +108,18 @@ export function SettingsGeneral() {
   const [proxy, setProxy] = useState<ProxyForm | null>(null);
   const [maintView, setMaintView] = useState<MaintenanceView | null>(null);
   const [maint, setMaint] = useState<MaintenanceForm | null>(null);
+  const [countView, setCountView] = useState<CountersView | null>(null);
+  const [counters, setCounters] = useState<CountersForm | null>(null);
   const scrolled = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      const [data, site, egress, works] = await Promise.all([
+      const [data, site, egress, works, visits] = await Promise.all([
         api<Core>('/api/admin/settings/core'),
         api<SiteData>('/api/admin/settings/site'),
         api<ProxyView>('/api/admin/settings/proxy'),
         api<MaintenanceView>('/api/admin/settings/maintenance'),
+        api<CountersView>('/api/admin/settings/counters'),
       ]);
       const s = data.settings;
       const next: Work = {
@@ -137,6 +142,8 @@ export function SettingsGeneral() {
       setProxy(proxyForm(egress));
       setMaintView(works);
       setMaint(maintenanceForm(works));
+      setCountView(visits);
+      setCounters(countersForm(visits));
       setCore(s);
       setSteps(data.topup_steps);
       setCloseDefault(data.auto_close_text ?? '');
@@ -154,13 +161,13 @@ export function SettingsGeneral() {
 
   useEffect(() => {
     const target = window.location.hash.slice(1);
-    if (proxyView && maintView && !scrolled.current && (target === 'proxy' || target === 'maintenance' || target === 'seo')) {
+    if (proxyView && maintView && !scrolled.current && (target === 'proxy' || target === 'maintenance' || target === 'seo' || target === 'counters')) {
       scrolled.current = true;
       document.getElementById(target)?.scrollIntoView({ block: 'start' });
     }
   }, [proxyView, maintView]);
 
-  if (!core || !work || !base || !proxy || !proxyView || !maint || !maintView) {
+  if (!core || !work || !base || !proxy || !proxyView || !maint || !maintView || !counters || !countView) {
     return (
       <SettingsLayout>
         {error ? (
@@ -180,8 +187,10 @@ export function SettingsGeneral() {
   const maintBase = maintenanceForm(maintView);
   const maintDirty = maintenanceChanged(maint, maintBase);
   const maintBad = maintDirty ? maintenanceProblem(maint, maintBase, maintView) : null;
+  const countDirty = countersChanged(counters, countView);
+  const countBad = countDirty ? countersProblem(counters) : null;
   const plain = (w: Work) => JSON.stringify({ ...w, amounts: amountsKey(w.amounts) });
-  const dirty = plain(work) !== plain(base) || proxyDirty || maintDirty;
+  const dirty = plain(work) !== plain(base) || proxyDirty || maintDirty || countDirty;
   const edit = (patch: Partial<Work>) => {
     setWork({ ...work, ...patch });
     setStatus(null);
@@ -216,6 +225,10 @@ export function SettingsGeneral() {
     }
     if (maintBad) {
       setStatus({ text: maintBad, bad: true });
+      return;
+    }
+    if (countBad) {
+      setStatus({ text: countBad, bad: true });
       return;
     }
     if (proxyBad) {
@@ -258,6 +271,9 @@ export function SettingsGeneral() {
           method: 'PUT',
           body: { title: work.title, description: work.desc, indexing: work.indexing },
         });
+      }
+      if (countDirty) {
+        await api('/api/admin/settings/counters', { method: 'PUT', body: countersBody(counters) });
       }
       if (proxyDirty) {
         await saveProxy(proxy);
@@ -539,6 +555,16 @@ export function SettingsGeneral() {
           </div>
         </div>
       </section>
+
+      <CountersSection
+        view={countView}
+        form={counters}
+        onChange={(next) => {
+          setCounters(next);
+          setStatus(null);
+        }}
+        busy={busy}
+      />
 
       <section className="sec" aria-labelledby="inv-h">
         <div className="sec-head">

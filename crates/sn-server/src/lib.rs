@@ -11,6 +11,7 @@ pub mod routes;
 pub mod security;
 pub mod state;
 pub mod static_landing;
+pub mod visits;
 pub mod web;
 
 pub use config::ServerConfig;

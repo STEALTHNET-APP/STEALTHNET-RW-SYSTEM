@@ -136,4 +136,10 @@ export const COMMON: Record<string, string> = {
   'удалён по сроку хранения': 'removed after the storage period',
   'Технические работы': 'Maintenance',
   'Закончим примерно {when}': 'We expect to finish around {when}',
+  'Файлы cookie': 'Cookies',
+  'Сайт считает посещения с помощью Яндекс Метрики и Google Analytics. Для этого нужны файлы cookie.': 'This site counts visits with Yandex Metrica and Google Analytics. They need cookies.',
+  'Сайт считает посещения с помощью Яндекс Метрики. Для этого нужны файлы cookie.': 'This site counts visits with Yandex Metrica. It needs cookies.',
+  'Сайт считает посещения с помощью Google Analytics. Для этого нужны файлы cookie.': 'This site counts visits with Google Analytics. It needs cookies.',
+  'Разрешить': 'Allow',
+  'Не разрешать': 'Don\'t allow',
 };

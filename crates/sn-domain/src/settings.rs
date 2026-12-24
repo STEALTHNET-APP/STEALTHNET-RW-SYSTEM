@@ -769,6 +769,8 @@ pub struct CoreSettings {
     #[serde(default)]
     pub site: SiteSettings,
     #[serde(default)]
+    pub counters: crate::counters::Counters,
+    #[serde(default)]
     pub logo: Option<ImageMeta>,
     #[serde(default)]
     pub favicon: Option<ImageMeta>,
@@ -1302,6 +1304,7 @@ impl Default for CoreSettings {
             connect: ConnectSettings::default(),
             connect_apps: None,
             site: SiteSettings::default(),
+            counters: crate::counters::Counters::default(),
             logo: None,
             favicon: None,
             landing: LandingConfig::standard(),
@@ -1429,6 +1432,7 @@ pub mod keys {
     pub const CONNECT_APPS: &str = "core.connect_apps";
     pub const BOT_USERNAME: &str = "bot.username";
     pub const SITE: &str = "core.site";
+    pub const COUNTERS: &str = "core.counters";
     pub const LOGO: &str = "core.logo";
     pub const FAVICON: &str = "core.favicon";
     pub const LANDING: &str = "core.landing";

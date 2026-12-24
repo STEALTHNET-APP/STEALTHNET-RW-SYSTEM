@@ -549,6 +549,16 @@ fn with_theme(mut html: String, tags: Option<String>) -> String {
     html
 }
 
+fn visits_tag(state: &AppState, path: &str) -> Option<String> {
+    if section(path) != Section::Site {
+        return None;
+    }
+    crate::visits::page_tag(
+        &state.services.settings().counters,
+        &state.services.bot_content().documents,
+    )
+}
+
 fn inject(template: &str, head: &str) -> String {
     let mut html = template.to_string();
     while cut(&mut html, "<meta name=\"robots\"", ">").is_some() {}
@@ -693,6 +703,7 @@ async fn document(
         page.lang,
     );
     let html = with_theme(html, theme_tags(state, path, None));
+    let html = with_theme(html, visits_tag(state, path));
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
     robots_header(response.headers_mut(), searchable(settings.site.indexing));
@@ -736,6 +747,7 @@ async fn page(
         with_lang(with_body(inject(&template, &tags), &body), locale),
         theme_tags(state, path, query),
     );
+    let html = with_theme(html, visits_tag(state, path));
     let mut response = Html(html).into_response();
     protect(&mut response, state, path, REVALIDATE);
     robots_header(response.headers_mut(), page_robots(&settings, page));
@@ -756,6 +768,7 @@ fn protect(response: &mut Response, state: &AppState, path: &str, cache: &'stati
         state.services.env().ext_modules_loopback,
         captcha_origin(state),
         clerk.as_ref().map(|clerk| clerk.frontend_api.as_str()),
+        state.services.settings().counters.active(),
     );
 }
 

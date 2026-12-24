@@ -12,6 +12,9 @@ import { useSiteData } from './lib/site';
 import { servedApp, telegramEntry } from './lib/telegramEntry';
 import type { Site } from './lib/types';
 import { captureUtm } from './lib/utm';
+import { readCookie, UTM_COOKIE } from './lib/siteCookies';
+import { cleanReferrer, cleanTags } from './lib/visits/address';
+import { VISITS } from './lib/visits/consent';
 import { rememberedLaunch } from './mini/bridge';
 
 const AdminApp = lazy(() => import('./admin/AdminApp').then((m) => ({ default: m.AdminApp })));
@@ -24,6 +27,7 @@ const MiniPreview = lazy(() => import('./mini/MiniPreview').then((m) => ({ defau
 const ThemePreview = lazy(() => import('./admin/themes/ScreenPreview').then((m) => ({ default: m.ScreenPreview })));
 const Landing = lazy(() => import('./site/Landing').then((m) => ({ default: m.Landing })));
 const LandingPreview = lazy(() => import('./site/Landing').then((m) => ({ default: m.LandingPreview })));
+const Visits = lazy(() => import('./lib/visits/Visits').then((m) => ({ default: m.Visits })));
 const PayPage = lazy(() => import('./pay/PayPage').then((m) => ({ default: m.PayPage })));
 const VerifyPage = lazy(() => import('./verify/VerifyPage').then((m) => ({ default: m.VerifyPage })));
 const OpenPage = lazy(() => import('./open/OpenPage').then((m) => ({ default: m.OpenPage })));
@@ -65,6 +69,13 @@ const THEME_PREVIEW_PATH = '/admin/theme-preview';
 
 const ADMIN = servedAdmin(document, import.meta.env.DEV);
 
+const ENTRY = VISITS
+  ? {
+      tags: cleanTags(window.location.search, readCookie(UTM_COOKIE)),
+      referrer: cleanReferrer(document.referrer, window.location),
+    }
+  : null;
+
 function App() {
   if (ADMIN && window.location.pathname === CABINET_PREVIEW_PATH) {
     return (
@@ -82,6 +93,11 @@ function App() {
   }
   return (
     <BrowserRouter>
+      {VISITS && ENTRY ? (
+        <Suspense fallback={null}>
+          <Visits config={VISITS} entry={ENTRY} />
+        </Suspense>
+      ) : null}
       <Suspense fallback={<Blank />}>
         <Routes>
           {ADMIN ? (

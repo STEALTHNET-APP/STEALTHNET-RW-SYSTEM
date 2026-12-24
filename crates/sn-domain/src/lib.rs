@@ -11,6 +11,7 @@ pub mod channel;
 pub mod client;
 pub mod client_discount;
 pub mod connect;
+pub mod counters;
 pub mod css;
 pub mod csv;
 pub mod device_price;

@@ -1,0 +1,77 @@
+.vst {
+  position: fixed;
+  z-index: 60;
+  bottom: 16px;
+  left: 16px;
+  width: 420px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+
+.vst p {
+  margin: 0 0 12px;
+}
+
+.vst-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.vst-btns button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vst-btns button:hover {
+  background: var(--surface-2, var(--fill));
+}
+
+.vst-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cb-foot .vst-link {
+  height: 44px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cb-login .vst-link {
+  align-self: center;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ld-phone .ld-foot-nav .vst-link {
+  min-height: 44px;
+}
+
+@media (max-width: 599px) {
+  .vst {
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: auto;
+  }
+}

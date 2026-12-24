@@ -957,6 +957,10 @@ impl Services {
         &self.inner.own_site
     }
 
+    pub fn counters(&self) -> crate::counters::CountersOps<'_> {
+        crate::counters::CountersOps::new(self)
+    }
+
     pub fn faq(&self) -> crate::faq::FaqOps<'_> {
         crate::faq::FaqOps::new(self)
     }

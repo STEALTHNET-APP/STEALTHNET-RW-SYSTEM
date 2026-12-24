@@ -76,6 +76,7 @@ mod client_views;
 mod config_warnings;
 mod connect_apps;
 mod consent;
+mod counters;
 mod cryptomus;
 mod device_links;
 mod documents;

@@ -170,6 +170,7 @@ pub fn router(state: AppState) -> Router {
         .merge(module_inbound::routes())
         .merge(support_files::public_routes())
         .merge(crate::own_site::routes())
+        .merge(crate::visits::routes())
         .merge(crate::security::routes())
         .nest(
             "/api/admin",

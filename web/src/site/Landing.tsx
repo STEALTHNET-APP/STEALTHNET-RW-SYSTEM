@@ -27,6 +27,7 @@ import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
 import { categoryOffers, categoryPick, defaultPeriod, flatDefault, flatOffers, offerById, offerCategories, SHORT_PERIOD_DAYS, tariffPick, type OfferPick } from '../lib/offers';
+import { CookieLink } from '../lib/visits/CookieLink';
 import {
   afterNote,
   appsNote,
@@ -743,6 +744,7 @@ function LandingPage({ mode }: { mode: Mode }) {
               </a>
             ),
           )}
+          <CookieLink />
         </nav>
       </footer>
       {buy.window}

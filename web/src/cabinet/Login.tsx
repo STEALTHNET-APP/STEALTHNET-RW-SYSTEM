@@ -11,6 +11,7 @@ import type { Site } from '../lib/types';
 import { botLink, storedReferral } from '../lib/referral';
 import { reportVisit, storedUtm } from '../lib/utm';
 import { startParam } from '../lib/utmTags';
+import { CookieLink } from '../lib/visits/CookieLink';
 import { accessCode } from './accessCode';
 import { ConsentTick } from './Consent';
 import { ClerkForm, clerkReturn, signOutClerk, type ClerkSession } from './clerk';
@@ -916,6 +917,7 @@ export function Login({ site, onDone, langSwitch }: { site: Site; onDone: () => 
             {NATIVE[langSwitch.lang]}
           </button>
         ) : null}
+        <CookieLink />
       </div>
     </div>
   );

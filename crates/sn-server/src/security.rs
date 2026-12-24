@@ -94,7 +94,7 @@ pub fn policy_with(
     loopback_frames: bool,
     captcha: Option<CaptchaSource>,
 ) -> String {
-    policy_for(section, loopback_frames, captcha, None)
+    policy_for(section, loopback_frames, captcha, None, false)
 }
 
 fn add(list: &mut String, source: &str) {
@@ -109,6 +109,7 @@ pub fn policy_for(
     loopback_frames: bool,
     captcha: Option<CaptchaSource>,
     clerk: Option<&str>,
+    visits: bool,
 ) -> String {
     let captcha = captcha.filter(|_| !section.is_admin());
     let clerk = clerk
@@ -133,6 +134,9 @@ pub fn policy_for(
         add(&mut connect, CLERK_PROTECT_PORTS);
         add(&mut frames, CLERK_CHALLENGES);
         add(&mut frames, CLERK_PROTECT);
+    }
+    if visits && section == Section::Site {
+        add(&mut frames, "'self'");
     }
     let (style, img, frame) = if section.is_admin() {
         (
@@ -187,7 +191,7 @@ fn baseline(section: Section) -> String {
 }
 
 pub fn apply(headers: &mut HeaderMap, section: Section, mode: CspMode, loopback_frames: bool) {
-    apply_with(headers, section, mode, loopback_frames, None, None);
+    apply_with(headers, section, mode, loopback_frames, None, None, false);
 }
 
 pub fn apply_with(
@@ -197,10 +201,11 @@ pub fn apply_with(
     loopback_frames: bool,
     captcha: Option<CaptchaSource>,
     clerk: Option<&str>,
+    visits: bool,
 ) {
     let full = format!(
         "{}; report-uri {REPORT_PATH}",
-        policy_for(section, loopback_frames, captcha, clerk)
+        policy_for(section, loopback_frames, captcha, clerk, visits)
     );
     let (enforced, report_only) = if mode.enforces(section) {
         (full, None)
@@ -525,6 +530,7 @@ mod tests {
             false,
             Some(turnstile),
             Some("clerk.example.com"),
+            false,
         );
         assert!(site.contains(
             "script-src 'self' https://challenges.cloudflare.com https://clerk.example.com https://*.protect.clerk.com;"
@@ -545,7 +551,7 @@ mod tests {
         );
         assert!(site.contains("; worker-src 'self' blob:"), "{site}");
         assert!(site.ends_with("frame-ancestors 'none'"), "{site}");
-        let alone = policy_for(Section::Site, false, None, Some("clerk.example.com"));
+        let alone = policy_for(Section::Site, false, None, Some("clerk.example.com"), false);
         assert!(
             alone.contains(
                 "frame-src https://challenges.cloudflare.com https://*.protect.clerk.com;"
@@ -554,18 +560,41 @@ mod tests {
         );
         for section in [Section::Admin, Section::AdminFrame, Section::MiniApp] {
             assert_eq!(
-                policy_for(section, false, None, Some("clerk.example.com")),
+                policy_for(section, false, None, Some("clerk.example.com"), false),
                 policy(section, false),
                 "{section:?}"
             );
         }
         assert_eq!(
-            policy_for(Section::Site, false, None, None),
+            policy_for(Section::Site, false, None, None, false),
             policy(Section::Site, false)
         );
         assert_eq!(
-            policy_for(Section::Site, false, Some(turnstile), None),
+            policy_for(Section::Site, false, Some(turnstile), None, false),
             policy_with(Section::Site, false, Some(turnstile))
+        );
+    }
+
+    #[test]
+    fn счётчики_разрешают_сайту_только_свою_вложенную_страницу() {
+        let off = policy(Section::Site, false);
+        let on = policy_for(Section::Site, false, None, None, true);
+        assert_eq!(on, off.replace("frame-src 'none';", "frame-src 'self';"));
+        for section in [Section::Admin, Section::AdminFrame, Section::MiniApp] {
+            assert_eq!(
+                policy_for(section, false, None, None, true),
+                policy(section, false),
+                "{section:?}"
+            );
+        }
+        let turnstile = CaptchaSource {
+            origin: "https://challenges.cloudflare.com",
+            inline_styles: false,
+        };
+        let both = policy_for(Section::Site, false, Some(turnstile), None, true);
+        assert!(
+            both.contains("frame-src https://challenges.cloudflare.com 'self';"),
+            "{both}"
         );
     }
 

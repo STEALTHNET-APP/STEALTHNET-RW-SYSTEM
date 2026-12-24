@@ -18,6 +18,7 @@ mod client_tariff_blocks;
 mod client_views;
 mod clients;
 mod connect_apps;
+mod counters;
 #[cfg(test)]
 mod decisions_tests;
 mod delivery;
@@ -98,6 +99,7 @@ pub fn routes() -> Router<AppState> {
         .merge(bot_content::routes())
         .merge(bot_screens::routes())
         .merge(documents::routes())
+        .merge(counters::routes())
         .merge(faq::routes())
         .merge(highlights::routes())
         .merge(import::routes())
