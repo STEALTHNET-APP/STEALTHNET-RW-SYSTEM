@@ -62,7 +62,7 @@ export function MiniOther({ view, devices, limit, brand, renew, mayBuy, mayDrop 
           </button>
         ) : null}
         {mayBuy ? (
-          <Link to="/app/addons?kind=devices" className="mn-btn2 press">
+          <Link to="/app/addons?kind=devices" className="mn-btn2 press mn-btn-link">
             {t('Докупить место')}
           </Link>
         ) : null}
