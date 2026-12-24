@@ -244,3 +244,72 @@ async fn прежний_внешний_сквад_тарифа_не_мешает
     assert_eq!(saved.external_squad, Some(SquadId(panel.uuid)));
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn пробный_период_с_пропавшим_сквадом_выдаётся_после_выбора_нового() {
+    let Some(kit) = kit().await else { return };
+    let panel = external(1, "Панель А");
+    kit.remna.set_external_squads(vec![panel.clone()]);
+    share(&kit, Some(&panel)).await;
+    set_trial_variants(&kit, vec![trial_variant(1, "", true, 3, 1, &[77])]).await;
+    let client_id = client(&kit.services, 7110).await;
+    let order_id = kit
+        .services
+        .checkout()
+        .start_trial(client_id, None)
+        .await
+        .unwrap();
+    match kit.services.fulfillment().run(order_id).await.unwrap() {
+        FulfillmentOutcome::Review { reason } => {
+            assert!(reason.contains("Тарифы → Пробный период"), "{reason}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(kit.remna.users().is_empty());
+
+    set_trial_variants(&kit, vec![trial_variant(1, "", true, 3, 1, &[2])]).await;
+    let done = kit.services.fulfillment().run(order_id).await.unwrap();
+    assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    let order = order(&kit.services, order_id).await;
+    assert_eq!(order.snapshot.as_ref().unwrap().squads, vec![squad(2)]);
+    let subscription = subscription(&kit.services, &order).await;
+    let user = remna_user(&kit, &subscription).await;
+    assert_eq!(user.squad_ids(), vec![squad(2)]);
+    assert_eq!(user.external_squad_uuid, Some(panel.uuid));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn у_вариантов_пробного_периода_новый_сквад_берётся_по_названию() {
+    let Some(kit) = kit().await else { return };
+    let variants = |europe: u128| {
+        vec![
+            trial_variant(1, "Азия", true, 3, 1, &[1]),
+            trial_variant(2, "Европа", true, 3, 1, &[europe]),
+        ]
+    };
+    set_trial_variants(&kit, variants(77)).await;
+    let client_id = client(&kit.services, 7111).await;
+    let order_id = kit
+        .services
+        .checkout()
+        .start_trial(client_id, Some(2))
+        .await
+        .unwrap();
+    let held = kit.services.fulfillment().run(order_id).await.unwrap();
+    assert!(
+        matches!(held, FulfillmentOutcome::Review { .. }),
+        "{held:?}"
+    );
+
+    set_trial_variants(&kit, variants(3)).await;
+    let done = kit.services.fulfillment().run(order_id).await.unwrap();
+    assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+    let order = order(&kit.services, order_id).await;
+    let subscription = subscription(&kit.services, &order).await;
+    assert_eq!(
+        remna_user(&kit, &subscription).await.squad_ids(),
+        vec![squad(3)]
+    );
+    kit.db.cleanup().await;
+}

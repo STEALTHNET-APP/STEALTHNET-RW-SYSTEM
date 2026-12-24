@@ -380,6 +380,13 @@ impl TrialSettings {
             .collect()
     }
 
+    pub fn sold(&self, name: &str) -> Option<&TrialVariant> {
+        match self.variants.as_slice() {
+            [only] => Some(only),
+            many => many.iter().find(|v| sold_as(&v.name) == name),
+        }
+    }
+
     pub fn numbers_of(&self, variant: &TrialVariant) -> Vec<u32> {
         let name = same_name(&variant.name);
         self.retired

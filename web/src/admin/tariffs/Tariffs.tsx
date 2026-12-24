@@ -87,6 +87,13 @@ function offeredVariants(trial: Trial): TrialVariant[] {
   return trial.enabled ? trial.variants.filter((v) => v.enabled && v.squads.length > 0) : [];
 }
 
+function trialLost(trial: Trial, squads: Squad[] | null): boolean {
+  if (!squads || squads.length === 0) {
+    return false;
+  }
+  return offeredVariants(trial).some((v) => v.squads.some((uuid) => !squads.some((s) => s.uuid === uuid)));
+}
+
 function trialSummary(trial: Trial): string {
   const offered = offeredVariants(trial);
   const [only] = offered;
@@ -472,6 +479,15 @@ export function Tariffs() {
           Новый тариф
         </button>
       </header>
+
+      {settingsOk && trial && trialLost(trial, squads) ? (
+        <p className="tf-warn" role="status">
+          Пробный период не выдаётся: его сквада больше нет в Remnawave.{' '}
+          <button type="button" className="tf-link" onClick={() => setDialog('trial')}>
+            Выбрать сквады
+          </button>
+        </p>
+      ) : null}
 
       <div role="group" aria-label="Категория" className="chips">
         {categories.map((c) => {
@@ -1836,6 +1852,10 @@ function TrialDialog({ trial, multi, squads, onClose, onDone }: { trial: Trial; 
         setError(many ? `Выберите хотя бы один сквад, ${label}` : 'Выберите хотя бы один сквад');
         return;
       }
+      if (enabled && draft.enabled && squads.length > 0 && draft.squads.some((uuid) => !squads.some((s) => s.uuid === uuid))) {
+        setError(many ? `Уберите сквад с пометкой «нет в панели», ${label}` : 'Уберите сквад с пометкой «нет в панели» и выберите другой');
+        return;
+      }
       variants.push({ id: draft.id, name, enabled: draft.enabled, days, devices, squads: draft.squads, traffic: { limit_bytes: limit === null ? null : limit * GIB, reset: 'no_reset' } });
     }
     if (enabled && !variants.some((v) => v.enabled)) {
@@ -1913,6 +1933,12 @@ function TrialDialog({ trial, multi, squads, onClose, onDone }: { trial: Trial; 
                   );
                 })}
                 {squads.length === 0 ? <span className="muted">Remnawave не отдал сквады</span> : null}
+                {(squads.length > 0 ? draft.squads.filter((uuid) => !squads.some((s) => s.uuid === uuid)) : []).map((uuid) => (
+                  <button key={uuid} type="button" className="chip" aria-pressed="true" onClick={() => patch(draft.key, { squads: draft.squads.filter((x) => x !== uuid) })} title="Сквада нет в Remnawave, нажмите, чтобы убрать" disabled={busy}>
+                    <span>{uuid.slice(0, 8)}…</span>
+                    <span className="chip-n">нет в панели</span>
+                  </button>
+                ))}
               </div>
             </div>
           </section>

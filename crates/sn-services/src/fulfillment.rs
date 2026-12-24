@@ -2400,19 +2400,41 @@ impl<'a> Fulfillment<'a> {
             .await
             .map_err(|e| remna_halt("список сквадов", e))?;
         let known: HashSet<uuid::Uuid> = squads.internal_squads.iter().map(|s| s.uuid).collect();
-        if let Some(missing) = computed
+        let missing = computed
             .target
             .squads
             .iter()
             .find(|s| !known.contains(&s.0))
-        {
-            return Err(Halt::Review(format!(
-                "сквада {missing} нет в Remnawave: проверьте сквады тарифа «{}»",
-                context.snapshot.name
-            )));
-        }
+            .copied();
         let mut conn = self.services.store().conn().await?;
+        if let Some(missing) = missing {
+            if !matches!(context.order.intent, PurchaseIntent::Trial) {
+                return Err(Halt::Review(format!(
+                    "сквада {missing} нет в Remnawave: проверьте сквады тарифа «{}»",
+                    context.snapshot.name
+                )));
+            }
+            let Some(squads) = self.trial_squads(context, &known) else {
+                return Err(Halt::Review(format!(
+                    "сквада {missing} нет в Remnawave: выберите сквады заново в «Тарифы → Пробный период» и повторите выдачу"
+                )));
+            };
+            let snapshot = TariffSnapshot {
+                squads: squads.clone(),
+                ..context.snapshot.clone()
+            };
+            conn.orders()
+                .set_snapshot(context.order.id, &snapshot)
+                .await?;
+            computed.target.squads = squads;
+        }
         Ok(conn.orders().save_plan(context.order.id, &computed).await?)
+    }
+
+    fn trial_squads(&self, context: &Context, known: &HashSet<uuid::Uuid>) -> Option<Vec<SquadId>> {
+        let settings = self.services.settings();
+        let squads = &settings.trial.sold(&context.snapshot.name)?.squads;
+        (!squads.is_empty() && squads.iter().all(|s| known.contains(&s.0))).then(|| squads.clone())
     }
 
     async fn app_trial_rest(

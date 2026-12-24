@@ -462,6 +462,19 @@ impl<'c> OrdersRepo<'c> {
         Ok(())
     }
 
+    pub async fn set_snapshot(
+        &mut self,
+        id: OrderId,
+        snapshot: &TariffSnapshot,
+    ) -> StoreResult<()> {
+        sqlx::query("UPDATE orders SET snapshot = $2 WHERE id = $1 AND fulfilled_at IS NULL")
+            .bind(id.0)
+            .bind(Json(snapshot))
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
     pub async fn reset_plan(&mut self, id: OrderId) -> StoreResult<PlanReset> {
         type Row = (
             Option<Json<FulfillmentPlan>>,
