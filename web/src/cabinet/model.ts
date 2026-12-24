@@ -128,6 +128,7 @@ export type TariffOffer = {
   category: { id: number; name: string; sort: number; visible: boolean; subscription_limit?: number | null };
   tariff: TariffBrief & { category_id: number; description: string | null; sort: number; device_discounts?: DeviceDiscount[] };
   periods: PeriodOffer[];
+  renews?: number[];
 };
 
 export type QuoteLineView = { kind: { type: string; source?: { type: string } }; label: string; amount: Money; stars: number | null };
@@ -179,6 +180,7 @@ export type Quote = {
   expire_preview: string | null;
   methods: CheckoutMethod[];
   current?: { subscription_id: number; tariff: string | null; trial: boolean; expire_at: string | null } | null;
+  leaves_hidden?: string;
   promotion?: QuotePromotion | null;
   leftover?: LeftoverNote | null;
   moved?: MovedNote | null;

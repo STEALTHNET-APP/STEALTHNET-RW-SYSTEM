@@ -12,7 +12,7 @@ export type TrafficAddon = { packs: TrafficPack[]; leftover: Leftover };
 export type Discount = { from: number; percent: number };
 export type RenewalTraffic = 'grow' | 'transfer';
 export type AfterEnd = 'keep' | 'burn';
-export type Renewal = { traffic?: RenewalTraffic; after_end?: AfterEnd; min_days?: number | null; from_other?: boolean };
+export type Renewal = { traffic?: RenewalTraffic; after_end?: AfterEnd; min_days?: number | null; from_other?: boolean; when_hidden?: boolean };
 export type Tariff = {
   id: number;
   category_id: number;
@@ -83,6 +83,32 @@ export function notesOf(notes: Record<number, OptionNote>, tariffs: readonly Pic
       return [id, { text: note?.text.trim() ?? '', text_en: note?.text_en.trim() ?? '', label: note?.label?.trim() ?? '', label_en: note?.label_en?.trim() ?? '' }];
     }),
   );
+}
+
+export type Sale = 'sale' | 'renew' | 'off';
+
+export const SALES: { value: Sale; label: string; short: string }[] = [
+  { value: 'sale', label: 'В продаже', short: 'В продаже' },
+  { value: 'renew', label: 'Только продление', short: 'Продление' },
+  { value: 'off', label: 'Скрыт', short: 'Скрыт' },
+];
+
+export function saleOf(tariff: Pick<Tariff, 'on_sale' | 'renewal'>): Sale {
+  if (tariff.on_sale) {
+    return 'sale';
+  }
+  return tariff.renewal?.when_hidden ? 'renew' : 'off';
+}
+
+export function saleBody(sale: Sale): { on_sale: boolean; when_hidden: boolean } {
+  return { on_sale: sale === 'sale', when_hidden: sale === 'renew' };
+}
+
+export function saleNote(sale: Sale): string | null {
+  if (sale === 'renew') {
+    return 'Новые клиенты тариф не видят, нынешние продлевают сами';
+  }
+  return sale === 'off' ? 'Тариф не видит никто. Сами клиенты его не продлят, автопродление работает' : null;
 }
 
 export function renewalExample(gb: string, mode: RenewalTraffic): string {

@@ -166,6 +166,7 @@ pub fn tariffs(dump: &Dump, legacy: &mut Legacy) {
                 },
                 min_days,
                 from_other: carries,
+                when_hidden: false,
             }
         };
         let locations = row.string("locations");

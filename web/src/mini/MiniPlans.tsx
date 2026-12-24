@@ -10,7 +10,7 @@ import { answerTargets, askedSub, buyStep, mayAsk, payingSearch, renewable, star
 import { gbText, isPersonal, ladderText, linesOf, periodGb, periodLimit, resetPlan, stars, termsTraffic, transitionText, type Catalog, type Quote, TARIFF_BLOCKED, type TariffOffer } from '../cabinet/model';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from '../cabinet/promo';
 import { fullCategory, fullNote, NEWEST, newTargetNote, ownName, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, withAsked, type PayTarget } from '../cabinet/subs';
-import { freshPlans, plansFor, ruledFlat, ruledTargets } from '../cabinet/renewPlans';
+import { freshPlans, hiddenNote, openFor, plansFor, ruledFlat, ruledTargets, sellableTargets } from '../cabinet/renewPlans';
 import { useWayBack } from '../cabinet/useWayBack';
 import { BackHead, MINI_SUB_KEY, useMini } from './MiniApp';
 import { MiniAsk, MiniWhich } from './MiniWays';
@@ -76,7 +76,7 @@ export function MiniPlans() {
   const each = site.trial?.each === true;
   const asked = (asking ? askedSub(location.search) : null) ?? shown?.subscription.id ?? null;
   const targets = useMemo(
-    () => withAsked(rule ? ruledTargets(subs, common, rule, each, answer) : answer === null ? payTargets(subs, multi, full, each) : answerTargets(subs, full, each, answer), subs, answer === null ? asked : null),
+    () => withAsked(rule ? ruledTargets(subs, common, rule, each, answer) : answer === null ? sellableTargets(payTargets(subs, multi, full, each), common) : answerTargets(subs, full, each, answer), subs, answer === null ? asked : null),
     [rule, common, subs, multi, full, each, answer, asked],
   );
   const taken = answer !== null && picked !== null && !targets.includes(picked) ? null : picked;
@@ -161,10 +161,10 @@ export function MiniPlans() {
   }, [catalog, open, flat, offers, tariffId, view, featured, answer, subs]);
 
   useLayoutEffect(() => {
-    if (rule && tariffId !== null && !chosenOffer) {
+    if (catalog && tariffId !== null && !chosenOffer) {
       setTariffId(null);
     }
-  }, [rule, tariffId, chosenOffer]);
+  }, [catalog, tariffId, chosenOffer]);
 
   const toTerms = () => {
     if (fromTerms(location.state)) {
@@ -250,7 +250,7 @@ export function MiniPlans() {
   const forced = full && typeof target === 'number' && target !== wanted ? target : null;
   useEffect(() => {
     const held = forced === null ? undefined : subs.find((v) => v.subscription.id === forced);
-    const heldOffer = offerById(offeredDevices(common, held, options), tariffId);
+    const heldOffer = offerById(offeredDevices(openFor(common, forced), held, options), tariffId);
     if (held && heldOffer) {
       const kept = deviceChoice(heldOffer, ownOf(held));
       setDevices(kept.free + kept.suggested);
@@ -342,6 +342,8 @@ export function MiniPlans() {
   const saleLines = q ? [...linesOf(q.lines, 'promotion'), ...adjustments.filter(isPersonal)] : [];
   const quoteNote = promoQuoteNote(quote?.promotion);
   const leftover = leftoverText(quote?.leftover, gbText) ?? movedText(quote?.moved, gbText);
+  const hidden = hiddenNote(common, target, offer, quote?.leaves_hidden);
+  const leaving = hidden && !hidden.own ? hidden.text : null;
   const rows = flat ? flat.flatMap((o) => o.periods.slice(0, 1).map((p) => ({ offer: o, period: p }))) : offer ? offer.periods.map((p) => ({ offer, period: p })) : [];
   const offerPromo = promoOf(rows.map((row) => row.period));
   const description = offer ? plansNote(flat, offer) : '';
@@ -465,7 +467,7 @@ export function MiniPlans() {
             <span className="mn-picked-edit">{t('Изменить')}</span>
           </button>
         ) : null}
-        {saleLines.length > 0 || quoteNote || promoCutShown || leftover ? (
+        {saleLines.length > 0 || quoteNote || promoCutShown || leftover || leaving ? (
           <div className="mn-notes">
             {saleLines.map((line) => (
               <span key={line.label}>
@@ -475,6 +477,7 @@ export function MiniPlans() {
             ))}
             {quoteNote ? <span>{quoteNote}</span> : null}
             {leftover ? <span className="mn-notes-strong">{leftover}</span> : null}
+            {leaving ? <span className="mn-notes-strong">{leaving}</span> : null}
             {promoCutShown && q ? (
               <span>{t('Скидка по промокоду: {amount}', { amount: `${MINUS}${starsMode ? stars(promoStars) : money({ minor: promoMinor, currency: q.currency })}` })}</span>
             ) : null}
@@ -649,6 +652,11 @@ export function MiniPlans() {
         </div>
       ) : null}
       {description ? <TariffNote html={description} className="mn-desc" toggleClass="mn-more" onLink={openExternal} /> : null}
+      {hidden ? (
+        <div className="mn-notes" role="note">
+          <span className={hidden.own ? undefined : 'mn-notes-strong'}>{hidden.text}</span>
+        </div>
+      ) : null}
       {transition && offer ? (
         <div className="mn-card mn-move" role="note">
           <strong>{t('Будет переход на тариф «{name}»', { name: offer.tariff.name })}</strong>

@@ -68,7 +68,7 @@ pub async fn tariff(
             .min();
         let same = current.traffic.limit_bytes == tariff.traffic_limit_bytes
             && current.traffic.reset == tariff.traffic_reset;
-        let free = fresh || (current.renewal.is_default() && same);
+        let free = fresh || (current.renewal.sold().is_default() && same);
         if free && rules.validate(shortest).is_ok() {
             tx.tariffs().set_renewal(id, rules).await?;
         } else {

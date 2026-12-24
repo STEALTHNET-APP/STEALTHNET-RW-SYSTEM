@@ -156,6 +156,8 @@ pub struct QuoteView {
     pub leftover: Option<crate::renewal_rules::LeftoverNote>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<crate::renewal_rules::MovedNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaves_hidden: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -194,6 +196,13 @@ pub struct TariffOffer {
     pub category: Category,
     pub tariff: Tariff,
     pub periods: Vec<PeriodOffer>,
+    pub renews: Vec<SubscriptionId>,
+}
+
+impl TariffOffer {
+    pub fn is_for(&self, target: Option<SubscriptionId>) -> bool {
+        self.renews.is_empty() || target.is_some_and(|id| self.renews.contains(&id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -250,6 +259,8 @@ pub struct ClientOffer {
     pub category: Category,
     pub tariff: ClientTariff,
     pub periods: Vec<PeriodOffer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renews: Vec<SubscriptionId>,
 }
 
 impl From<TariffOffer> for ClientOffer {
@@ -258,6 +269,7 @@ impl From<TariffOffer> for ClientOffer {
             category: offer.category,
             tariff: offer.tariff.into(),
             periods: offer.periods,
+            renews: offer.renews,
         }
     }
 }
@@ -1168,11 +1180,13 @@ impl<'a> Checkout<'a> {
         }
         let currency = self.services.settings().currency;
         let mut conn = self.services.store().conn().await?;
-        let categories = conn.tariffs().categories(false).await?;
-        let tariffs = conn.tariffs().list(false).await?;
+        let categories = conn.tariffs().categories(client_id.is_some()).await?;
+        let mut tariffs = conn.tariffs().list(client_id.is_some()).await?;
+        let now = self.services.now();
+        let held = crate::hidden_tariffs::held(&mut conn, client_id, &tariffs, now).await?;
+        tariffs.retain(|t| t.on_sale || held.contains_key(&t.id));
         let ids: Vec<TariffId> = tariffs.iter().map(|t| t.id).collect();
         let channels = conn.tariffs().channels(&ids).await?;
-        let now = self.services.now();
         let running = crate::promotions::running(&mut conn, now).await?;
         let personal = match client_id {
             Some(client_id) => conn.client_discounts().usable(client_id, now).await?,
@@ -1189,8 +1203,10 @@ impl<'a> Checkout<'a> {
         let locale = lang::current();
         let mut offers = Vec::new();
         for category in categories {
-            for tariff in tariffs.iter().filter(|t| t.category_id == category.id) {
-                if !tariff.is_offered(currency) {
+            for tariff in tariffs.iter().filter(|t| {
+                t.category_id == category.id && (category.visible || held.contains_key(&t.id))
+            }) {
+                if tariff.offered_periods(currency).is_empty() {
                     continue;
                 }
                 if let Some(channel) = channel
@@ -1217,6 +1233,7 @@ impl<'a> Checkout<'a> {
                 }
                 offers.push(TariffOffer {
                     category: category.clone(),
+                    renews: held.get(&tariff.id).cloned().unwrap_or_default(),
                     tariff,
                     periods,
                 });
@@ -1230,13 +1247,14 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         cart: &CartRequest,
         currency: Currency,
+        promoted: bool,
     ) -> ServiceResult<Basis> {
         let mut conn = self.services.store().conn().await?;
         let client = conn.clients().get(client_id).await?;
         if client.is_blocked() {
             return Err(ServiceError::Forbidden);
         }
-        let tariff = conn.tariffs().get(cart.tariff_id).await?;
+        let mut tariff = conn.tariffs().get(cart.tariff_id).await?;
         let devices = tariff.devices.included.saturating_add(cart.extra_devices);
         crate::app_api::guest_may(&mut conn, client_id, devices == 1).await?;
         let multi = self.services.settings().multi_subscriptions;
@@ -1274,6 +1292,10 @@ impl<'a> Checkout<'a> {
                 "Подписка заблокирована, оплата недоступна. Напишите в поддержку.",
             ));
         }
+        tariff.on_sale |= current.as_ref().is_some_and(|held| match promoted {
+            true => crate::hidden_tariffs::renews(held, &tariff, self.services.now()),
+            false => crate::hidden_tariffs::holds(held, &tariff),
+        });
         let current_tariff = match current.as_ref().and_then(|s| s.tariff_id) {
             Some(id) => conn.tariffs().get(id).await.ok(),
             None => None,
@@ -1331,7 +1353,7 @@ impl<'a> Checkout<'a> {
             kind,
             balance,
             telegram,
-        } = self.basis(client_id, cart, currency).await?;
+        } = self.basis(client_id, cart, currency, promoted).await?;
         if promoted {
             let mut conn = self.services.store().conn().await?;
             crate::renewal_rules::allow(self.services, &mut conn, kind, current.as_ref()).await?;
@@ -1572,6 +1594,14 @@ impl<'a> Checkout<'a> {
             }
             _ => None,
         };
+        let leaves_hidden = prepared
+            .current
+            .as_ref()
+            .zip(prepared.current_tariff.as_ref())
+            .filter(|(held, own)| {
+                own.id != prepared.tariff.id && crate::hidden_tariffs::renews(held, own, now)
+            })
+            .map(|(_, own)| own.name.clone());
         let current = prepared.current.as_ref().map(|s| CurrentSubscription {
             subscription_id: s.id,
             tariff: prepared.current_tariff.as_ref().map(|t| t.name.clone()),
@@ -1588,6 +1618,7 @@ impl<'a> Checkout<'a> {
             promotion: prepared.promotion,
             leftover,
             moved,
+            leaves_hidden,
         })
     }
 

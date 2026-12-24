@@ -20,6 +20,7 @@ const TRANSFER_BURN: RenewalRules = RenewalRules {
     after_end: TrafficAfterEnd::Burn,
     min_days: None,
     from_other: false,
+    when_hidden: false,
 };
 
 async fn burning(kit: &Kit) -> Tariff {
@@ -305,4 +306,37 @@ async fn плановое_списание_до_конца_прибавляет_
         assert!(shift.num_seconds().abs() <= 1, "{offset}: {shift}");
     }
     kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn автопродление_работает_на_скрытом_тарифе_в_обоих_состояниях() {
+    for when_hidden in [true, false] {
+        let Some(kit) = kit().await else { return };
+        let tariff = burning(&kit).await;
+        let admin = kit
+            .services
+            .auth()
+            .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+            .await
+            .unwrap()
+            .0;
+        let (client_id, subscription) = holder(&kit, &tariff, 9_311, moment(Days::hours(12))).await;
+        kit.services
+            .tariffs()
+            .set_on_sale(tariff.id, false, Some(when_hidden), admin)
+            .await
+            .unwrap();
+        credit(&kit.services, client_id, 1_000).await;
+        let now = kit.services.now();
+        let report = kit.services.autorenew().run_due(now).await.unwrap();
+        assert_eq!((report.due, report.charged), (1, 1), "{when_hidden}");
+        let orders = charged(&kit, &subscription).await;
+        assert_eq!(orders.len(), 1);
+        let outcome = kit.services.fulfillment().run(orders[0].id).await.unwrap();
+        assert!(
+            matches!(outcome, FulfillmentOutcome::Done { .. }),
+            "{outcome:?}"
+        );
+        kit.db.cleanup().await;
+    }
 }

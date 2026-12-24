@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong } from '../../lib/format';
 import { Dialog } from '../client/dialogs';
+import { saleBody } from './model';
 import { heldText, holderName, type TariffUsage } from './usage';
 
 type Props = {
@@ -52,7 +53,7 @@ export function DeleteTariff({ tariffId, onSale, onClose, onDeleted, onHidden }:
 
   const hide = () =>
     act(async () => {
-      await api(`/api/admin/tariffs/${tariffId}`, { method: 'PATCH', body: { on_sale: false } });
+      await api(`/api/admin/tariffs/${tariffId}`, { method: 'PATCH', body: saleBody('renew') });
       await onHidden();
     }, 'Не получилось снять с продажи');
 

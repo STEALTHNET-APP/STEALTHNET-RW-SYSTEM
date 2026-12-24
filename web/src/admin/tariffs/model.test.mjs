@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, otherExample, removalPath, renewalExample, sortPeriodsByDays, textsOf } = await import('./model.ts');
+const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, otherExample, removalPath, renewalExample, saleBody, saleNote, saleOf, SALES, sortPeriodsByDays, textsOf } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -209,4 +209,19 @@ test('у срока свой трафик: пустое поле — общий 
   const plain = inputOf({ ...base, periods: [term('a', '')] }, 'RUB');
   assert.equal('traffic_limit_bytes' in plain.body.periods[0], false);
   assert.equal('id' in plain.body.periods[0], false);
+});
+
+test('три состояния продажи читаются и отправляются', () => {
+  assert.equal(saleOf({ on_sale: true, renewal: {} }), 'sale');
+  assert.equal(saleOf({ on_sale: false, renewal: { when_hidden: true } }), 'renew');
+  assert.equal(saleOf({ on_sale: false, renewal: {} }), 'off');
+  assert.equal(saleOf({ on_sale: false }), 'off');
+  assert.deepEqual(SALES.map(({ value }) => saleBody(value)), [
+    { on_sale: true, when_hidden: false },
+    { on_sale: false, when_hidden: true },
+    { on_sale: false, when_hidden: false },
+  ]);
+  assert.equal(saleNote('sale'), null);
+  assert.match(saleNote('renew'), /нынешние продлевают сами/);
+  assert.match(saleNote('off'), /автопродление работает/);
 });

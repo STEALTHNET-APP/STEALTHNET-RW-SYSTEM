@@ -437,6 +437,10 @@ impl Tariff {
         self.on_sale && !self.offered_periods(currency).is_empty()
     }
 
+    pub fn renews_hidden(&self) -> bool {
+        !self.on_sale && self.renewal.when_hidden
+    }
+
     pub fn snapshot(&self, period: &TariffPeriod) -> TariffSnapshot {
         TariffSnapshot {
             tariff_id: self.id,
@@ -448,7 +452,7 @@ impl Tariff {
             max_extra_devices: self.devices.max_extra(),
             traffic: self.period_traffic(period),
             traffic_leftover: self.traffic_leftover(),
-            renewal: self.renewal,
+            renewal: self.renewal.sold(),
             squads: self.squads.clone(),
             external_squad: self.external_squad,
         }

@@ -108,7 +108,7 @@ impl RenewalPlans {
         offers
             .into_iter()
             .filter(|offer| match target {
-                Some(id) => self.allows(id, offer.tariff.id),
+                Some(id) => offer.is_for(target) && self.allows(id, offer.tariff.id),
                 None => {
                     self.fresh.contains(&offer.tariff.id) || self.extends.contains(&offer.tariff.id)
                 }
@@ -149,7 +149,11 @@ fn allowed(
     let usable: Vec<TariffOffer> = room
         .offers
         .iter()
-        .filter(|o| !blocked.contains(&o.tariff.id) && room.takes(o, subscription))
+        .filter(|o| {
+            o.is_for(Some(subscription))
+                && !blocked.contains(&o.tariff.id)
+                && room.takes(o, subscription)
+        })
         .cloned()
         .collect();
     let own = usable.iter().find(|o| o.tariff.id == tariff);
@@ -234,7 +238,7 @@ pub async fn plans(
         fresh: Vec::new(),
         extends: Vec::new(),
     };
-    for offer in offers {
+    for offer in offers.iter().filter(|offer| offer.is_for(None)) {
         let id = offer.tariff.id;
         match room.full(offer) {
             None => found.fresh.push(id),

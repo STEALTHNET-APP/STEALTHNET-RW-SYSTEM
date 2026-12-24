@@ -145,10 +145,8 @@
   gap: 10px;
 }
 
-.tf-sale > span {
-  min-width: 72px;
-  font-size: 13px;
-  font-weight: 600;
+.tf-sale .segs {
+  flex-wrap: nowrap;
 }
 
 .tf-saved {
@@ -456,6 +454,11 @@
   .tf-side {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .tf-sale,
+  .tf-sale .segs {
+    width: 100%;
   }
 }
 

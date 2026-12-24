@@ -189,6 +189,12 @@ pub fn default(key: &str) -> Option<&'static str> {
         "buy.renew_pause" => {
             "This subscription was renewed recently. You can renew it again from {date}."
         }
+        "buy.renew_hidden" => {
+            "This plan is no longer sold, but you can keep renewing it until you switch to another one."
+        }
+        "buy.leave_hidden" => {
+            "<b>The “{tariff}” plan is no longer sold: if you switch from it, you can't come back.</b>"
+        }
         "buy.btn.change_tariff" => "Change plan",
         "buy.btn.new" => "New subscription",
         "buy.category_renew" => {

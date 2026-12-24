@@ -248,6 +248,7 @@ pub struct RenewalInput {
     pub after_end: TrafficAfterEnd,
     pub min_days: Option<u32>,
     pub from_other: Option<bool>,
+    pub when_hidden: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -587,7 +588,10 @@ impl TariffInput {
 
     fn renewal_of(&self, saved: RenewalRules) -> RenewalRules {
         let Some(input) = self.renewal else {
-            return saved;
+            return RenewalRules {
+                when_hidden: saved.when_hidden && !self.on_sale,
+                ..saved
+            };
         };
         let from_other = input.from_other.unwrap_or(saved.from_other);
         RenewalRules {
@@ -595,6 +599,7 @@ impl TariffInput {
             after_end: input.after_end,
             min_days: input.min_days,
             from_other: from_other && input.traffic == RenewalTraffic::Transfer,
+            when_hidden: input.when_hidden.unwrap_or(saved.when_hidden) && !self.on_sale,
         }
     }
 
@@ -1170,17 +1175,25 @@ impl<'a> TariffAdmin<'a> {
         &self,
         id: TariffId,
         on_sale: bool,
+        when_hidden: Option<bool>,
         admin: AdminId,
     ) -> ServiceResult<Tariff> {
         let mut tx = self.services.store().begin().await?;
         tx.tariffs().set_on_sale(id, on_sale).await?;
+        let saved = tx.tariffs().get(id).await?.renewal;
+        let renewal = RenewalRules {
+            when_hidden: !on_sale && when_hidden.unwrap_or(saved.when_hidden),
+            ..saved
+        };
+        if renewal != saved {
+            tx.tariffs().set_renewal(id, &renewal).await?;
+        }
+        let mut details = serde_json::json!({ "on_sale": on_sale });
+        if renewal.when_hidden {
+            details["when_hidden"] = true.into();
+        }
         tx.audit()
-            .record(&Actor::Admin(admin).audit(
-                "tariff.on_sale",
-                "tariff",
-                Some(id.0),
-                serde_json::json!({ "on_sale": on_sale }),
-            ))
+            .record(&Actor::Admin(admin).audit("tariff.on_sale", "tariff", Some(id.0), details))
             .await?;
         let tariff = tx.tariffs().get(id).await?;
         tx.commit().await?;

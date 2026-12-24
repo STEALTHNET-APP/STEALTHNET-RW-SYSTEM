@@ -7,6 +7,7 @@ use crate::checkout::{
     held_subscriptions,
 };
 use crate::error::ServiceError;
+use crate::hidden_tariffs;
 use crate::limits::rules;
 use crate::renewal_plans::{self, OTHER_TARIFF};
 use chrono::{DateTime, Utc};
@@ -422,12 +423,20 @@ impl AppApi<'_> {
             .checkout()
             .catalog_in(Some(ClientChannel::Cabinet), Some(viewer.client_id))
             .await?;
-        Ok(
-            match renewal_plans::plans(self.services, viewer.client_id, &offers).await? {
-                Some(plans) => plans.keep(self.main_of(viewer).await?.map(|main| main.id), offers),
-                None => offers,
-            },
-        )
+        let offers = match renewal_plans::plans(self.services, viewer.client_id, &offers).await? {
+            Some(plans) => plans.keep(self.main_of(viewer).await?.map(|main| main.id), offers),
+            None => offers,
+        };
+        self.reachable(viewer, offers).await
+    }
+
+    async fn reachable(
+        &self,
+        viewer: Viewer,
+        offers: Vec<TariffOffer>,
+    ) -> AppResult<Vec<TariffOffer>> {
+        let target = self.target_of(viewer).await?.map(|target| target.id);
+        Ok(hidden_tariffs::keep(self.services, target, offers))
     }
 
     async fn target_of(&self, viewer: Viewer) -> AppResult<Option<Subscription>> {
@@ -584,7 +593,9 @@ impl AppApi<'_> {
             .checkout()
             .catalog_in(Some(ClientChannel::Cabinet), Some(client_id))
             .await?;
-        let offer = offers
+        let offer = self
+            .reachable(viewer, offers)
+            .await?
             .into_iter()
             .find(|offer| offer.tariff.id.to_string() == request.tariff_id.trim())
             .ok_or_else(plan_not_found)?;

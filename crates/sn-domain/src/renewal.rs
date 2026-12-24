@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub const LATE_ALLOWANCE_MINUTES: i64 = 60;
 pub const MAX_PAUSE_DAYS: u32 = 3_650;
+pub const HIDDEN_RENEWAL_DAYS: i64 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +33,8 @@ pub struct RenewalRules {
     pub min_days: Option<u32>,
     #[serde(skip_serializing_if = "is_off")]
     pub from_other: bool,
+    #[serde(skip_serializing_if = "is_off")]
+    pub when_hidden: bool,
 }
 
 fn is_off(value: &bool) -> bool {
@@ -62,6 +65,13 @@ impl Counter {
 impl RenewalRules {
     pub fn is_default(&self) -> bool {
         *self == RenewalRules::default()
+    }
+
+    pub fn sold(self) -> Self {
+        RenewalRules {
+            when_hidden: false,
+            ..self
+        }
     }
 
     pub fn burns(&self, traffic: &TrafficPolicy) -> bool {
@@ -117,6 +127,10 @@ impl RenewalRules {
         }
         Ok(())
     }
+}
+
+pub fn hidden_renewal_open(expire_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    expire_at.is_none_or(|at| now - at <= Duration::days(HIDDEN_RENEWAL_DAYS))
 }
 
 pub fn burn_deadline(expire_at: DateTime<Utc>, lapse: Option<Lapse>) -> DateTime<Utc> {
@@ -274,5 +288,21 @@ mod tests {
                 .unwrap()
                 .is_default()
         );
+        let old = serde_json::json!({"traffic": "transfer", "after_end": "burn"});
+        let read: RenewalRules = serde_json::from_value(old.clone()).unwrap();
+        assert!(!read.when_hidden);
+        assert_eq!(serde_json::to_value(read).unwrap(), old);
+    }
+
+    #[test]
+    fn скрытый_тариф_продлевается_девяносто_дней_после_конца() {
+        let end = at(1, 12, 0);
+        assert!(hidden_renewal_open(None, end));
+        assert!(hidden_renewal_open(Some(end), end - Duration::days(30)));
+        assert!(hidden_renewal_open(Some(end), end + Duration::days(90)));
+        assert!(!hidden_renewal_open(
+            Some(end),
+            end + Duration::days(90) + Duration::seconds(1)
+        ));
     }
 }

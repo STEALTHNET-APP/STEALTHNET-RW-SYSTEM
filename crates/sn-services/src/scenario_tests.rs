@@ -2377,7 +2377,7 @@ async fn тариф_из_админки_проверяет_сквады_в_remna
     assert_eq!(tariff.periods.len(), 1);
     let hidden = services
         .tariffs()
-        .set_on_sale(tariff.id, false, admin)
+        .set_on_sale(tariff.id, false, None, admin)
         .await
         .unwrap();
     assert!(!hidden.on_sale);
@@ -2793,6 +2793,7 @@ async fn старая_вкладка_не_стирает_продление_и_�
         after_end: TrafficAfterEnd::Burn,
         min_days: Some(10),
         from_other: true,
+        when_hidden: false,
     };
     let ops = services.tariffs();
     let saved = ops

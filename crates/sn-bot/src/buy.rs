@@ -32,6 +32,7 @@ use sn_services::checkout::{
     ReceiptStep, TariffOffer,
 };
 use sn_services::clients::RECEIPT_EMAIL_INVALID;
+use sn_services::hidden_tariffs;
 use sn_services::purchase_steps::PurchaseStep;
 use sn_services::renewal_plans::{self, OTHER_TARIFF, same_plan, sellable};
 use sn_services::renewal_rules::{TOO_SOON, moment};
@@ -423,6 +424,10 @@ async fn terms_screen(
         promotion_lines(c, &mut rest, &periods);
         shown.push(promotion);
     }
+    let own = renewal.subscription.tariff_id.unwrap_or(first.id);
+    let target = Some(renewal.subscription.id);
+    let note = hidden_note(services, c, client, target, own).await?;
+    add_note(&mut rest, note);
     rest.add(ui::text(c, "buy.choose_period", &[]));
     let text = tariff_text(renewal.heading(services, c), description, rest);
     let mut keyboard = Keyboard::new();
@@ -454,12 +459,39 @@ async fn offers(
         .checkout()
         .catalog_in(Some(ClientChannel::Bot), Some(client.id))
         .await?;
+    let offers = match renewal_plans::plans(services, client.id, &offers).await? {
+        Some(plans) => plans.keep(target, offers),
+        None => offers,
+    };
+    Ok(hidden_tariffs::keep(services, target, offers))
+}
+
+async fn hidden_note(
+    services: &Services,
+    c: &BotContent,
+    client: &Client,
+    target: Option<SubscriptionId>,
+    tariff_id: TariffId,
+) -> Result<Option<String>, BotError> {
     Ok(
-        match renewal_plans::plans(services, client.id, &offers).await? {
-            Some(plans) => plans.keep(target, offers),
-            None => offers,
-        },
+        hidden_tariffs::choice(services, client.id, target, tariff_id)
+            .await?
+            .map(|choice| match choice {
+                hidden_tariffs::Choice::Stays => ui::text(c, "buy.renew_hidden", &[]),
+                hidden_tariffs::Choice::Leaves(name) => leave_note(c, &name),
+            }),
     )
+}
+
+fn leave_note(c: &BotContent, tariff: &str) -> String {
+    ui::text(c, "buy.leave_hidden", &[("tariff", Text(tariff))])
+}
+
+fn add_note(lines: &mut Lines, note: Option<String>) {
+    if let Some(note) = note {
+        lines.blank();
+        lines.add(note);
+    }
 }
 
 async fn instead(
@@ -978,6 +1010,7 @@ async fn tariff_screen(
     cart.autopay = false;
     cart.extra_devices = 0;
     cart.category_renew = renew;
+    let note = hidden_note(&services, c, client, cart.subscription_id, tariff_id).await?;
     let renewal = renewing(&services, client, cart, offers).await?;
     if let Some((renewal, from)) = renewal
         .as_ref()
@@ -999,7 +1032,7 @@ async fn tariff_screen(
     let first = renewal.filter(|renewal| renewal.opens(tariff_id));
     if let [only] = offer.periods.as_slice() {
         let period_id = only.period_id;
-        return single_period(turn, client, offer, period_id, first.as_ref(), back).await;
+        return single_period(turn, client, offer, period_id, first.as_ref(), back, note).await;
     }
     let tariff = &offer.tariff;
     let mut rest = Lines::new();
@@ -1013,6 +1046,7 @@ async fn tariff_screen(
     rest.add(devices_included(c, tariff));
     rest.add(traffic_line(c, tariff, bought));
     promotion_lines(c, &mut rest, &offer_terms(offer));
+    add_note(&mut rest, note);
     rest.add(ui::text(c, "buy.choose_period", &[]));
     let text = tariff_text(
         tariff_heading(&services, c, tariff, first.as_ref()),
@@ -1163,6 +1197,7 @@ async fn single_period(
     period_id: PeriodId,
     first: Option<&Renewal>,
     back: Option<String>,
+    note: Option<String>,
 ) -> Result<Screen, BotError> {
     let services = turn.services().clone();
     let content = services.bot_content_in(lang::current());
@@ -1183,6 +1218,10 @@ async fn single_period(
             let heading = tariff_heading(&services, c, &offer.tariff, first);
             lines.add(single_info(c, heading, offer, renew, true));
             lines.blank();
+            if let Some(note) = note {
+                lines.add(note);
+                lines.blank();
+            }
             lines.add(devices_text(c, &offer.tariff, monthly, &choice));
             Ok(Screen::new(lines.text())
                 .keyboard(
@@ -1757,6 +1796,14 @@ pub async fn summary(turn: &mut Turn<'_>, client: &Client) -> Result<Screen, Bot
         None => ui::text(c, "buy.summary_total", &[("total", Text(&total))]),
     });
     lines.add(after);
+    if let Some(own) = &view.leaves_hidden {
+        lines.add(leave_note(c, own));
+    } else if skip.is_some()
+        && let Some(tariff_id) = cart.tariff_id
+    {
+        let note = hidden_note(&services, c, client, cart.subscription_id, tariff_id).await?;
+        lines.add(note.unwrap_or_default());
+    }
     if let Some(leftover) = &view.leftover {
         let traffic = text::traffic(leftover.bytes);
         let date = moment(leftover.until, offset, lang::current());

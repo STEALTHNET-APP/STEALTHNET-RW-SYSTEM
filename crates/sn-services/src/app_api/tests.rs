@@ -28,6 +28,7 @@ use uuid::Uuid;
 mod devices;
 mod extras;
 mod free;
+mod hidden;
 mod key;
 mod page;
 mod phone;

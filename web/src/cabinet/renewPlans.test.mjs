@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } = await import('./renewPlans.ts');
+const { freshPlans, hiddenNote, linkedTarget, openFor, plansFor, ruledFlat, ruledTargets, sellableTargets } = await import('./renewPlans.ts');
 
 const sub = (id, categoryId, tariffId, kind = 'paid') => ({
   status: 'active',
@@ -76,4 +76,48 @@ test('сроки отдельными тарифами собираются в �
   const plain = plansFor(terms, own, 5, list);
   assert.deepEqual(ids(ruledFlat(plain, plain, 'RUB')), [1, 2]);
   assert.equal(ruledFlat(plansFor(terms, own, 'new', list), terms, 'RUB'), null);
+});
+
+test('скрытый тариф открыт только подписке, которая на нём', () => {
+  const hidden = { ...offer(4, category(1)), renews: [5] };
+  const all = [hidden, ...offers];
+  assert.equal(openFor(offers, 'new'), offers);
+  assert.deepEqual(ids(plansFor(all, null, 5, list)), [4, 1, 2, 3]);
+  for (const target of [null, 'new', 7]) {
+    assert.deepEqual(ids(plansFor(all, null, target, list)), [1, 2, 3]);
+  }
+  assert.deepEqual(ids(freshPlans(all, null)), [1, 2, 3]);
+  const own = { subscriptions: { 5: [4], 7: [3] }, fresh: [1, 2, 3] };
+  assert.deepEqual(ids(plansFor(all, own, 5, list)), [4]);
+  assert.deepEqual(ids(plansFor(all, own, 7, list)), [3]);
+  assert.deepEqual(ids(plansFor(all, { subscriptions: {}, fresh: [1] }, 7, list)), [1, 2, 3]);
+});
+
+test('ссылка на скрытый тариф ведёт к своей подписке', () => {
+  const all = [{ ...offer(4, category(1)), renews: [5] }, ...offers];
+  assert.equal(linkedTarget(list, all, null, [7, 5, 'new'], 7, 4), 5);
+  assert.equal(linkedTarget(list, all, null, [7, 'new'], 7, 4), 7);
+  assert.equal(linkedTarget(list, all, null, [7, 5, 'new'], 7, 1), 7);
+});
+
+test('новая подписка не предлагается, когда в продаже ничего нет', () => {
+  const hidden = { ...offer(4, category(1)), renews: [5] };
+  assert.deepEqual(sellableTargets([5, 'new'], [hidden]), [5]);
+  assert.deepEqual(sellableTargets([5, 'new'], [hidden, ...offers]), [5, 'new']);
+  assert.deepEqual(sellableTargets([5, 'new'], []), [5, 'new']);
+  assert.deepEqual(sellableTargets(['new'], [hidden]), ['new']);
+});
+
+test('подсказка про свой скрытый тариф и предупреждение при уходе с него', () => {
+  const hidden = { ...offer(4, category(1)), renews: [5] };
+  hidden.tariff.name = 'Старт';
+  const all = [hidden, ...offers];
+  assert.equal(hiddenNote(all, 5, hidden, undefined).own, true);
+  const leaving = hiddenNote(all, 5, offers[0], undefined);
+  assert.equal(leaving.own, false);
+  assert.match(leaving.text, /Старт/);
+  assert.match(hiddenNote(offers, 5, offers[0], 'Летний').text, /Летний/);
+  assert.equal(hiddenNote(all, 'new', offers[0], undefined), null);
+  assert.equal(hiddenNote(all, 7, offers[0], undefined), null);
+  assert.equal(hiddenNote(all, 5, null, undefined), null);
 });

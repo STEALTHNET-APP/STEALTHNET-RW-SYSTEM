@@ -20,7 +20,7 @@ import { waitTitle, type PaymentProgress } from './payments';
 import { checkPromo, handedCode, mineTitle, promoFailText, useMinePromo } from './promo';
 import { CABINET_SUB_KEY, useSubs } from './SubSwitch';
 import { fullCategory, fullNote, NEWEST, newTargetNote, ownName, payTargets, remember, resolveTarget, subName, subState, targetTitle, targetView, withAsked, type PayTarget } from './subs';
-import { freshPlans, linkedTarget, plansFor, ruledFlat, ruledTargets } from './renewPlans';
+import { freshPlans, hiddenNote, linkedTarget, openFor, plansFor, ruledFlat, ruledTargets, sellableTargets } from './renewPlans';
 import { usePayWait, type PayWait } from './usePayWait';
 import { methodKey } from '../lib/methods';
 import { PayIcon } from '../lib/PayIcon';
@@ -164,7 +164,7 @@ export function Pay() {
   const each = site.trial?.each === true;
   const asked: PayTarget | null = params.get('sub') === 'new' ? 'new' : (subs.chosen?.subscription.id ?? null);
   const targets = useMemo(
-    () => withAsked(rule ? ruledTargets(list, common, rule, each, answer) : answer === null ? payTargets(list, multi, full, each) : answerTargets(list, full, each, answer), list, answer === null ? asked : null),
+    () => withAsked(rule ? ruledTargets(list, common, rule, each, answer) : answer === null ? sellableTargets(payTargets(list, multi, full, each), common) : answerTargets(list, full, each, answer), list, answer === null ? asked : null),
     [rule, common, list, multi, full, each, answer, asked],
   );
 
@@ -209,7 +209,7 @@ export function Pay() {
       return;
     }
     const link = { tariffId: Number(params.get('tariff')), periodId: Number(params.get('period')) };
-    if (rule && target !== null && answer === null && !linked.current) {
+    if (target !== null && answer === null && !linked.current) {
       const base = targets.includes(target) ? target : resolveTarget(targets, list, multi, asked);
       const next = linkedTarget(list, common, rule, targets, base, link.tariffId);
       if (next !== target) {
@@ -230,10 +230,10 @@ export function Pay() {
   }, [catalog, flat, live, tariffId, offers, params, featured, answer, subs.list, rule, target, targets, asked]);
 
   useLayoutEffect(() => {
-    if (rule && target !== null && tariffId !== null && !picked) {
+    if (target !== null && tariffId !== null && !picked) {
       setTariffId(null);
     }
-  }, [rule, target, tariffId, picked]);
+  }, [target, tariffId, picked]);
 
   const offer: TariffOffer | null = picked;
   const included = offer?.tariff.devices.included ?? 0;
@@ -290,7 +290,7 @@ export function Pay() {
   const moveTo = (next: PayTarget) => {
     const nextView = targetView(list, next, multi);
     setTarget(next);
-    const nextOffer = offerById(offeredDevices(common, nextView, options), tariffId);
+    const nextOffer = offerById(offeredDevices(openFor(common, next), nextView, options), tariffId);
     if (nextOffer) {
       const kept = deviceChoice(nextOffer, ownOf(nextView));
       setDevices(kept.free + kept.suggested);
@@ -463,6 +463,7 @@ export function Pay() {
   const quoteNote = promoQuoteNote(quote?.promotion);
   const leftover = blocked ? null : leftoverText(quote?.leftover, gbText);
   const moved = blocked ? null : movedText(quote?.moved, gbText);
+  const hidden = hiddenNote(common, target, offer, quote?.leaves_hidden);
   const totalText = starsMode && q?.stars ? stars(q.stars.total) : q ? priceOf(q.total) : '';
   const deviceCut = q ? (linesOf(q.lines, 'device_discount')[0] ?? null) : null;
   const ladder = ladderText(offer?.tariff.device_discounts);
@@ -607,6 +608,11 @@ export function Pay() {
                   </button>
                 ))}
               </div>
+            ) : null}
+            {hidden ? (
+              <p className={hidden.own ? 'cb-muted' : 'cb-leftover'} role="note">
+                {hidden.text}
+              </p>
             ) : null}
             {description ? <TariffNote html={description} className="cb-desc" toggleClass="cb-more" /> : null}
             {offerPromo ? <p className="cb-sale">{promoTitle(offerPromo)}</p> : null}

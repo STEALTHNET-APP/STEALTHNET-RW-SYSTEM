@@ -18,18 +18,21 @@ const TRANSFER: RenewalRules = RenewalRules {
     after_end: TrafficAfterEnd::Keep,
     min_days: None,
     from_other: false,
+    when_hidden: false,
 };
 const BURN: RenewalRules = RenewalRules {
     traffic: RenewalTraffic::Grow,
     after_end: TrafficAfterEnd::Burn,
     min_days: None,
     from_other: false,
+    when_hidden: false,
 };
 const PAUSE: RenewalRules = RenewalRules {
     traffic: RenewalTraffic::Grow,
     after_end: TrafficAfterEnd::Keep,
     min_days: Some(10),
     from_other: false,
+    when_hidden: false,
 };
 
 async fn metered(kit: &Kit, rules: RenewalRules) -> Tariff {

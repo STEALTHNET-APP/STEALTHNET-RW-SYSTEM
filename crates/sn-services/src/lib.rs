@@ -54,6 +54,7 @@ pub mod grace;
 pub mod grants;
 pub mod guest_buy;
 pub mod happ;
+pub mod hidden_tariffs;
 pub mod highlights;
 pub mod inbox;
 pub mod infra;

@@ -1521,3 +1521,107 @@ async fn в_полной_категории_неподходящий_тариф_
     assert!(buttons.contains(&"buy:new".to_string()), "{buttons:?}");
     db.cleanup().await;
 }
+
+async fn renewal_only(services: &Services, tariff: &Tariff) {
+    let admin = services
+        .auth()
+        .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+        .await
+        .unwrap()
+        .0;
+    services
+        .tariffs()
+        .set_on_sale(tariff.id, false, Some(true), admin)
+        .await
+        .unwrap();
+}
+
+const STAYS: &str = "Тариф снят с продажи, но для вас продление открыто";
+const LEAVES: &str = "Тариф «Старт» снят с продажи: если перейти с него, вернуться не получится.";
+
+#[tokio::test]
+async fn тариф_только_для_продления_продлевается_в_боте_и_не_виден_остальным() {
+    for several in [true, false] {
+        let Some((db, services, server, ctx)) = setup().await else {
+            return;
+        };
+        options(&services, false).await;
+        multi(&services, several).await;
+        let cat = category(&db, "Базовые").await;
+        let old = plan(&db, cat, "Старт", &[(30, 200), (90, 500)], PLAIN).await;
+        let new = plan(&db, cat, "Базовый", &[(30, 300), (90, 800)], PLAIN).await;
+        plan(&db, cat, "Семейный", &[(30, 500), (90, 1_200)], PLAIN).await;
+        let client = started(&ctx, &services, 1_061).await;
+        let sub = paid(&db, client, &old).await;
+        renewal_only(&services, &old).await;
+
+        let (text, buttons) = press(&ctx, &server, 1_061, &format!("buy:{sub}")).await;
+        assert!(!is_list(&text), "{text}");
+        assert!(text.contains("Старт") && text.contains(STAYS), "{text}");
+        assert!(!text.contains("\n\n\n"), "{text}");
+        assert!(!text.contains("вернуться не получится"), "{text}");
+        assert!(has_change(&buttons), "{buttons:?}");
+        let (text, _) = press(&ctx, &server, 1_061, &all(sub)).await;
+        assert!(is_list(&text), "{text}");
+        assert!(
+            last_labels(&server)
+                .await
+                .iter()
+                .any(|l| l.contains("Старт"))
+        );
+        let (text, _) = press(&ctx, &server, 1_061, &format!("t:{}", new.id)).await;
+        assert!(text.contains(LEAVES), "{text}");
+        assert!(!text.contains(STAYS), "{text}");
+        assert!(!text.contains("\n\n\n"), "{text}");
+
+        started(&ctx, &services, 1_062).await;
+        let (text, _) = press(&ctx, &server, 1_062, "buy").await;
+        assert!(is_list(&text), "{text}");
+        assert!(
+            !last_labels(&server)
+                .await
+                .iter()
+                .any(|l| l.contains("Старт"))
+        );
+        let (text, _) = press(&ctx, &server, 1_062, &format!("t:{}", old.id)).await;
+        assert!(!text.contains(STAYS), "{text}");
+        assert_ne!(cart(&services, 1_062).await.tariff_id, Some(old.id));
+
+        if several {
+            let (text, _) = press(&ctx, &server, 1_061, "buy:new").await;
+            assert!(is_list(&text), "{text}");
+            assert!(
+                !last_labels(&server)
+                    .await
+                    .iter()
+                    .any(|l| l.contains("Старт"))
+            );
+        }
+        db.cleanup().await;
+    }
+}
+
+#[tokio::test]
+async fn перед_оплатой_без_экрана_тарифа_бот_тоже_предупреждает_о_переходе() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    options(&services, false).await;
+    multi(&services, true).await;
+    let cat = category(&db, "Базовые").await;
+    let single = Plan { extra: 0, ..PLAIN };
+    let old = plan(&db, cat, "Старт", &[(30, 200)], single).await;
+    let single = Plan { extra: 0, ..PLAIN };
+    let new = plan(&db, cat, "Базовый", &[(30, 300)], single).await;
+    let client = started(&ctx, &services, 1_063).await;
+    let sub = paid(&db, client, &old).await;
+    renewal_only(&services, &old).await;
+    let (text, _) = press(&ctx, &server, 1_063, &format!("buy:{sub}")).await;
+    assert!(text.contains(STAYS), "{text}");
+    press(&ctx, &server, 1_063, &all(sub)).await;
+    let (text, _) = press(&ctx, &server, 1_063, &format!("t:{}", new.id)).await;
+    assert!(text.contains(LEAVES), "{text}");
+    assert_eq!(text.matches("вернуться не получится").count(), 1, "{text}");
+    assert!(!text.contains("\n\n\n"), "{text}");
+    db.cleanup().await;
+}

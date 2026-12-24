@@ -36,6 +36,10 @@ import {
   otherExample,
   renewalExample,
   RESETS,
+  saleBody,
+  saleNote,
+  saleOf,
+  SALES,
   salesWord,
   sortPeriodsByDays,
   periodTraffic,
@@ -58,6 +62,7 @@ import {
   type Leftover,
   type OptionNote,
   type RenewalTraffic,
+  type Sale,
   type Squad,
   type Tariff,
   type TrafficReset,
@@ -284,9 +289,13 @@ export function Tariffs() {
     setDraft(blankDraft(category, squads ?? [], currency, nextSort(view.tariffs, category)));
   };
 
-  const toggleSale = async (tariff: Tariff) => {
+  const setSale = async (tariff: Tariff, sale: Sale) => {
+    if (sale === saleOf(tariff)) {
+      return;
+    }
     try {
-      await api(`/api/admin/tariffs/${tariff.id}`, { method: 'PATCH', body: { on_sale: !tariff.on_sale } });
+      await api(`/api/admin/tariffs/${tariff.id}`, { method: 'PATCH', body: saleBody(sale) });
+      setDraft((current) => (current?.id === tariff.id ? { ...current, on_sale: sale === 'sale' } : current));
       await load();
     } catch (err) {
       setError(failText(err, 'Не получилось изменить продажу'));
@@ -610,6 +619,7 @@ export function Tariffs() {
           .filter(Boolean)
           .join(' · ');
         const movable = shown.length > 1;
+        const sale = saleOf(tariff);
         const cardClass = ['tf-sec', dragged === tariff.id ? 'dragging' : '', dropAt?.id === tariff.id ? (dropAt.after ? 'drop-after' : 'drop-before') : ''].filter(Boolean).join(' ');
         return (
           <section key={tariff.id} aria-label={tariff.name} className={cardClass} onDragOver={dragOver(tariff.id)} onDrop={dropOn}>
@@ -633,6 +643,7 @@ export function Tariffs() {
                   ))}
                 </div>
                 <span style={{ color: 'var(--ink-2)' }}>{meta}</span>
+                {saleNote(sale) ? <span className="muted">{saleNote(sale)}</span> : null}
               </div>
               <div className="tf-side">
                 <span className="tf-sales">
@@ -640,8 +651,13 @@ export function Tariffs() {
                   <span>{salesWord(sales)}</span>
                 </span>
                 <span className="tf-sale">
-                  <Switch on={tariff.on_sale} onToggle={() => void toggleSale(tariff)} label={`В продаже: ${tariff.name}`} />
-                  <span style={{ color: tariff.on_sale ? 'var(--ink-2)' : 'var(--muted)' }}>{tariff.on_sale ? 'В продаже' : 'Скрыт'}</span>
+                  <span role="group" aria-label={`Продажа: ${tariff.name}`} className="segs">
+                    {SALES.map(({ value, label, short }) => (
+                      <button key={value} type="button" aria-label={label} aria-pressed={sale === value} onClick={() => void setSale(tariff, value)}>
+                        {phone ? short : label}
+                      </button>
+                    ))}
+                  </span>
                 </span>
                 {movable && phone ? (
                   <span className="tf-order">

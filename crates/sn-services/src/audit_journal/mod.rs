@@ -597,6 +597,9 @@ pub fn title_for(action: &str, details: &Value) -> String {
         }
         "tariff.on_sale" => match flag("on_sale") {
             Some(true) => "Тариф выставлен на продажу".into(),
+            Some(false) if flag("when_hidden") == Some(true) => {
+                "Тариф оставлен только для продления".into()
+            }
             Some(false) => "Тариф снят с продажи".into(),
             None => labels::title_of(action).into(),
         },

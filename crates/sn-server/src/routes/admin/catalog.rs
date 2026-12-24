@@ -280,6 +280,8 @@ async fn remove_category(
 #[derive(Deserialize)]
 struct VisibilityRequest {
     on_sale: bool,
+    #[serde(default)]
+    when_hidden: Option<bool>,
 }
 
 async fn visibility(
@@ -293,7 +295,12 @@ async fn visibility(
         state
             .services
             .tariffs()
-            .set_on_sale(TariffId(id), body.on_sale, admin.0.admin_id)
+            .set_on_sale(
+                TariffId(id),
+                body.on_sale,
+                body.when_hidden,
+                admin.0.admin_id,
+            )
             .await?,
     ))
 }

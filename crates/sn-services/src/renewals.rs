@@ -2030,10 +2030,11 @@ impl Renewals<'_> {
         let currency = self.services.settings().currency;
         let tariffs = {
             let mut conn = self.services.store().conn().await?;
-            conn.tariffs().list(false).await?
+            conn.tariffs().list(true).await?
         };
         Ok(tariffs
             .into_iter()
+            .filter(|tariff| tariff.on_sale || tariff.renews_hidden())
             .flat_map(|tariff| {
                 let mut periods: Vec<_> = tariff.periods.iter().filter(|p| p.active).collect();
                 periods.sort_by_key(|p| (p.days, p.sort));

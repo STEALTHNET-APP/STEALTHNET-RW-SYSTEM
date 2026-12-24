@@ -569,6 +569,7 @@ async fn правила_продления_хранятся_отдельно_о�
         after_end: TrafficAfterEnd::Burn,
         min_days: Some(10),
         from_other: true,
+        when_hidden: false,
     };
     conn.tariffs()
         .set_renewal(created.id, &rules)

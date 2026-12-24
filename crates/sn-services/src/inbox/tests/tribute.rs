@@ -604,3 +604,103 @@ async fn tribute_бонус_только_за_пополнение_а_не_за_
     );
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn tribute_продлевает_подписку_на_скрытом_тарифе_а_новую_не_выдаёт() {
+    for when_hidden in [true, false] {
+        let Some(kit) = tribute_kit(products(), serde_json::json!([])).await else {
+            return;
+        };
+        let tariff = standard(&kit.services).await;
+        let month = tariff.periods.iter().find(|p| p.days == 30).unwrap().id;
+        {
+            let mut conn = kit.services.store().conn().await.unwrap();
+            conn.settings()
+                .set(
+                    &keys::provider(providers::TRIBUTE),
+                    &serde_json::json!({
+                        "enabled": true,
+                        "config": {
+                            "products": products(),
+                            "plans": [{"period": 1547, "tariff": tariff.id, "tariff_period": month}]
+                        }
+                    }),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        kit.services.reload().await.unwrap();
+        kit.services.set_remna(Some(kit.remna.clone()));
+        let client_id = client(&kit.services, BUYER).await;
+        let hide = || async {
+            let admin = kit
+                .services
+                .auth()
+                .upsert_owner("owner@example.com", "очень-надёжный-пароль")
+                .await
+                .unwrap()
+                .0;
+            kit.services
+                .tariffs()
+                .set_on_sale(tariff.id, false, Some(when_hidden), admin)
+                .await
+                .unwrap();
+        };
+        let charge = |name: &'static str, until: &'static str| {
+            let body = subscription_event(name, 1547, until, 299);
+            let kit = &kit;
+            async move {
+                assert_eq!(status(kit, &body).await, 200);
+                let paid = by_txid(
+                    kit,
+                    providers::TRIBUTE,
+                    &format!("sub:1644:5093118422:{until}"),
+                )
+                .await
+                .expect("списание записано");
+                order(&kit.services, paid.order_id).await
+            }
+        };
+
+        let held = provision(&kit, client_id, &tariff, 30).await;
+        hide().await;
+        let before = balance(&kit.services, client_id).await;
+        let renewal = charge("renewed_subscription", "2027-01-18T10:00:00Z").await;
+        assert_eq!(renewal.subscription_id, Some(held.id), "{when_hidden}");
+        assert!(matches!(
+            renewal.intent,
+            PurchaseIntent::Subscription { target: Some(target), .. } if target == held.id
+        ));
+        let done = kit.services.fulfillment().run(renewal.id).await.unwrap();
+        assert!(matches!(done, FulfillmentOutcome::Done { .. }), "{done:?}");
+        let renewed = {
+            let mut conn = kit.services.store().conn().await.unwrap();
+            conn.subscriptions().get(held.id).await.unwrap()
+        };
+        assert_eq!(
+            renewed.mirror.expire_at.unwrap() - held.mirror.expire_at.unwrap(),
+            chrono::Duration::days(30)
+        );
+        assert_eq!(balance(&kit.services, client_id).await, before);
+
+        expire_in(
+            &kit,
+            &held,
+            moment(-chrono::Duration::days(200)),
+            sn_domain::subscription::SubscriptionStatus::Expired,
+        )
+        .await;
+        let late = charge("renewed_subscription", "2027-02-18T10:00:00Z").await;
+        assert_eq!(late.subscription_id, Some(held.id), "{when_hidden}");
+
+        sqlx::query("UPDATE subscriptions SET ended_at = now() WHERE id = $1")
+            .bind(held.id.0)
+            .execute(kit.services.store().pool())
+            .await
+            .unwrap();
+        let fresh = charge("new_subscription", "2027-03-18T10:00:00Z").await;
+        assert_eq!(fresh.kind, OrderKind::TopUp, "{when_hidden}");
+        kit.db.cleanup().await;
+    }
+}

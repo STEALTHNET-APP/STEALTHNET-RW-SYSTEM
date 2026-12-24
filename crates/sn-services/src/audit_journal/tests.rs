@@ -922,6 +922,13 @@ fn было_и_стало_собираются_из_подробностей() {
         "Тариф снят с продажи"
     );
     assert_eq!(
+        title_for(
+            "tariff.on_sale",
+            &json!({ "on_sale": false, "when_hidden": true })
+        ),
+        "Тариф оставлен только для продления"
+    );
+    assert_eq!(
         title_for("subscription.add_days", &json!({ "days": 1 })),
         "Добавлено к подписке: 1\u{a0}день"
     );

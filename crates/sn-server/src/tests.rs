@@ -1198,6 +1198,32 @@ async fn тарифы_и_категории_через_http() {
     assert_eq!(list["tariffs"].as_array().unwrap().len(), 1);
     assert_eq!(list["categories"][0]["name"], "Основные");
     assert!(list.get("bot_menus").is_none());
+    let path = format!("/api/admin/tariffs/{id}");
+    assert_eq!(hidden["renewal"], created["renewal"]);
+    let (status, kept) = h
+        .write(
+            Method::PATCH,
+            &path,
+            &owner,
+            json!({ "on_sale": false, "when_hidden": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(kept["renewal"]["when_hidden"], true);
+    let mut old_client = tariff.clone();
+    old_client["on_sale"] = json!(false);
+    let (status, _) = h.write(Method::PUT, &path, &owner, old_client).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = h.get("/api/admin/tariffs", &owner).await;
+    assert_eq!(list["tariffs"][0]["on_sale"], false);
+    assert_eq!(list["tariffs"][0]["renewal"]["when_hidden"], true);
+    for on_sale in [true, false] {
+        let (_, plain) = h
+            .write(Method::PATCH, &path, &owner, json!({ "on_sale": on_sale }))
+            .await;
+        assert_eq!(plain["on_sale"], on_sale);
+        assert_eq!(plain["renewal"], created["renewal"]);
+    }
     let mut broken = tariff.clone();
     broken["periods"][0]["prices"]["rub"] = json!(19950);
     let (status, body) = h

@@ -936,3 +936,28 @@ async fn гостю_по_приглашению_видна_цена_после_�
     }
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn скрытый_тариф_не_покупается_без_регистрации_даже_на_почту_прежнего_клиента() {
+    let Some(shop) = shop().await else { return };
+    let member = shop.member(8_271, "old@example.com", true).await;
+    provision(&shop.kit, member.client_id, &shop.tariff, 30).await;
+    for when_hidden in [true, false] {
+        shop.kit
+            .services
+            .tariffs()
+            .set_on_sale(shop.tariff.id, false, Some(when_hidden), shop.admin)
+            .await
+            .unwrap();
+        let quote = shop.buy().quote(&shop.cart(90), None, None, &meta()).await;
+        assert!(quote.is_err());
+        for email in ["old@example.com", "new@example.com"] {
+            let started = shop
+                .buy()
+                .start(&shop.cart(90), &shop.form(email), None, &meta())
+                .await;
+            assert!(started.is_err(), "{email} {when_hidden}");
+        }
+    }
+    shop.kit.db.cleanup().await;
+}
