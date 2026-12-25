@@ -153,6 +153,12 @@
   overflow-wrap: anywhere;
 }
 
+.by-sent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .by-muted {
   color: var(--muted);
   font-size: 14px;

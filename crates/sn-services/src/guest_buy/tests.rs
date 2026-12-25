@@ -625,6 +625,63 @@ async fn повтор_по_почте_отвечает_одинаково_и_ш�
 }
 
 #[tokio::test]
+async fn после_переноса_повтор_отвечает_так_же_но_ключ_остаётся_только_в_кабинете() {
+    let Some(shop) = shop().await else { return };
+    let owner = shop.member(651, "moved@example.com", true).await;
+    let started = shop.bought("moved@example.com").await;
+    shop.bought("open@example.com").await;
+    let subscription_id = subscription(
+        &shop.kit.services,
+        &order_by_public_id(&shop.kit.services, started.order_id).await,
+    )
+    .await
+    .id;
+    let ask = |email: &'static str| {
+        let buy = shop.buy();
+        async move { buy.resend_by_email(email, None, &meta()).await }
+    };
+    let before = shop.sent().len();
+    ask("moved@example.com").await.unwrap();
+    shop.post().await;
+    shop.post().await;
+    assert_eq!(shop.sent().len(), before + 1);
+
+    let offers = shop.buy().offers(&owner).await.unwrap();
+    assert_eq!(
+        shop.buy().join(&owner, offers[0].id).await.unwrap(),
+        JoinWay::Subscription
+    );
+    shop.post().await;
+    let before = shop.sent().len();
+    for email in ["moved@example.com", "nobody@example.com"] {
+        ask(email).await.unwrap();
+    }
+    shop.post().await;
+    let queued = shop.post().await;
+    assert!(
+        !queued
+            .iter()
+            .any(|job| matches!(job, JobPayload::GuestLetter { .. }))
+    );
+    assert_eq!(shop.sent().len(), before);
+    ask("open@example.com").await.unwrap();
+    shop.post().await;
+    shop.post().await;
+    assert_eq!(shop.sent().len(), before + 1);
+
+    let mut conn = shop.kit.services.store().conn().await.unwrap();
+    let owned = conn
+        .subscriptions()
+        .by_client(owner.client_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        owned.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [subscription_id]
+    );
+}
+
+#[tokio::test]
 async fn счетов_с_одного_адреса_не_больше_предела() {
     let Some(shop) = shop().await else { return };
     let limit = rules::GUEST_BUY_IP.limit;
