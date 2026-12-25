@@ -86,6 +86,7 @@ export const AUDIENCES: Audience[] = ['new', 'trial', 'active', 'ended'];
 export const GLYPHS: Glyph[] = ['send', 'globe', 'chat', 'mail', 'book', 'file', 'gift', 'percent', 'trophy', 'zap', 'flag', 'phone'];
 export const TABS_MIN = 3;
 export const TABS_MAX = 5;
+export const TAB_LABEL_MAX = 12;
 
 export const SECTION_ICONS: Record<SectionKey, IconName> = {
   home: 'home',
@@ -291,6 +292,30 @@ export function wantsModules(config: MiniConfig): boolean {
     return true;
   }
   return [...config.home, ...config.profile].some((block) => 'items' in block && block.on !== false && (block.items ?? []).some((item: Banner | Item) => item.on !== false && moduleOf(item.to) !== null));
+}
+
+export function askedModules(config: MiniConfig, modules: string[]): string[] {
+  const asked = new Set<string>();
+  const add = (items: Array<{ std?: SectionKey; on?: boolean; to?: string | null }>) => {
+    for (const item of items) {
+      const module = item.on === false ? null : moduleIn(item);
+      if (module && modules.includes(module)) {
+        asked.add(module);
+      }
+    }
+  };
+  for (const block of [...config.home, ...config.profile]) {
+    if ('items' in block && block.on !== false) {
+      add(block.kind === 'sections' ? rowsWithModules(block.items ?? [], modules) : (block.items ?? []));
+    }
+  }
+  add(config.tabs);
+  return [...asked];
+}
+
+export function clipTab(label: string): string {
+  const chars = [...label];
+  return chars.length > TAB_LABEL_MAX ? `${chars.slice(0, TAB_LABEL_MAX - 1).join('').trimEnd()}…` : label;
 }
 
 export function tabKey(tab: Tab): string {

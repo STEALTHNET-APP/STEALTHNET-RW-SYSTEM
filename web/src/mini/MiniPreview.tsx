@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { api } from '../lib/api';
-import { applyLang, type Lang } from '../lib/i18n';
+import { applyLang, t, type Lang } from '../lib/i18n';
 import type { Money } from '../lib/format';
 import { DEFAULT_SITE, useSite } from '../lib/site';
 import { usePreviewStyles } from '../lib/ownStyles';
@@ -206,7 +206,7 @@ export function MiniPreview() {
       nextLang: null,
       switchLang: nothing,
       config: { ...config, tabs: config.tabs.filter((tab) => !tab.std || !draft.off.includes(tab.std)) },
-      modules: draft.modules ?? [],
+      modules: (draft.modules ?? []).map((button) => (button.asks ? { ...button, value: t('{value} из {max}', { value: 3, max: 5 }) } : button)),
       name: draft.lang === 'en' ? 'Alex' : 'Алексей',
       username: 'client',
       unread: 0,

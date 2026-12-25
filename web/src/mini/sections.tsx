@@ -168,7 +168,7 @@ export function useModules(): { find: (to: string | null | undefined) => ExtButt
   };
 }
 
-export type Own = { label: string; icon: IconName; target: Target };
+export type Own = { label: string; icon: IconName; target: Target; value?: string; pending?: boolean };
 
 export function useOwn(extras: Extras): (item: Item, state: Audience) => Own | null {
   const { lang } = useMini();
@@ -178,7 +178,7 @@ export function useOwn(extras: Extras): (item: Item, state: Audience) => Own | n
     const target = item.on !== false && shownTo(item.for, state) ? link(item.to) : null;
     const button = find(item.to);
     const label = say(item.label, lang) || button?.button;
-    return target && label ? { label, icon: button && !item.icon ? extIcon(button.icon) : linkIcon(item), target } : null;
+    return target && label ? { label, icon: button && !item.icon ? extIcon(button.icon) : linkIcon(item), target, value: button?.value, pending: button?.pending } : null;
   };
 }
 
@@ -202,7 +202,7 @@ export function needsExtras(items: Array<{ to?: string | null }>): boolean {
   return items.some((item) => isSection(item.to));
 }
 
-export type RowView = { key: string; label: string; icon: IconName; value?: string; fresh?: boolean; target: Target; away: boolean };
+export type RowView = { key: string; label: string; icon: IconName; value?: string; fresh?: boolean; cut?: boolean; pending?: boolean; target: Target; away: boolean };
 
 export function useRows(extras: Extras, state: Audience): (items: Item[]) => RowView[] {
   const { me, lang, unread } = useMini();
@@ -223,7 +223,7 @@ export function useRows(extras: Extras, state: Audience): (items: Item[]) => Row
         return [{ key: item.std, label: pick(item.label, lang, (item.std === 'trial' && trialText(extras)) || rowLabel(item.std)), icon: SECTION_ICONS[item.std], value, fresh, target: at, away: false }];
       }
       const own = ownItem(item, state);
-      return own ? [{ key: `own-${index}`, ...own, away: !!own.target.url && !isSection(item.to) }] : [];
+      return own ? [{ key: `own-${index}`, ...own, cut: true, away: !!own.target.url && !isSection(item.to) }] : [];
     });
 }
 
@@ -239,20 +239,21 @@ function rowValue(key: SectionKey, extras: Extras, payments: number): string | u
 }
 
 export function Row({ row }: { row: RowView }) {
+  const cls = row.pending ? 'mn-row press mn-wait' : row.cut && row.value ? 'mn-row press told' : 'mn-row press';
   const inner = (
     <>
       <Icon name={row.icon} size={21} />
       <span className="mn-row-name">{row.label}</span>
-      {row.value ? <span className={row.fresh ? 'mn-row-val num fresh' : 'mn-row-val num'}>{row.value}</span> : null}
+      {row.value ? <span className={row.fresh ? 'mn-row-val num fresh' : row.cut ? 'mn-row-val num cut' : 'mn-row-val num'}>{row.value}</span> : null}
       <Icon name={row.away ? 'external' : 'chevron-right'} size={16} />
     </>
   );
   return row.target.to ? (
-    <Link to={row.target.to} className="mn-row press">
+    <Link to={row.target.to} className={cls}>
       {inner}
     </Link>
   ) : (
-    <button type="button" className="mn-row press" onClick={() => row.target.url && openExternal(row.target.url)}>
+    <button type="button" className={cls} onClick={() => row.target.url && openExternal(row.target.url)}>
       {inner}
     </button>
   );

@@ -4,6 +4,7 @@ import { api, ApiError, CONSENT_EVENT } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { documentTitle } from '../lib/documents';
 import { extIcon, extPath, useExtButtons } from '../lib/extModules';
+import { useModuleCards } from '../lib/moduleCards';
 import { avatarColor } from '../lib/format';
 import { Icon, type IconName } from '../lib/icons';
 import { applyLang, guessLang, msg, NATIVE, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
@@ -349,13 +350,22 @@ const rememberRoulette = (value: boolean) => {
 const rouletteReady = (body: unknown) => (body as { ready?: unknown } | null)?.ready === true;
 
 export function useTabs() {
-  const { site } = useCabinet();
+  const { me, site } = useCabinet();
+  const { pathname } = useLocation();
   const referral = useProbe('/api/client/m/referral/me', knowReferral, rememberReferral);
   const gifts = useProbe('/api/client/m/gifts/offers', knowGifts, rememberGifts);
   const roulette = useProbe('/api/client/m/roulette/state', knowRoulette, rememberRoulette, rouletteReady);
   const help = supportScreen(site) || supportLink(site) !== null;
   const shown: Record<string, boolean> = { friends: referral === true, gifts: gifts === true, roulette: roulette === true, help };
-  const own = useExtButtons().map((item): Tab => ({ key: `m/${item.module}`, label: item.button, to: extPath('/cabinet', item.module), icon: extIcon(item.icon) }));
+  const buttons = useExtButtons();
+  const modules = useModuleCards(
+    'cabinet',
+    buttons,
+    buttons.map((item) => item.module),
+    { client: me.client.id, locale: me.locale ?? me.client.locale },
+    pathname,
+  );
+  const own = modules.filter((item) => !item.pending).map((item): Tab => ({ key: `m/${item.module}`, label: item.button, to: extPath('/cabinet', item.module), icon: extIcon(item.icon) }));
   const friends = useFriendsName();
   const tabs = TABS.filter((t) => shown[t.key] ?? true).map((tab) => (tab.key === 'friends' ? { ...tab, name: friends } : tab));
   const at = tabs.findIndex((t) => t.key === 'help');

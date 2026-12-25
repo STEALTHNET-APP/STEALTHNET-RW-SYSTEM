@@ -4,6 +4,7 @@ import { api, ApiError, CONSENT_EVENT, MAINTENANCE_EVENT, setBearer } from '../l
 import { BrandMark } from '../lib/brand';
 import { applyLang, guessLang, likelyLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
 import { extIcon, extPath, loadExtButtons, PROFILE_FROM, useExtButtons, type ExtButton } from '../lib/extModules';
+import { useModuleCards } from '../lib/moduleCards';
 import { Icon, type IconName } from '../lib/icons';
 import { styleFile, useOwnStyles } from '../lib/ownStyles';
 import { maintenanceOf, maintenanceText, untilText, useMaintenanceWatch } from '../lib/maintenance';
@@ -21,7 +22,7 @@ import { planName, type ClientMe, type Device, type SubscriptionView } from '../
 import { archived, liveSubs, ownName, pickSub, readRemembered, remember as rememberSub, subLabel, subTerm, takeBetterStart, useShowPressed } from '../cabinet/subs';
 import { initData, launchData, loadTelegram, openExternal, paintTelegram, telegramLanguage, telegramName, telegramUsername, webApp, type WebApp } from './telegram';
 import { backTarget } from './back';
-import { currentTab, moduleIn, moduleTabs, normalizeConfig, pick, say, SECTION_ICONS, sectionPath, tabKey, wantsModules, type MiniConfig, type Tab } from './config';
+import { askedModules, clipTab, currentTab, moduleIn, moduleTabs, normalizeConfig, pick, say, SECTION_ICONS, sectionPath, tabKey, wantsModules, type MiniConfig, type Tab } from './config';
 import { watchInsets } from './insets';
 import { fullscreenOn, holdFullscreen, holdScreen } from './screen';
 import { lockZoom } from './zoom';
@@ -168,7 +169,17 @@ export function MiniApp() {
   const config = useMemo(() => normalizeConfig(site.miniapp), [site.miniapp]);
   const early = useRef(false);
   early.current = moduleTabs(config);
-  const modules = useExtButtons(state.kind === 'in' && !state.me.must_accept && !maintenance && wantsModules(config));
+  const buttons = useExtButtons(state.kind === 'in' && !state.me.must_accept && !maintenance && wantsModules(config));
+  const asked = useMemo(
+    () =>
+      askedModules(
+        config,
+        buttons.map((button) => button.module),
+      ),
+    [config, buttons],
+  );
+  const { pathname } = useLocation();
+  const modules = useModuleCards('mini', buttons, asked, state.kind === 'in' ? { client: state.me.client.id, locale: state.me.locale ?? state.me.client.locale } : null, pathname);
 
   const fetchDetail = useCallback(async (live: SubscriptionView) => {
     const id = live.subscription.id;
@@ -541,12 +552,13 @@ export function MiniNav({ path }: { path?: string }) {
     const module = moduleIn(tab);
     const button = modules.find((item) => item.module === module);
     const from = here.startsWith(sectionPath('profile')) ? PROFILE_FROM : '';
-    return button ? [{ tab, target: { to: `${extPath('/app', button.module)}${from}` }, label: say(tab.label, lang) || button.button, icon: tab.icon ?? extIcon(button.icon) }] : [];
+    return button ? [{ tab, target: { to: `${extPath('/app', button.module)}${from}` }, label: say(tab.label, lang) || (button.named ? clipTab(button.button) : button.button), icon: tab.icon ?? extIcon(button.icon) }] : [];
   });
+  const waits = modules.some((button) => button.pending && config.tabs.some((tab) => moduleIn(tab) === button.module));
   const own = tabs.length !== 4 || tabs.some(({ tab }) => tab.label || !tab.std);
   const marked = unread > 0 && supportTickets(site) ? (tabs.some(({ tab }) => tab.std === 'support') ? 'support' : 'profile') : null;
   return (
-    <nav aria-label={t('Меню')} className={own ? 'mn-nav own' : 'mn-nav'} data-part="tabs" style={tabs.length === 4 ? undefined : { gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+    <nav aria-label={t('Меню')} className={`mn-nav${own ? ' own' : ''}${waits ? ' mn-wait' : ''}`} data-part="tabs" style={tabs.length === 4 ? undefined : { gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
       {tabs.map(({ tab, target, label, icon }) => {
         const key = tabKey(tab);
         const inner = (

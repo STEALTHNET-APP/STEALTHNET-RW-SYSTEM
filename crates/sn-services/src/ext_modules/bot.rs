@@ -17,7 +17,7 @@ pub const ROWS_MAX: usize = 6;
 pub const ROW_BUTTONS_MAX: usize = 3;
 pub const BUTTON_TEXT_MAX: usize = 64;
 const RESPONSE_MAX: usize = 64 * 1024;
-const SCREEN_TIMEOUT: Duration = Duration::from_secs(4);
+pub(super) const SCREEN_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModuleButton {
@@ -179,9 +179,14 @@ impl ExtModulesOps<'_> {
             "first_name": request.first_name,
         });
         let body = self
-            .ask_module(module, SCREEN_KIND, "scr", data, |manifest| {
-                manifest.bot.as_ref().map(|bot| bot.path.as_str())
-            })
+            .ask_module(
+                module,
+                SCREEN_KIND,
+                "scr",
+                data,
+                SCREEN_TIMEOUT,
+                |manifest| manifest.bot.as_ref().map(|bot| bot.path.as_str()),
+            )
             .await?;
         parse_screen(&body)
     }
@@ -192,6 +197,7 @@ impl ExtModulesOps<'_> {
         kind: &str,
         prefix: &str,
         data: Value,
+        timeout: Duration,
         path: impl Fn(&Manifest) -> Option<&str>,
     ) -> Result<Vec<u8>, ScreenFailure> {
         if !runtime::valid_module(module) {
@@ -242,7 +248,7 @@ impl ExtModulesOps<'_> {
             .ok_or_else(|| ScreenFailure::Unreachable("подпись не собрана".into()))?;
         let response = address::internal_client()
             .post(&url)
-            .timeout(SCREEN_TIMEOUT)
+            .timeout(timeout)
             .header(CONTENT_TYPE, "application/json")
             .header("webhook-id", &id)
             .header("webhook-timestamp", now.timestamp().to_string())
@@ -252,7 +258,7 @@ impl ExtModulesOps<'_> {
             .await
             .map_err(|err| {
                 ScreenFailure::Unreachable(if err.is_timeout() {
-                    "модуль не ответил за 4 секунды".into()
+                    format!("модуль не ответил за {} с", timeout.as_secs_f32()).replace('.', ",")
                 } else {
                     "не удалось соединиться с модулем".into()
                 })

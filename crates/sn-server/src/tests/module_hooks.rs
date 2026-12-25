@@ -82,7 +82,7 @@ pub(super) async fn spawn_game() -> (u16, Seen) {
 
 const RIGHTS: [&str; 3] = ["clients_read", "clients_write", "marketing"];
 
-fn manifest_with(port: u16, rights: &[&str]) -> Value {
+pub(super) fn manifest_with(port: u16, rights: &[&str]) -> Value {
     json!({
         "format": 1,
         "id": "game",
@@ -127,10 +127,19 @@ pub(super) async fn install_game(h: &Http, owner: &str, port: u16) -> Installed 
 }
 
 async fn install_game_with(h: &Http, owner: &str, port: u16, rights: &[&str]) -> Installed {
+    install_manifest(h, owner, &manifest_with(port, rights), rights).await
+}
+
+pub(super) async fn install_manifest(
+    h: &Http,
+    owner: &str,
+    manifest: &Value,
+    rights: &[&str],
+) -> Installed {
     let dir = helper_dir(Some(ready()));
     configure(h, Some(&dir.0), None, Some("127.0.0.1"));
     let work = temp("sn-modules-game");
-    let bytes = build(&work.0, &manifest_with(port, rights), b"image");
+    let bytes = build(&work.0, manifest, b"image");
     let upload = upload(h, owner, &bytes).await;
     let (status, body) = h
         .write(

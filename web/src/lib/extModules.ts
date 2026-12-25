@@ -3,7 +3,9 @@ import { api, ApiError } from './api';
 import { t } from './i18n';
 import type { IconName } from './icons';
 
-export type ExtButton = { module: string; button: string; icon: string };
+export type ModuleCard = { visible: boolean; label: string | null; status: string | null; progress: { value: number; max: number } | null };
+
+export type ExtButton = { module: string; button: string; icon: string; asks?: boolean; card?: ModuleCard; named?: boolean; value?: string; pending?: boolean };
 
 export const EXT_MODULES = '/api/client/modules';
 

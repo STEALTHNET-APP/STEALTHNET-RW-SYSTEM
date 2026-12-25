@@ -42,7 +42,7 @@ const TOP_FIELDS: [&str; 16] = [
 const PAGE_FIELDS: [&str; 4] = ["url", "path", "title", "permission"];
 const CARD_FIELDS: [&str; 3] = ["path", "title", "permission"];
 const BOT_FIELDS: [&str; 2] = ["button", "path"];
-const CABINET_FIELDS: [&str; 3] = ["button", "path", "icon"];
+const CABINET_FIELDS: [&str; 4] = ["button", "path", "icon", "status_path"];
 pub const CABINET_ICONS: [&str; 6] = ["blocks", "gift", "moon", "star", "trophy", "wheel"];
 pub const BUTTON_MAX: usize = 32;
 const RUN_FIELDS: [&str; 10] = [
@@ -335,6 +335,8 @@ pub struct CabinetEntry {
     pub button: String,
     pub path: String,
     pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -957,6 +959,13 @@ fn cabinet_entry(
         ok
     });
     let path = inner_path(&cabinet, "path", "cabinet.path", true, problems);
+    let status_path = inner_path(
+        &cabinet,
+        "status_path",
+        "cabinet.status_path",
+        false,
+        problems,
+    );
     let icon = match cabinet.get("icon") {
         None => Some(CABINET_ICONS[0]),
         Some(value) => {
@@ -982,6 +991,7 @@ fn cabinet_entry(
         button: button?,
         path: path?,
         icon: icon?.to_string(),
+        status_path,
     })
 }
 

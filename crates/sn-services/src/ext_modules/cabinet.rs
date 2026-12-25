@@ -1,5 +1,6 @@
-use super::bot::{ScreenFailure, https, invalid};
+use super::bot::{SCREEN_TIMEOUT, ScreenFailure, https, invalid};
 use super::manifest::CABINET_ICONS;
+use super::status::ModuleCard;
 use super::{ExtModulesOps, store};
 use crate::error::ServiceResult;
 use serde::{Deserialize, Serialize};
@@ -16,9 +17,13 @@ pub struct CabinetButton {
     pub module: String,
     pub button: String,
     pub icon: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<ModuleCard>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     Cabinet,
@@ -49,6 +54,8 @@ pub struct ModulePlace {
     pub button: String,
     pub icon: String,
     pub off: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +82,8 @@ impl ExtModulesOps<'_> {
                     module: row.manifest.id,
                     button: cabinet.button,
                     icon: cabinet.icon,
+                    asks: cabinet.status_path.is_some(),
+                    card: None,
                 })
             })
             .collect();
@@ -99,12 +108,14 @@ impl ExtModulesOps<'_> {
                         button: cabinet.button,
                         icon: cabinet.icon,
                         off: (!row.enabled).then_some("Модуль выключен"),
+                        asks: cabinet.status_path.is_some(),
                     }),
                     _ if placed.contains(row.manifest.id.as_str()) => Some(ModulePlace {
                         module: row.manifest.id,
                         button: row.manifest.name,
                         icon: CABINET_ICONS[0].to_string(),
                         off: Some("У модуля больше нет кнопки для клиентов"),
+                        asks: false,
                     }),
                     _ => None,
                 }
@@ -152,11 +163,13 @@ impl ExtModulesOps<'_> {
             "back": place.back(from),
         });
         let body = self
-            .ask_module(module, OPEN_KIND, "cab", data, |manifest| {
+            .ask_module(module, OPEN_KIND, "cab", data, SCREEN_TIMEOUT, |manifest| {
                 manifest.cabinet.as_ref().map(|entry| entry.path.as_str())
             })
             .await?;
-        parse_link(&body)
+        let url = parse_link(&body)?;
+        self.forget_status(client, module);
+        Ok(url)
     }
 }
 

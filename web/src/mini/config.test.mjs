@@ -13,6 +13,8 @@ import {
   isPart,
   leadsTo,
   linkIcon,
+  askedModules,
+  clipTab,
   linkUrl,
   moduleOf,
   moduleTabs,
@@ -344,4 +346,19 @@ test('номер модуля в ссылке только разрешённы�
   for (const bad of ['module:', 'module:a', 'module:2game', 'module:../x', 'game', null, 5]) {
     assert.equal(moduleOf(bad), null);
   }
+});
+
+test('спрашиваем только модули, которые где-то стоят', () => {
+  const modules = ['bonus', 'game'];
+  assert.deepEqual(askedModules(standardConfig(), modules), modules);
+  const off = { kind: 'sections', items: [{ to: 'module:bonus', on: false }] };
+  assert.deepEqual(askedModules(normalizeConfig({ home: [off] }), modules), ['game']);
+  assert.deepEqual(askedModules(normalizeConfig({ home: [off], tabs: [{ std: 'home' }, { std: 'plans' }, { to: 'module:bonus' }, { std: 'profile' }] }), modules).sort(), modules);
+  assert.deepEqual(askedModules(normalizeConfig({ home: [{ kind: 'sections', on: false }], profile: [{ kind: 'links', items: [{ to: 'module:game' }, { to: 'module:lost' }] }] }), modules), ['game']);
+});
+
+test('название от модуля в меню внизу не длиннее 12 символов', () => {
+  assert.equal(clipTab('Задания дня'), 'Задания дня');
+  assert.equal(clipTab('Задания недели'), 'Задания нед…');
+  assert.equal([...clipTab('🎁🎁🎁🎁🎁🎁🎁🎁🎁🎁🎁🎁🎁')].length, 12);
 });

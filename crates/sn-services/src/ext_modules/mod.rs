@@ -13,6 +13,7 @@ pub mod relay;
 pub mod rewards;
 pub mod runtime;
 pub mod signing;
+pub mod status;
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -131,6 +132,7 @@ pub struct BotView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CabinetView {
     pub button: String,
+    pub status: bool,
 }
 
 pub const INBOUND_PREFIX: &str = "/api/ext/";
@@ -156,6 +158,7 @@ fn bot_view(manifest: &Manifest) -> Option<BotView> {
 fn cabinet_view(manifest: &Manifest) -> Option<CabinetView> {
     manifest.cabinet.as_ref().map(|cabinet| CabinetView {
         button: cabinet.button.clone(),
+        status: cabinet.status_path.is_some(),
     })
 }
 

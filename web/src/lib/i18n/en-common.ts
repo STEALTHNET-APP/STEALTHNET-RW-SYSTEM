@@ -38,6 +38,7 @@ export const COMMON: Record<string, string> = {
   'Активна': 'Active',
   'Подписка': 'Subscription',
   '{used} из {limit} ГБ': '{used} of {limit} GB',
+  '{value} из {max}': '{value} of {max}',
   'Подписка заблокирована. Напишите в поддержку.': 'Your subscription is blocked. Please contact support.',
   '{until} VPN не работает.': '{until} the VPN is paused.',
   'VPN не работает.': 'The VPN is paused.',

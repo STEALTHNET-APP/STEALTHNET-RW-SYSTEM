@@ -140,6 +140,7 @@ struct Inner {
     free_gate: crate::app_api::FreeGate,
     page_gate: crate::app_api::PageGate,
     relay_log: crate::ext_modules::relay::RelayLog,
+    status_shelf: crate::ext_modules::status::StatusShelf,
 }
 
 #[derive(Clone)]
@@ -220,6 +221,7 @@ impl Services {
                 free_gate: crate::app_api::FreeGate::default(),
                 page_gate: crate::app_api::PageGate::default(),
                 relay_log: crate::ext_modules::relay::RelayLog::default(),
+                status_shelf: crate::ext_modules::status::StatusShelf::default(),
             }),
         }
     }
@@ -739,6 +741,10 @@ impl Services {
 
     pub fn relay_log(&self) -> &crate::ext_modules::relay::RelayLog {
         &self.inner.relay_log
+    }
+
+    pub(crate) fn status_shelf(&self) -> &crate::ext_modules::status::StatusShelf {
+        &self.inner.status_shelf
     }
 
     pub fn ext_modules(&self) -> crate::ext_modules::ExtModulesOps<'_> {

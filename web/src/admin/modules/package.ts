@@ -259,7 +259,7 @@ export function plainSummary(preview: PackagePreview): string {
     parts.push(`В главном меню бота появится кнопка «${preview.bot.button}».`);
   }
   if (preview.cabinet) {
-    parts.push(`В кабинете на сайте и в мини-приложении появится кнопка «${preview.cabinet.button}».`);
+    parts.push(`В кабинете на сайте и в мини-приложении появится кнопка «${preview.cabinet.button}».${preview.cabinet.status ? ' Модуль сможет показывать рядом короткий статус, менять её название и скрывать её у отдельных клиентов.' : ''}`);
   }
   if (preview.inbound) {
     parts.push('Модуль принимает запросы сторонних сервисов через адрес панели.');

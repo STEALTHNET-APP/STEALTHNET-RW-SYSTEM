@@ -49,7 +49,7 @@ import { useClientPhoto } from './useClientPhoto';
 const R = 90;
 const LEN = 2 * Math.PI * R;
 
-type Btn = { label: string; icon: IconName; target: Target | null };
+type Btn = { label: string; icon: IconName; target: Target | null; pending?: boolean };
 
 function Act({ button, className, size, part }: { button: Btn; className: string; size: number; part?: string }) {
   const { target } = button;
@@ -140,7 +140,7 @@ function BannerCard({ banner, target }: { banner: Banner; target: Target | null 
       ) : null}
     </>
   );
-  const cls = src ? 'mn-banner' : 'mn-banner plain';
+  const cls = `${src ? 'mn-banner' : 'mn-banner plain'}${find(banner.to)?.pending ? ' mn-wait' : ''}`;
   if (target?.to) {
     return (
       <Link to={target.to} className={`${cls} press`}>
@@ -465,7 +465,7 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
   return (
     <div className={shown.length % 2 ? 'mn-pair odd' : 'mn-pair'} data-part="actions">
       {shown.map(({ key, ...button }) => (
-        <Act key={key} button={button} className="mn-pairbtn press" size={18} />
+        <Act key={key} button={button} className={button.pending ? 'mn-pairbtn press mn-wait' : 'mn-pairbtn press'} size={18} />
       ))}
     </div>
   );

@@ -100,6 +100,15 @@ function moduleName(label: Item['label'], button: string, lang: Lang, max: numbe
   return chars(standard) > max ? { standard: null, placeholder: standard, hint: `Название модуля длиннее ${max} символов и обрежется, задайте короткое` } : { standard, placeholder: standard };
 }
 
+function ModuleHint({ value }: { value: boolean }) {
+  return (
+    <p className="cap mce-asks">
+      {value ? 'Справа будет статус от модуля, если модуль его присылает. В превью для примера «3 из 5». ' : 'Статуса здесь не видно, он показывается в «Разделах» и в ссылках профиля. '}
+      Модуль может прислать клиенту своё название или скрыть кнопку. Название, заданное здесь, главнее
+    </p>
+  );
+}
+
 function HideOnHome({ module, kit }: { module: string; kit: Kit }) {
   if (!kit.onHome(module)) {
     return null;
@@ -169,6 +178,7 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
             }
           >
             {module && what !== 'section' ? <HideOnHome module={module.module} kit={kit} /> : null}
+            {module?.asks && !module.off ? <ModuleHint value={what !== 'action'} /> : null}
             <PhraseField
               label="Название"
               value={item.label}
@@ -661,6 +671,7 @@ function TabFields({ tab, kit, onChange }: { tab: Tab; kit: Kit; onChange: (next
           />
           <span className="warn-line">Страница модуля открывается вместо мини-приложения, и этого меню на ней не видно. Назад ведёт кнопка в самом модуле</span>
           <HideOnHome module={module.module} kit={kit} />
+          {module.asks && !module.off ? <ModuleHint value={false} /> : null}
           <GlyphField value={tab.icon} standard={extIcon(module.icon)} shown={module.icon} onChange={(icon) => onChange({ ...tab, icon })} />
         </div>
       </div>

@@ -22,6 +22,7 @@ use sn_services::checkout::{
 use sn_services::device_links::{ActiveLinks, DeviceLink, LinkSource};
 use sn_services::ext_modules::bot::{ScreenFailure, describe};
 use sn_services::ext_modules::cabinet::{OpenedFrom, Place};
+use sn_services::ext_modules::status::ModuleCard;
 use sn_services::login::TelegramLoginStatus;
 use sn_services::purchase_steps::PurchaseStep;
 use sn_services::signup::{Arrival, Registration, SignupStart};
@@ -87,6 +88,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/modules", get(module_buttons))
         .route("/modules/{id}/open", post(open_module))
+        .route("/modules/{id}/status", get(module_status))
         .route("/faq", get(faq))
         .route("/support/unread", get(support_unread))
         .route("/support/tickets", get(tickets).post(open_ticket))
@@ -1398,12 +1400,61 @@ async fn module_buttons(
     client: CurrentClient,
     State(state): State<AppState>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let items = if client.0.full_access {
-        state.services.ext_modules().cabinet_buttons().await?
+    let modules = state.services.ext_modules();
+    let mut items = if client.0.full_access {
+        modules.cabinet_buttons().await?
     } else {
         Vec::new()
     };
+    if items.iter().any(|item| item.asks) {
+        let (place, locale) = module_place(&client, &state).await?;
+        for item in items.iter_mut().filter(|item| item.asks) {
+            item.card = modules.known_status(&item.module, client.0.client_id, locale, place);
+        }
+    }
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+async fn module_place(
+    client: &CurrentClient,
+    state: &AppState,
+) -> ApiResult<(Place, sn_domain::client::Locale)> {
+    let card = state.services.clients().card(client.0.client_id).await?;
+    let place = match client.channel() {
+        ClientChannel::Miniapp => Place::Miniapp,
+        _ => Place::Cabinet,
+    };
+    Ok((place, state.services.locale_of(card.client.locale)))
+}
+
+fn module_missing() -> ApiError {
+    ApiError::new(
+        axum::http::StatusCode::NOT_FOUND,
+        "ext_modules.missing",
+        "Этого раздела больше нет. Обновите страницу",
+    )
+}
+
+async fn module_status(
+    client: CurrentClient,
+    State(state): State<AppState>,
+    Path(module): Path<String>,
+) -> ApiResult<Json<ModuleCard>> {
+    client.require_full()?;
+    let (place, locale) = module_place(&client, &state).await?;
+    match state
+        .services
+        .ext_modules()
+        .cabinet_status(&module, client.0.client_id, locale, place)
+        .await
+    {
+        Ok(card) => Ok(Json(card)),
+        Err(ScreenFailure::Missing) => Err(module_missing()),
+        Err(failure) => {
+            tracing::warn!(module = module.as_str(), why = %describe(&failure), "статус кнопки модуля не прочитан");
+            Ok(Json(ModuleCard::PLAIN))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1421,12 +1472,7 @@ async fn open_module(
     client.require_full()?;
     let from = body.map(|ApiJson(body)| body.from).unwrap_or_default();
     let id = client.0.client_id;
-    let card = state.services.clients().card(id).await?;
-    let place = match client.channel() {
-        ClientChannel::Miniapp => Place::Miniapp,
-        _ => Place::Cabinet,
-    };
-    let locale = state.services.locale_of(card.client.locale);
+    let (place, locale) = module_place(&client, &state).await?;
     match state
         .services
         .ext_modules()
@@ -1434,11 +1480,7 @@ async fn open_module(
         .await
     {
         Ok(url) => Ok(Json(serde_json::json!({ "url": url }))),
-        Err(ScreenFailure::Missing) => Err(ApiError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "ext_modules.missing",
-            "Этого раздела больше нет. Обновите страницу",
-        )),
+        Err(ScreenFailure::Missing) => Err(module_missing()),
         Err(failure) => {
             tracing::warn!(module = module.as_str(), why = %describe(&failure), "раздел внешнего модуля не открылся из кабинета");
             Err(ApiError::new(

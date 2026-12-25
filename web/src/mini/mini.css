@@ -909,6 +909,14 @@ html:has(.mn-preview) {
   color: var(--muted);
 }
 
+.mn-row.told {
+  padding-block: 8px;
+}
+
+.mn-row.told > svg {
+  flex: none;
+}
+
 .mn-row.still {
   cursor: default;
 }
@@ -918,6 +926,10 @@ html:has(.mn-preview) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mn-wait {
+  visibility: hidden;
 }
 
 .mn-row.term {

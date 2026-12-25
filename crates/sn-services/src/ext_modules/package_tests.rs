@@ -610,6 +610,19 @@ fn раздел_карточки_кнопка_бота_и_входящий_пу�
     assert_eq!(cabinet.button, "Игра");
     assert_eq!(cabinet.path, "/cabinet/open");
     assert_eq!(cabinet.icon, "trophy");
+    assert_eq!(cabinet.status_path, None);
+    assert_eq!(
+        serde_json::to_value(&cabinet).unwrap(),
+        manifest["cabinet"],
+        "описание без статуса хранится как прежде"
+    );
+    let mut with_status = manifest.clone();
+    with_status["cabinet"]["status_path"] = serde_json::json!("/cabinet/status");
+    let with_status = parse_package(&with_status.to_string()).unwrap();
+    assert_eq!(
+        with_status.cabinet.unwrap().status_path.as_deref(),
+        Some("/cabinet/status")
+    );
     assert_eq!(
         parsed.run.as_ref().unwrap().inbound_path.as_deref(),
         Some("/in")
@@ -634,6 +647,11 @@ fn раздел_карточки_кнопка_бота_и_входящий_пу�
             "cabinet",
             serde_json::json!({ "button": "Игра", "path": "open" }),
             "cabinet.path: путь внутри модуля начинается с /",
+        ),
+        (
+            "cabinet",
+            serde_json::json!({ "button": "Игра", "path": "/open", "status_path": "https://example.com/" }),
+            "cabinet.status_path: путь внутри модуля начинается с /",
         ),
         (
             "client_card",
