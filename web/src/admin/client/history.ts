@@ -48,7 +48,15 @@ export function lowerFirst(text: string): string {
 
 const PROVIDER_NAMES: Record<string, string> = { onepayment: '1Payment', cardlink: 'Cardlink', anore: 'Anore' };
 
-export function methodText(provider: string, method: string | null): string {
+export function tillNote(till: number | undefined): string {
+  return !till || till < 2 ? '' : till === 2 ? ', вторая касса' : `, касса №${till}`;
+}
+
+export function methodText(provider: string, method: string | null, till?: number): string {
+  return `${methodName(provider, method)}${tillNote(till)}`;
+}
+
+function methodName(provider: string, method: string | null): string {
   const m = (method ?? '').toLowerCase();
   if (provider === 'balance') {
     return 'С баланса';
@@ -274,7 +282,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
     case 'payment': {
       const { payment, order } = item;
       const what = bought(order);
-      const paidBy = methodText(payment.provider, payment.method);
+      const paidBy = methodText(payment.provider, payment.method, payment.till);
       const code = promoLine(order, payment.amount);
       const via = code ? `${paidBy}. ${code}` : paidBy;
       const sum = amountText(payment.amount);

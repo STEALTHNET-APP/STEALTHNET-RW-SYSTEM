@@ -1546,6 +1546,7 @@ async fn пригласивший_получает_процент_с_оплат�
                 provider: sn_domain::payment::ProviderId::from(
                     sn_domain::payment::providers::CRYPTOPAY,
                 ),
+                till: Default::default(),
                 method: None,
                 amount: amount.into(),
                 expires_at: None,

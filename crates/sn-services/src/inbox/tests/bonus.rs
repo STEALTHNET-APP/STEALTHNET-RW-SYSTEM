@@ -781,6 +781,7 @@ async fn крипта_даёт_бонус_от_суммы_счёта() {
             order_id: order.id,
             client_id,
             provider: ProviderId::from(providers::CRYPTOPAY),
+            till: Default::default(),
             method: None,
             amount: amount.into(),
             expires_at: None,

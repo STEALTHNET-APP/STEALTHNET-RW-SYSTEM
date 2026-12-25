@@ -2,6 +2,7 @@ use crate::provider::{
     ClientLabel, ConnectionCheck, PayMethod, PaymentProvider, ProviderConfig, ProviderIssue,
     ProviderKind,
 };
+use crate::tills::{SecondTill, TillView, splits};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::access::ClientChannel;
@@ -11,6 +12,7 @@ use sn_domain::payment::{
     TopupBonuses,
 };
 use sn_domain::pricing::{BalanceCheck, BonusTerms, balance_check};
+use sn_domain::till::Shop;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
@@ -23,6 +25,7 @@ pub struct ProviderState {
     pub label: ButtonLabel,
     pub topup_bonus: TopupBonuses,
     pub fees: ProviderFees,
+    pub second: Option<SecondTill>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -176,6 +179,8 @@ pub struct ProviderView {
     pub fees: BTreeMap<Currency, ProviderFee>,
     pub check: Option<CheckRecord>,
     pub own_api_url: Option<String>,
+    pub supports_tills: bool,
+    pub second: Option<TillView>,
 }
 
 pub struct ProviderRegistry {
@@ -200,6 +205,7 @@ impl ProviderRegistry {
                         label: ButtonLabel::default(),
                         topup_bonus: TopupBonuses::default(),
                         fees: ProviderFees::default(),
+                        second: None,
                     },
                 )
             })
@@ -260,10 +266,11 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn check(&self, id: &str) -> Option<CheckRecord> {
+    pub fn check<'a>(&self, shop: impl Into<Shop<'a>>) -> Option<CheckRecord> {
+        let key = shop.into().key();
         match self.checks.read() {
-            Ok(guard) => guard.get(id).cloned(),
-            Err(poisoned) => poisoned.into_inner().get(id).cloned(),
+            Ok(guard) => guard.get(&key).cloned(),
+            Err(poisoned) => poisoned.into_inner().get(&key).cloned(),
         }
     }
 
@@ -274,40 +281,47 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn record_check(&self, id: &str, record: Option<CheckRecord>) {
+    pub fn record_check<'a>(&self, shop: impl Into<Shop<'a>>, record: Option<CheckRecord>) {
+        let key = shop.into().key();
         let mut guard = match self.checks.write() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
         match record {
             Some(record) => {
-                guard.insert(id.to_string(), record);
+                guard.insert(key, record);
             }
             None => {
-                guard.remove(id);
+                guard.remove(&key);
             }
         }
     }
 
-    pub fn config(&self, id: &str) -> ProviderConfig {
+    pub fn config<'a>(&self, shop: impl Into<Shop<'a>>) -> ProviderConfig {
+        let shop = shop.into();
         self.snapshot()
             .states
-            .get(id)
-            .map(|s| s.config.clone())
+            .get(shop.provider)
+            .and_then(|s| s.config_of(shop.till))
+            .cloned()
             .unwrap_or_default()
     }
 
-    pub fn is_available(&self, id: &str, currency: Currency) -> bool {
-        let Some(provider) = self.get(id) else {
+    pub fn is_available<'a>(&self, shop: impl Into<Shop<'a>>, currency: Currency) -> bool {
+        let shop = shop.into();
+        let Some(provider) = self.get(shop.provider) else {
             return false;
         };
         let snapshot = self.snapshot();
-        let Some(state) = snapshot.states.get(id) else {
+        let Some(state) = snapshot.states.get(shop.provider) else {
+            return false;
+        };
+        let Some(config) = state.config_of(shop.till) else {
             return false;
         };
         state.enabled
             && provider.currencies().contains(&currency)
-            && (provider.kind() == ProviderKind::Balance || provider.is_configured(&state.config))
+            && (provider.kind() == ProviderKind::Balance || provider.is_configured(config))
     }
 
     pub fn balance_enabled(&self) -> bool {
@@ -340,8 +354,9 @@ impl ProviderRegistry {
             .is_some_and(|state| state.channels.allows(channel))
     }
 
-    pub fn accepts_webhooks(&self, id: &str) -> bool {
-        let Some(provider) = self.get(id) else {
+    pub fn accepts_webhooks<'a>(&self, shop: impl Into<Shop<'a>>) -> bool {
+        let shop = shop.into();
+        let Some(provider) = self.get(shop.provider) else {
             return false;
         };
         if provider.kind() != ProviderKind::External || !provider.accepts_http_webhooks() {
@@ -349,8 +364,9 @@ impl ProviderRegistry {
         }
         self.snapshot()
             .states
-            .get(id)
-            .is_some_and(|state| provider.is_configured(&state.config))
+            .get(shop.provider)
+            .and_then(|state| state.config_of(shop.till))
+            .is_some_and(|config| provider.is_configured(config))
     }
 
     pub fn views(&self) -> Vec<ProviderView> {
@@ -386,6 +402,8 @@ impl ProviderRegistry {
                     fees: state.fees.0.clone(),
                     check: self.check(p.id()),
                     own_api_url: p.own_api_url(&state.config),
+                    supports_tills: splits(p.as_ref()),
+                    second: self.second_view(p.as_ref(), &state),
                 }
             })
             .collect()
@@ -412,7 +430,8 @@ impl ProviderRegistry {
             let Some(provider) = self.get(id) else {
                 continue;
             };
-            let open = self.is_available(id, ctx.currency);
+            let shop = self.shop_for(id, ctx.channel);
+            let open = self.is_available(shop, ctx.currency);
             let leftover = !open
                 && provider.kind() == ProviderKind::Balance
                 && provider.currencies().contains(&ctx.currency);
@@ -425,8 +444,10 @@ impl ProviderRegistry {
             }
             let empty = ProviderConfig::default();
             let state = snapshot.states.get(id);
-            let label =
-                provider.client_label(ctx.currency, state.map_or(&empty, |state| &state.config));
+            let config = state
+                .and_then(|state| state.config_of(shop.till))
+                .unwrap_or(&empty);
+            let label = provider.client_label(ctx.currency, config);
             let custom = state.map(|state| &state.label);
             let title = custom
                 .and_then(|l| l.title.clone())
@@ -441,7 +462,6 @@ impl ProviderRegistry {
                         .get(id)
                         .map(|state| state.methods.as_slice())
                         .unwrap_or_default();
-                    let config = state.map_or(&empty, |state| &state.config);
                     let chosen = chosen_methods(provider.as_ref(), choices, ctx.currency);
                     if chosen.is_empty() {
                         if !provider.method_ready(config, None) {
@@ -508,7 +528,6 @@ impl ProviderRegistry {
                     continue;
                 }
             };
-            let config = state.map_or(&empty, |state| &state.config);
             let needs_email =
                 provider.kind() == ProviderKind::External && provider.needs_email(config, None);
             methods.push(CheckoutMethod {
@@ -684,6 +703,7 @@ mod tests {
                         label: ButtonLabel::default(),
                         topup_bonus: TopupBonuses::default(),
                         fees: ProviderFees::default(),
+                        second: None,
                     },
                 )
             })
@@ -694,6 +714,54 @@ mod tests {
             order: PaymentOrder::default().for_currency(currency).to_vec(),
         });
         registry
+    }
+
+    #[test]
+    fn вторая_касса_работает_только_в_своих_местах_и_не_подменяется_первой() {
+        use sn_domain::till::{Shop, Till};
+        let registry = registry(Currency::Rub);
+        let set = |enabled: bool, till: Till| {
+            let mut snapshot = (*registry.snapshot()).clone();
+            let state = snapshot.states.get_mut(providers::YOOKASSA).unwrap();
+            state.config.set("shop", json!("site"));
+            let mut config = ProviderConfig::default();
+            config.set("shop", json!("bot"));
+            state.second = Some(crate::tills::SecondTill {
+                till,
+                enabled,
+                places: sn_domain::payment::PaymentChannels {
+                    cabinet: false,
+                    bot: true,
+                    miniapp: true,
+                },
+                config,
+            });
+            registry.apply(snapshot);
+        };
+        let of = |channel| registry.till_for(providers::YOOKASSA, channel);
+        let shop = |till| {
+            registry
+                .config(Shop::new(providers::YOOKASSA, till))
+                .get("shop")
+                .map(str::to_string)
+        };
+        assert_eq!(of(Some(ClientChannel::Bot)), Till::FIRST);
+
+        set(true, Till::SECOND);
+        assert_eq!(of(Some(ClientChannel::Bot)), Till::SECOND);
+        assert_eq!(of(Some(ClientChannel::Miniapp)), Till::SECOND);
+        assert_eq!(of(Some(ClientChannel::Cabinet)), Till::FIRST);
+        assert_eq!(of(None), Till::FIRST);
+        assert_eq!(shop(Till::FIRST).as_deref(), Some("site"));
+        assert_eq!(shop(Till::SECOND).as_deref(), Some("bot"));
+
+        set(false, Till::SECOND);
+        assert_eq!(of(Some(ClientChannel::Bot)), Till::FIRST);
+        assert_eq!(registry.open_tills(providers::YOOKASSA), [Till::FIRST]);
+        assert_eq!(shop(Till::SECOND).as_deref(), Some("bot"));
+
+        set(true, Till::SECOND.next());
+        assert_eq!(shop(Till::SECOND), None);
     }
 
     #[test]
@@ -990,6 +1058,7 @@ mod tests {
                                 label: ButtonLabel::default(),
                                 topup_bonus: TopupBonuses::default(),
                                 fees: ProviderFees::default(),
+                                second: None,
                             },
                         )
                     })

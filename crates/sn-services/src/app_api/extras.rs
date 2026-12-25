@@ -9,6 +9,7 @@ use crate::limits::rules;
 use chrono::Duration;
 use serde::Serialize;
 use serde_json::Number;
+use sn_domain::access::ClientChannel;
 use sn_domain::ids::SubscriptionId;
 use sn_domain::module::ModuleId;
 use sn_domain::money::{Money, parse_units};
@@ -345,9 +346,10 @@ impl AppApi<'_> {
         let presets = settings.topup_presets();
         let registry = self.services.payments();
         let fixed = |provider: &str| -> Option<Vec<Money>> {
-            let mut amounts = registry
-                .get(provider)?
-                .fixed_amounts(&registry.config(provider), settings.currency)?;
+            let mut amounts = registry.get(provider)?.fixed_amounts(
+                &registry.config(registry.shop_for(provider, Some(ClientChannel::Cabinet))),
+                settings.currency,
+            )?;
             amounts.retain(|a| (limits.min.minor..=limits.max.minor).contains(&a.minor));
             Some(amounts)
         };

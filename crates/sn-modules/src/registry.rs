@@ -644,6 +644,7 @@ mod tests {
                 order_id: order.id,
                 client_id: client,
                 provider: sn_domain::payment::ProviderId::from("cryptopay"),
+                till: Default::default(),
                 method: None,
                 amount: Money::new(500, currency).into(),
                 expires_at: None,

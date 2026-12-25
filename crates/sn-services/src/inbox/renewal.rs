@@ -110,7 +110,7 @@ impl PaymentInbox<'_> {
     async fn record_renewal(
         &self,
         tx: &mut Tx,
-        provider: &str,
+        shop: Shop<'_>,
         link: &Link,
         order: NewOrder,
         amount: Money,
@@ -118,6 +118,7 @@ impl PaymentInbox<'_> {
         charged_at: DateTime<Utc>,
         found: bool,
     ) -> ServiceResult<AcceptResult> {
+        let provider = shop.provider;
         let created = tx.orders().create(&order).await?;
         tx.orders()
             .set_channel(created.id, OrderChannel::Autorenew)
@@ -128,6 +129,7 @@ impl PaymentInbox<'_> {
                 order_id: created.id,
                 client_id: created.client_id,
                 provider: ProviderId::from(provider),
+                till: link.shop().till,
                 method: Some(RENEWAL_METHOD.into()),
                 amount: amount.into(),
                 expires_at: None,
@@ -167,16 +169,16 @@ impl PaymentInbox<'_> {
 
     pub(super) async fn accept_renewal(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         renewal: &RenewalRef,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<AcceptResult> {
-        self.accept_charge(provider, renewal, outcome, false).await
+        self.accept_charge(shop, renewal, outcome, false).await
     }
 
     pub(crate) async fn accept_found(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         renewal: &RenewalRef,
         amount: Amount,
     ) -> ServiceResult<AcceptResult> {
@@ -190,15 +192,16 @@ impl PaymentInbox<'_> {
             reply: sn_payments::WebhookReply::ok(),
             signal: None,
         };
-        self.accept_charge(provider, renewal, &outcome, true).await
+        self.accept_charge(shop, renewal, &outcome, true).await
     }
 
-    async fn claimable(&self, provider: &str, renewal: &RenewalRef) -> ServiceResult<Option<u32>> {
+    async fn claimable(&self, shop: Shop<'_>, renewal: &RenewalRef) -> ServiceResult<Option<u32>> {
+        let provider = shop.provider;
         let waiting: Option<i64> = {
             let mut conn = self.services.store().conn().await?;
             if conn
                 .payments()
-                .by_provider_txid(provider, &renewal.txid)
+                .by_provider_txid(shop, &renewal.txid)
                 .await?
                 .is_some()
             {
@@ -206,11 +209,12 @@ impl PaymentInbox<'_> {
             }
             sqlx::query_scalar(
                 "SELECT ps.id FROM provider_subscriptions ps WHERE ps.provider = $1 \
-                 AND lower(ps.external_id) = lower($2) AND EXISTS (SELECT 1 FROM \
+                 AND lower(ps.external_id) = lower($2) AND ps.till = $3 AND EXISTS (SELECT 1 FROM \
                  provider_subscription_charges c WHERE c.provider_subscription_id = ps.id AND c.found)",
             )
             .bind(provider)
             .bind(renewal.series.trim())
+            .bind(shop.till.number())
             .fetch_optional(conn.conn())
             .await?
         };
@@ -222,7 +226,7 @@ impl PaymentInbox<'_> {
             return Ok(None);
         };
         let state = found
-            .fetch_renewal(&registry.config(provider), &renewal.series)
+            .fetch_renewal(&registry.config(shop), &renewal.series)
             .await?;
         Ok(state.paid_count)
     }
@@ -277,7 +281,7 @@ impl PaymentInbox<'_> {
     async fn first_charge(
         &self,
         tx: &mut Tx,
-        provider: &str,
+        shop: Shop<'_>,
         link: &Link,
         renewal: &RenewalRef,
         amount: Amount,
@@ -289,11 +293,14 @@ impl PaymentInbox<'_> {
             });
         };
         let payment = tx.payments().lock(PaymentId(first)).await?;
-        if payment.provider.as_str() != provider {
+        if payment.provider.as_str() != shop.provider {
             return Err(ServiceError::rejected(
                 "payment.provider_mismatch",
                 "платёж выставлен другой платёжной системой",
             ));
+        }
+        if payment.till != shop.till {
+            return Err(tills::other_till(payment.till, shop.till));
         }
         let check = check_paid_amount(payment.amount, Some(amount));
         if !check.accepts() {
@@ -342,11 +349,12 @@ impl PaymentInbox<'_> {
 
     async fn accept_charge(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         renewal: &RenewalRef,
         outcome: &WebhookOutcome,
         found: bool,
     ) -> ServiceResult<AcceptResult> {
+        let provider = shop.provider;
         let charged = outcome.amount.ok_or_else(|| {
             ServiceError::rejected(
                 "payment.amount_mismatch",
@@ -362,7 +370,7 @@ impl PaymentInbox<'_> {
         let paid_count = if found {
             None
         } else {
-            self.claimable(provider, renewal).await?
+            self.claimable(shop, renewal).await?
         };
         let now = self.services.now();
         let charged_at = renewal.charged_at.unwrap_or(now);
@@ -370,13 +378,12 @@ impl PaymentInbox<'_> {
         let shown = format::money_exact(amount);
         let mut tx = self.services.store().begin().await?;
         let Some(link) =
-            renewals::lock_series(&mut tx, provider, &renewal.series, renewal.alias.as_deref())
-                .await?
+            renewals::lock_series(&mut tx, shop, &renewal.series, renewal.alias.as_deref()).await?
         else {
             tx.payment_notices()
                 .record(&NewPaymentNotice {
                     provider: provider.to_string(),
-                    event_key: outcome.event_key.clone(),
+                    event_key: shop.event_key(&outcome.event_key),
                     kind: NoticeKind::ManualCredit,
                     payment_id: None,
                     client_id: None,
@@ -396,11 +403,7 @@ impl PaymentInbox<'_> {
                 reason: UNKNOWN_RENEWAL.into(),
             });
         };
-        if let Some(existing) = tx
-            .payments()
-            .by_provider_txid(provider, &renewal.txid)
-            .await?
-        {
+        if let Some(existing) = tx.payments().by_provider_txid(shop, &renewal.txid).await? {
             return Ok(AcceptResult::AlreadyApplied {
                 payment_id: existing.id,
             });
@@ -412,7 +415,7 @@ impl PaymentInbox<'_> {
             .is_some_and(|p| p.first_charge_is_renewal());
         if link.status() == LinkStatus::Pending && first_by_renewal {
             let result = self
-                .first_charge(&mut tx, provider, &link, renewal, charged, found)
+                .first_charge(&mut tx, shop, &link, renewal, charged, found)
                 .await?;
             if matches!(result, AcceptResult::Accepted { .. }) {
                 for key in [
@@ -420,7 +423,13 @@ impl PaymentInbox<'_> {
                     outcome.event_key.clone(),
                 ] {
                     tx.payment_notices()
-                        .close_credit_event(provider, &key, None, RENEWAL_CREDITED, now)
+                        .close_credit_event(
+                            provider,
+                            &shop.event_key(&key),
+                            None,
+                            RENEWAL_CREDITED,
+                            now,
+                        )
                         .await?;
                 }
             }
@@ -489,7 +498,7 @@ impl PaymentInbox<'_> {
                 let order = renewal_order(&link, &subscription, tariff, amount)?;
                 let result = self
                     .record_renewal(
-                        &mut tx, provider, &link, order, amount, renewal, charged_at, found,
+                        &mut tx, shop, &link, order, amount, renewal, charged_at, found,
                     )
                     .await?;
                 if after_off && let AcceptResult::Accepted { payment_id, .. } = &result {
@@ -511,7 +520,7 @@ impl PaymentInbox<'_> {
                 let order = buyer::topup_order(ClientId(link.client_id), amount)?;
                 let result = self
                     .record_renewal(
-                        &mut tx, provider, &link, order, amount, renewal, charged_at, found,
+                        &mut tx, shop, &link, order, amount, renewal, charged_at, found,
                     )
                     .await?;
                 renewals::notice(
@@ -533,7 +542,13 @@ impl PaymentInbox<'_> {
         };
         if matches!(result, AcceptResult::Accepted { .. }) {
             tx.payment_notices()
-                .close_credit_event(provider, &outcome.event_key, None, RENEWAL_CREDITED, now)
+                .close_credit_event(
+                    provider,
+                    &shop.event_key(&outcome.event_key),
+                    None,
+                    RENEWAL_CREDITED,
+                    now,
+                )
                 .await?;
         }
         tx.commit().await?;
@@ -554,7 +569,7 @@ impl PaymentInbox<'_> {
 
     pub(super) async fn accept_renewal_event(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         event: &RenewalEvent,
     ) -> ServiceResult<AcceptResult> {
         let now = self.services.now();
@@ -565,19 +580,19 @@ impl PaymentInbox<'_> {
             let mut conn = self.services.store().conn().await?;
             match event {
                 RenewalEvent::Failed { series, .. } => (
-                    renewals::series_of_contract(&mut conn, provider, series).await?,
+                    renewals::series_of_contract(&mut conn, shop, series).await?,
                     LinkStatus::Failed,
                     None,
                 ),
                 RenewalEvent::Cancelled {
                     contract, until, ..
                 } => (
-                    renewals::series_of_contract(&mut conn, provider, contract).await?,
+                    renewals::series_of_contract(&mut conn, shop, contract).await?,
                     LinkStatus::Cancelled,
                     *until,
                 ),
                 RenewalEvent::Activated { series, .. } | RenewalEvent::PastDue { series } => (
-                    renewals::series_of_contract(&mut conn, provider, series).await?,
+                    renewals::series_of_contract(&mut conn, shop, series).await?,
                     LinkStatus::Active,
                     None,
                 ),

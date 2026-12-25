@@ -103,7 +103,10 @@ impl Checkout<'_> {
             .filter(|method| method.kind == ProviderKind::External && method.unavailable.is_none())
             .filter_map(|method| {
                 let amounts = registry.get(method.provider).and_then(|provider| {
-                    provider.fixed_amounts(&registry.config(provider.id()), currency)
+                    provider.fixed_amounts(
+                        &registry.config(registry.shop_for(provider.id(), channel.client())),
+                        currency,
+                    )
                 });
                 let amounts = match amounts {
                     None => None,

@@ -279,6 +279,7 @@ async fn заказ_и_платёж_проходят_статусы_идемпо
             order_id: order.id,
             client_id: client,
             provider: ProviderId::from("cryptopay"),
+            till: Default::default(),
             method: None,
             amount: q.total.into(),
             expires_at: Some(Utc::now() - Duration::minutes(1)),
@@ -432,6 +433,7 @@ async fn повтор_вебхука_и_события_remnawave_отсекаю�
     let mut conn = db.store.conn().await.unwrap();
     let hook = NewInboundWebhook {
         source: "cryptopay".into(),
+        till: Default::default(),
         dedupe_key: "invoice_paid:1".into(),
         remote_ip: Some("203.0.113.7".into()),
         headers: serde_json::json!({}),

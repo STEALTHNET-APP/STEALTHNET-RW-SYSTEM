@@ -3,6 +3,7 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
+use sn_domain::access::ClientChannel;
 use sn_domain::client::Locale;
 use sn_domain::format;
 use sn_domain::ids::{ClientId, OrderId, PaymentId, PeriodId, SubscriptionId};
@@ -15,6 +16,7 @@ use sn_domain::plan::{Cycle, Grace};
 use sn_domain::pricing::Quote;
 use sn_domain::subscription::{AutoRenewState, Subscription};
 use sn_domain::tariff::Tariff;
+use sn_domain::till::{Shop, Till};
 use sn_payments::{
     CheckoutMethod, Invoice, PaymentError, PaymentProvider, RenewalCancel, RenewalCharge,
     RenewalRef, RenewalState, RenewalStatus,
@@ -48,7 +50,7 @@ const PENDING_RECHECK_MINUTES: i64 = 30;
 const PENDING_GIVE_UP_DAYS: i64 = 1;
 pub(crate) const ACTIVATED_CHECK_MINUTES: i64 = 5;
 
-pub(crate) const LINK_COLUMNS: &str = "id, provider, external_id, client_id, subscription_id, \
+pub(crate) const LINK_COLUMNS: &str = "id, provider, till, external_id, client_id, subscription_id, \
      first_payment_id, tariff_id, period_id, days, periodicity, every_text, name, \
      amount_minor, currency, email, status, cancel_source, cancel_attempts, cancel_error, \
      ended_at, paid_until, next_charge_at, created_at, legacy_invoice_id, charges_since, started_at, \
@@ -131,6 +133,7 @@ impl CancelSource {
 pub(crate) struct Link {
     pub id: i64,
     pub provider: String,
+    pub till: i32,
     pub external_id: String,
     pub client_id: i64,
     pub subscription_id: Option<i64>,
@@ -166,6 +169,10 @@ pub(crate) struct Link {
 impl Link {
     pub fn status(&self) -> LinkStatus {
         LinkStatus::parse(&self.status)
+    }
+
+    pub fn shop(&self) -> Shop<'_> {
+        Shop::new(&self.provider, Till::new(self.till).unwrap_or_default())
     }
 
     pub fn amount(&self) -> Option<Money> {
@@ -292,39 +299,60 @@ pub(crate) async fn lock_link(tx: &mut Tx, id: i64) -> ServiceResult<Option<Link
 
 pub(crate) async fn lock_series(
     tx: &mut Tx,
-    provider: &str,
+    shop: Shop<'_>,
     series: &str,
     alias: Option<&str>,
 ) -> ServiceResult<Option<Link>> {
     Ok(sqlx::query_as::<_, Link>(&format!(
         "SELECT {LINK_COLUMNS} FROM provider_subscriptions \
-         WHERE provider = $1 AND (lower(external_id) = lower($2) \
+         WHERE provider = $1 AND till = $4 AND (lower(external_id) = lower($2) \
          OR lower(alias) IN (lower($2), lower($3))) \
          ORDER BY lower(external_id) = lower($2) DESC, id LIMIT 1 FOR UPDATE"
     ))
-    .bind(provider)
+    .bind(shop.provider)
     .bind(series.trim())
     .bind(alias.map(str::trim))
+    .bind(shop.till.number())
     .fetch_optional(tx.conn())
     .await?)
 }
 
 pub(crate) async fn series_of_contract(
     db: &mut impl Db,
-    provider: &str,
+    shop: Shop<'_>,
     contract: &str,
 ) -> ServiceResult<Option<i64>> {
     Ok(sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM provider_subscriptions WHERE provider = $1 \
+        "SELECT id FROM provider_subscriptions WHERE provider = $1 AND till = $3 \
          AND (lower(external_id) = lower($2) OR lower(alias) = lower($2)) \
          UNION ALL SELECT c.provider_subscription_id FROM provider_subscription_charges c \
+         JOIN provider_subscriptions ps ON ps.id = c.provider_subscription_id \
+         WHERE ps.provider = $1 AND ps.till = $3 AND lower(c.external_id) = lower($2) LIMIT 1",
+    )
+    .bind(shop.provider)
+    .bind(contract.trim())
+    .bind(shop.till.number())
+    .fetch_optional(db.conn())
+    .await?)
+}
+
+pub(crate) async fn till_of_contract(
+    db: &mut impl Db,
+    provider: &str,
+    contract: &str,
+) -> ServiceResult<Option<Till>> {
+    Ok(sqlx::query_scalar::<_, i32>(
+        "SELECT till FROM provider_subscriptions WHERE provider = $1 \
+         AND (lower(external_id) = lower($2) OR lower(alias) = lower($2)) \
+         UNION ALL SELECT ps.till FROM provider_subscription_charges c \
          JOIN provider_subscriptions ps ON ps.id = c.provider_subscription_id \
          WHERE ps.provider = $1 AND lower(c.external_id) = lower($2) LIMIT 1",
     )
     .bind(provider)
     .bind(contract.trim())
     .fetch_optional(db.conn())
-    .await?)
+    .await?
+    .and_then(Till::new))
 }
 
 pub(crate) async fn live_link(
@@ -462,7 +490,7 @@ pub(crate) async fn notice(
     db.payment_notices()
         .record(&NewPaymentNotice {
             provider: link.provider.clone(),
-            event_key: key,
+            event_key: link.shop().event_key(&key),
             kind,
             payment_id: link.first_payment_id.map(PaymentId),
             client_id: Some(ClientId(link.client_id)),
@@ -670,7 +698,7 @@ pub(crate) async fn release(
 
 pub(crate) async fn note_invoice(
     db: &mut impl Db,
-    provider: &str,
+    shop: Shop<'_>,
     payment: PaymentId,
     order: &Order,
     invoice: &Invoice,
@@ -718,11 +746,11 @@ pub(crate) async fn note_invoice(
     sqlx::query(
         "INSERT INTO provider_subscriptions (provider, external_id, client_id, subscription_id, \
          first_payment_id, tariff_id, period_id, days, offer_id, product_id, periodicity, \
-         every_text, name, amount_minor, currency, email, check_at, consent_at, consent_channel, consent_text) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) \
+         every_text, name, amount_minor, currency, email, check_at, consent_at, consent_channel, consent_text, till) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) \
          ON CONFLICT (provider, external_id) DO NOTHING",
     )
-    .bind(provider)
+    .bind(shop.provider)
     .bind(external.trim())
     .bind(order.client_id.0)
     .bind(order.subscription_id.map(|s| s.0))
@@ -742,6 +770,7 @@ pub(crate) async fn note_invoice(
     .bind(consent.as_ref().map(|_| now))
     .bind(consent.as_ref().map(|c| c.channel.as_str()))
     .bind(consent.as_ref().map(|c| c.text.as_str()))
+    .bind(shop.till.number())
     .execute(db.conn())
     .await?;
     Ok(())
@@ -981,6 +1010,7 @@ pub(crate) struct RenewalCart<'c> {
     pub currency: Currency,
     pub extra_devices: u32,
     pub current: Option<&'c Subscription>,
+    pub channel: Option<ClientChannel>,
 }
 
 pub struct Renewals<'a> {
@@ -1002,6 +1032,7 @@ impl<'a> Renewals<'a> {
         cart: &RenewalCart<'_>,
     ) -> ServiceResult<Vec<CheckoutMethod>> {
         let registry = self.services.payments();
+        let config_for = |id: &str| registry.config(registry.shop_for(id, cart.channel));
         let beside = |method: &CheckoutMethod| {
             registry.get(method.provider).filter(|p| {
                 p.renewal_opt_in().is_some() && p.renewal_opt_in() == method.method.as_deref()
@@ -1031,7 +1062,7 @@ impl<'a> Renewals<'a> {
             .into_iter()
             .filter_map(|mut method| {
                 if let Some(provider) = beside(&method) {
-                    let config = registry.config(method.provider);
+                    let config = config_for(method.provider);
                     method.renewal = price
                         .filter(|price| {
                             !busy
@@ -1052,7 +1083,7 @@ impl<'a> Renewals<'a> {
                     return None;
                 }
                 let provider = registry.get(method.provider)?;
-                let config = registry.config(method.provider);
+                let config = config_for(method.provider);
                 if !provider.renewals_enabled(&config) {
                     return None;
                 }
@@ -1306,7 +1337,7 @@ impl<'a> Renewals<'a> {
         let Some(provider) = self.provider(&link.provider) else {
             return Err(ServiceError::NotFound("платёжная система"));
         };
-        let config = self.services.payments().config(&link.provider);
+        let config = self.services.payments().config(link.shop());
         let title = title_of(self.services, &link.provider);
         let blind = provider.cancels_by_email() && link.email.trim().is_empty();
         let answer = if blind {
@@ -1481,7 +1512,7 @@ impl<'a> Renewals<'a> {
         let Some(provider) = self.provider(&link.provider) else {
             return Ok(None);
         };
-        let config = self.services.payments().config(&link.provider);
+        let config = self.services.payments().config(link.shop());
         match provider.fetch_renewal(&config, &link.external_id).await {
             Ok(state) => Ok(Some(state)),
             Err(err) => {
@@ -1527,7 +1558,7 @@ impl<'a> Renewals<'a> {
         let result = self
             .services
             .inbox()
-            .accept_found(&link.provider, &renewal, amount)
+            .accept_found(link.shop(), &renewal, amount)
             .await?;
         let accepted = matches!(result, crate::inbox::AcceptResult::Accepted { .. });
         if accepted {
@@ -1661,7 +1692,7 @@ impl<'a> Renewals<'a> {
         let Some(provider) = self.provider(&link.provider) else {
             return Ok(0);
         };
-        let config = self.services.payments().config(&link.provider);
+        let config = self.services.payments().config(link.shop());
         let Some(outcome) = provider
             .confirm_renewal(&config, &link.external_id, &charge.id)
             .await?
@@ -1671,7 +1702,7 @@ impl<'a> Renewals<'a> {
         let result = self
             .services
             .inbox()
-            .apply_outcome(&link.provider, &outcome)
+            .apply_outcome(link.shop(), &outcome)
             .await?;
         if !matches!(result, crate::inbox::AcceptResult::Accepted { .. }) {
             return Ok(0);
@@ -1693,7 +1724,7 @@ impl<'a> Renewals<'a> {
         let Some(provider) = self.provider(&link.provider) else {
             return Ok(0);
         };
-        let config = self.services.payments().config(&link.provider);
+        let config = self.services.payments().config(link.shop());
         let Some(state) = self.state_of(&link).await? else {
             return Ok(0);
         };
@@ -1738,7 +1769,7 @@ impl<'a> Renewals<'a> {
             let known = {
                 let mut conn = self.services.store().conn().await?;
                 conn.payments()
-                    .by_provider_txid(&link.provider, &charge.id)
+                    .by_provider_txid(link.shop(), &charge.id)
                     .await?
                     .is_some()
                     || charge_known(&mut conn, link.id, &charge.id).await?
@@ -1753,7 +1784,7 @@ impl<'a> Renewals<'a> {
                 Ok(Some(outcome)) => {
                     self.services
                         .inbox()
-                        .apply_outcome(&link.provider, &outcome)
+                        .apply_outcome(link.shop(), &outcome)
                         .await?;
                     found += 1;
                     let mut conn = self.services.store().conn().await?;
@@ -1991,7 +2022,13 @@ pub fn bound_terms(services: &Services) -> Vec<BoundTerm> {
         .providers()
         .iter()
         .flat_map(|provider| {
-            let config = registry.config(provider.id());
+            registry
+                .open_tills(provider.id())
+                .into_iter()
+                .map(move |till| (provider, till))
+        })
+        .flat_map(|(provider, till)| {
+            let config = registry.config(Shop::new(provider.id(), till));
             if !provider.renewals_enabled(&config) {
                 return Vec::new();
             }

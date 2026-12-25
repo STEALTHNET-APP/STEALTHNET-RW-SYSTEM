@@ -17,6 +17,7 @@ use sn_domain::payment::{
     AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
     RefundSubscriptionAction, check_paid_amount, providers,
 };
+use sn_domain::till::{Shop, Till};
 use sn_modules::catalog::limits::quotas::store as quota_store;
 use sn_modules::{ModuleError, client_discount};
 use sn_payments::providers::{StarsPayment, StarsPreCheckout};
@@ -45,6 +46,7 @@ mod refund_requests;
 mod renewal;
 #[cfg(test)]
 mod tests;
+mod tills;
 
 pub use blocked_refund::{
     BLOCKED_REFUND_AUDIT, BLOCKED_REFUND_REASON, BLOCKED_REFUND_REQUESTED_AUDIT,
@@ -219,6 +221,7 @@ fn stored_headers(request: &WebhookRequest) -> serde_json::Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboundWebhook {
     pub provider: String,
+    pub till: Till,
     pub request: WebhookRequest,
 }
 
@@ -421,7 +424,9 @@ async fn keeps_card(tx: &mut Tx, payment: &Payment) -> ServiceResult<bool> {
         .saved_methods()
         .active(payment.client_id, payment.provider.as_str())
         .await?
-        .is_some_and(|record| record.created_at <= payment.created_at))
+        .is_some_and(|record| {
+            record.till == payment.till && record.created_at <= payment.created_at
+        }))
 }
 
 pub(crate) async fn credit_topup(
@@ -578,7 +583,7 @@ pub struct PaymentInbox<'a> {
 
 async fn find_payment(
     tx: &mut Tx,
-    provider: &str,
+    shop: Shop<'_>,
     reference: &PaymentRef,
 ) -> ServiceResult<PaymentId> {
     let id = match reference {
@@ -588,7 +593,7 @@ async fn find_payment(
         | PaymentRef::Buyer(Buyer { txid, .. })
         | PaymentRef::Renewal(RenewalRef { txid, .. }) => {
             tx.payments()
-                .by_provider_txid(provider, txid)
+                .by_provider_txid(shop, txid)
                 .await?
                 .ok_or(ServiceError::NotFound("платёж"))?
                 .id
@@ -599,7 +604,7 @@ async fn find_payment(
 
 async fn lookup(
     db: &mut impl Db,
-    provider: &str,
+    shop: Shop<'_>,
     reference: &PaymentRef,
 ) -> ServiceResult<Option<Payment>> {
     let found = match reference {
@@ -608,11 +613,11 @@ async fn lookup(
         PaymentRef::ProviderTxid(txid)
         | PaymentRef::Buyer(Buyer { txid, .. })
         | PaymentRef::Renewal(RenewalRef { txid, .. }) => {
-            db.payments().by_provider_txid(provider, txid).await
+            db.payments().by_provider_txid(shop, txid).await
         }
     };
     match found {
-        Ok(payment) => Ok(payment.filter(|p| p.provider.as_str() == provider)),
+        Ok(payment) => Ok(payment.filter(|p| shop.owns(p))),
         Err(StoreError::NotFound(_)) => Ok(None),
         Err(err) => Err(err.into()),
     }
@@ -627,8 +632,9 @@ async fn paid_elsewhere(tx: &mut Tx, order: OrderId, except: PaymentId) -> Servi
         .any(|p| p.id != except && p.status.is_paid_like()))
 }
 
-async fn locate(tx: &mut Tx, provider: &str, reference: &PaymentRef) -> ServiceResult<Payment> {
-    let id = find_payment(tx, provider, reference).await?;
+async fn locate(tx: &mut Tx, shop: Shop<'_>, reference: &PaymentRef) -> ServiceResult<Payment> {
+    let provider = shop.provider;
+    let id = find_payment(tx, shop, reference).await?;
     let payment = tx.payments().lock(id).await?;
     if payment.provider.as_str() != provider {
         return Err(ServiceError::rejected(
@@ -636,16 +642,19 @@ async fn locate(tx: &mut Tx, provider: &str, reference: &PaymentRef) -> ServiceR
             "платёж выставлен другой платёжной системой",
         ));
     }
+    if payment.till != shop.till {
+        return Err(tills::other_till(payment.till, shop.till));
+    }
     Ok(payment)
 }
 
 async fn locate_refunded(
     tx: &mut Tx,
-    provider: &str,
+    shop: Shop<'_>,
     reference: &PaymentRef,
     txid: Option<&str>,
 ) -> ServiceResult<Payment> {
-    let payment = locate(tx, provider, reference).await?;
+    let payment = locate(tx, shop, reference).await?;
     let Some(txid) = txid.filter(|t| {
         payment
             .provider_txid
@@ -654,7 +663,7 @@ async fn locate_refunded(
     }) else {
         return Ok(payment);
     };
-    match tx.payments().by_provider_txid(provider, txid).await? {
+    match tx.payments().by_provider_txid(shop, txid).await? {
         Some(other) if other.order_id == payment.order_id => {
             Ok(tx.payments().lock(other.id).await?)
         }
@@ -750,8 +759,15 @@ impl<'a> PaymentInbox<'a> {
         if hook.request.body.len() > MAX_WEBHOOK_BODY {
             return Ok(WebhookResponse::status(413));
         }
-        let dedupe_key = dedupe_key(&hook.request);
-        if !registry.accepts_webhooks(provider.id()) {
+        let addressed = Shop::new(provider.id(), hook.till);
+        let digest = dedupe_key(&hook.request);
+        let rejected_key = format!("rejected:{}", addressed.event_key(&digest));
+        let accepts = registry.accepts_webhooks(addressed)
+            || registry
+                .tills(provider.id())
+                .into_iter()
+                .any(|till| registry.accepts_webhooks(Shop::new(provider.id(), till)));
+        if !accepts {
             let reason =
                 if provider.kind() == ProviderKind::External && provider.accepts_http_webhooks() {
                     "платёжная система не настроена"
@@ -759,23 +775,17 @@ impl<'a> PaymentInbox<'a> {
                     "платёжная система не принимает уведомления по HTTP"
                 };
             self.note_rejection(
-                provider.id(),
+                addressed,
                 &hook.request,
-                &dedupe_key,
+                &digest,
                 InboxOutcome::NotAccepted,
                 reason,
             )
             .await;
-            self.mark_legacy(
-                provider.id(),
-                &format!("rejected:{dedupe_key}"),
-                legacy_path,
-                None,
-            )
-            .await;
+            self.mark_legacy(provider.id(), &rejected_key, legacy_path, None)
+                .await;
             return Ok(WebhookResponse::status(404));
         }
-        let config = registry.config(provider.id());
         let gate = if provider.verifies_webhooks_by_api() {
             match self.lookup_gate(provider.id(), &hook.request).await? {
                 Some(strike) => Some(strike),
@@ -784,14 +794,20 @@ impl<'a> PaymentInbox<'a> {
         } else {
             None
         };
-        let parsed = match provider.parse_webhook(&config, &hook.request).await {
-            Ok(parsed) => {
+        let tills::Verified {
+            till,
+            outcome: parsed,
+        } = match self
+            .verify(provider.as_ref(), hook.till, &hook.request)
+            .await?
+        {
+            Ok(verified) => {
                 if let Some(strike) = &gate
                     && let Err(err) = self.services.limits().forgive(strike).await
                 {
                     tracing::warn!(provider = provider.id(), error = %err, "отметка проверки вебхука не снята");
                 }
-                parsed
+                verified
             }
             Err(err) => {
                 let (outcome, status) = match &err {
@@ -799,30 +815,18 @@ impl<'a> PaymentInbox<'a> {
                     PaymentError::BadPayload(_) => (InboxOutcome::RejectedPayload, 400),
                     _ => (InboxOutcome::Error, 503),
                 };
-                self.note_rejection(
-                    provider.id(),
-                    &hook.request,
-                    &dedupe_key,
-                    outcome,
-                    &err.to_string(),
-                )
-                .await;
-                self.mark_legacy(
-                    provider.id(),
-                    &format!("rejected:{dedupe_key}"),
-                    legacy_path,
-                    None,
-                )
-                .await;
+                self.note_rejection(addressed, &hook.request, &digest, outcome, &err.to_string())
+                    .await;
+                self.mark_legacy(provider.id(), &rejected_key, legacy_path, None)
+                    .await;
                 return Ok(WebhookResponse::status(status));
             }
         };
+        let shop = Shop::new(provider.id(), till);
+        let record_key = shop.event_key(&digest);
         let parsed = match &parsed.signal {
             Some(OutcomeSignal::Precheck { account }) => {
-                match self
-                    .precheck(provider.id(), &parsed, account.as_deref())
-                    .await
-                {
+                match self.precheck(shop, &parsed, account.as_deref()).await {
                     Ok(verdict) => WebhookOutcome {
                         reply: provider.precheck_reply(verdict),
                         ..parsed
@@ -841,7 +845,8 @@ impl<'a> PaymentInbox<'a> {
             conn.webhooks()
                 .record(&NewInboundWebhook {
                     source: provider.id().to_string(),
-                    dedupe_key: dedupe_key.clone(),
+                    till,
+                    dedupe_key: record_key.clone(),
                     remote_ip: hook.request.remote_ip.map(|ip| ip.to_string()),
                     headers: stored_headers(&hook.request),
                     body: Some(prepared.body),
@@ -850,7 +855,6 @@ impl<'a> PaymentInbox<'a> {
                 })
                 .await?
         };
-        let record_key = dedupe_key;
         if record.duplicate && record.outcome.is_final() {
             self.mark_legacy(provider.id(), &record_key, legacy_path, None)
                 .await;
@@ -880,12 +884,12 @@ impl<'a> PaymentInbox<'a> {
         {
             tracing::warn!(error = %err, "старые записи вебхуков не удалены");
         }
-        let mut settled = Settled::from(self.apply_outcome(provider.id(), &parsed).await);
+        let mut settled = Settled::from(self.apply_outcome(shop, &parsed).await);
         let legacy_invoice = self
-            .settle_legacy(provider.id(), &parsed, &hook.request, &mut settled, None)
+            .settle_legacy(shop, &parsed, &hook.request, &mut settled, None)
             .await;
         if settled.payment_id.is_none() && settled.outcome != InboxOutcome::PaymentNotFound {
-            settled.payment_id = self.linked_payment(provider.id(), &parsed).await;
+            settled.payment_id = self.linked_payment(shop, &parsed).await;
         }
         let response = if settled.failed {
             WebhookResponse::status(503)
@@ -912,16 +916,19 @@ impl<'a> PaymentInbox<'a> {
 
     async fn settle_legacy(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         parsed: &WebhookOutcome,
         request: &WebhookRequest,
         settled: &mut Settled,
         admin: Option<AdminId>,
     ) -> Option<i64> {
-        if !matches!(
-            settled.outcome,
-            InboxOutcome::PaymentNotFound | InboxOutcome::Ignored
-        ) {
+        let provider = shop.provider;
+        if !shop.till.is_first()
+            || !matches!(
+                settled.outcome,
+                InboxOutcome::PaymentNotFound | InboxOutcome::Ignored
+            )
+        {
             return None;
         }
         let series = match &parsed.payment {
@@ -942,13 +949,13 @@ impl<'a> PaymentInbox<'a> {
                     payment: Some(PaymentRef::Payment(found.payment)),
                     ..parsed.clone()
                 };
-                *settled = Settled::from(self.apply_outcome(provider, &again).await);
+                *settled = Settled::from(self.apply_outcome(shop, &again).await);
                 settled.payment_id = settled.payment_id.or(Some(found.payment));
                 if matches!(
                     settled.outcome,
                     InboxOutcome::Accepted | InboxOutcome::Duplicate
                 ) {
-                    self.close_legacy_credit(provider, &parsed.event_key, admin)
+                    self.close_legacy_credit(shop, &parsed.event_key, admin)
                         .await;
                 }
                 Some(found.invoice)
@@ -985,7 +992,8 @@ impl<'a> PaymentInbox<'a> {
         }
     }
 
-    async fn close_legacy_credit(&self, provider: &str, event_key: &str, admin: Option<AdminId>) {
+    async fn close_legacy_credit(&self, shop: Shop<'_>, event_key: &str, admin: Option<AdminId>) {
+        let provider = shop.provider;
         let closed = match self.services.store().conn().await {
             Ok(mut conn) => conn
                 .payment_notices()
@@ -1005,10 +1013,11 @@ impl<'a> PaymentInbox<'a> {
         }
     }
 
-    async fn linked_payment(&self, provider: &str, outcome: &WebhookOutcome) -> Option<PaymentId> {
+    async fn linked_payment(&self, shop: Shop<'_>, outcome: &WebhookOutcome) -> Option<PaymentId> {
+        let provider = shop.provider;
         let reference = outcome.payment.as_ref()?;
         let mut conn = self.services.store().conn().await.ok()?;
-        match lookup(&mut conn, provider, reference).await {
+        match lookup(&mut conn, shop, reference).await {
             Ok(found) => found.map(|p| p.id),
             Err(err) => {
                 tracing::debug!(provider, error = %err, "платёж из уведомления не найден для журнала");
@@ -1048,12 +1057,13 @@ impl<'a> PaymentInbox<'a> {
 
     async fn note_rejection(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         request: &WebhookRequest,
         digest: &str,
         outcome: InboxOutcome,
         reason: &str,
     ) {
+        let provider = shop.provider;
         let ip = request.remote_ip.map(|ip| ip.to_string());
         let identity = format!("{provider}|{}", address_key(request.remote_ip));
         match self
@@ -1082,6 +1092,7 @@ impl<'a> PaymentInbox<'a> {
             ip = ip.as_deref(),
             outcome = outcome.as_str(),
             error = reason,
+            till = %shop.till,
             body_sha256 = digest,
             body_len = request.body.len(),
             "вебхук отклонён"
@@ -1089,7 +1100,8 @@ impl<'a> PaymentInbox<'a> {
         let error = clip(reason, STORED_TEXT_LIMIT);
         let record = NewInboundWebhook {
             source: provider.to_string(),
-            dedupe_key: format!("rejected:{digest}"),
+            till: shop.till,
+            dedupe_key: format!("rejected:{}", shop.event_key(digest)),
             remote_ip: ip,
             headers: stored_headers(request),
             body: None,
@@ -1134,18 +1146,24 @@ impl<'a> PaymentInbox<'a> {
         Ok(total)
     }
 
-    pub async fn apply_outcome(
+    pub async fn apply_outcome<'s>(
         &self,
-        provider: &str,
+        shop: impl Into<Shop<'s>>,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<AcceptResult> {
+        let shop = shop.into();
+        let owner = self.owner_till(shop, outcome).await?;
+        if owner != shop.till {
+            tracing::warn!(provider = shop.provider, till = %shop.till, owner = %owner, "уведомление подписано ключами другой кассы, платёж не изменён");
+            return Err(tills::other_till(owner, shop.till));
+        }
         if let Some(notice) = outcome.notice()
             && outcome.status != ProviderStatus::Held
         {
-            self.note_event(provider, outcome, notice).await?;
+            self.note_event(shop, outcome, notice).await?;
         }
         if let Some(event) = outcome.renewal_event() {
-            return self.accept_renewal_event(provider, event).await;
+            return self.accept_renewal_event(shop, event).await;
         }
         let Some(reference) = &outcome.payment else {
             return Ok(AcceptResult::Ignored {
@@ -1155,11 +1173,11 @@ impl<'a> PaymentInbox<'a> {
         if let PaymentRef::Buyer(buyer) = reference
             && outcome.status == ProviderStatus::Paid
         {
-            return self.accept_buyer(provider, buyer, outcome).await;
+            return self.accept_buyer(shop.provider, buyer, outcome).await;
         }
         if let PaymentRef::Renewal(renewal) = reference {
             if outcome.status == ProviderStatus::Paid {
-                return self.accept_renewal(provider, renewal, outcome).await;
+                return self.accept_renewal(shop, renewal, outcome).await;
             }
             return Ok(AcceptResult::Ignored {
                 reason: "продление ещё не оплачено".into(),
@@ -1171,7 +1189,7 @@ impl<'a> PaymentInbox<'a> {
                     .notice()
                     .is_some_and(|n| n.kind == NoticeKind::RefundReported) =>
             {
-                self.accept_failure(provider, reference, outcome, PaymentStatus::Canceled)
+                self.accept_failure(shop, reference, outcome, PaymentStatus::Canceled)
                     .await
             }
             ProviderStatus::Pending => {
@@ -1185,56 +1203,56 @@ impl<'a> PaymentInbox<'a> {
                     reason: "платёж ещё не завершён".into(),
                 })
             }
-            ProviderStatus::Paid => self.accept_paid(provider, reference, outcome, None).await,
+            ProviderStatus::Paid => self.accept_paid(shop, reference, outcome, None).await,
             ProviderStatus::Overpaid { received } => {
-                self.accept_paid(provider, reference, outcome, Some(received))
+                self.accept_paid(shop, reference, outcome, Some(received))
                     .await
             }
             ProviderStatus::Underpaid { received } => {
-                self.accept_underpaid(provider, reference, outcome, received)
+                self.accept_underpaid(shop, reference, outcome, received)
                     .await
             }
-            ProviderStatus::Held => self.accept_held(provider, reference, outcome).await,
+            ProviderStatus::Held => self.accept_held(shop, reference, outcome).await,
             ProviderStatus::Failed => {
-                self.accept_failure(provider, reference, outcome, PaymentStatus::Failed)
+                self.accept_failure(shop, reference, outcome, PaymentStatus::Failed)
                     .await
             }
             ProviderStatus::Canceled => {
-                self.accept_failure(provider, reference, outcome, PaymentStatus::Canceled)
+                self.accept_failure(shop, reference, outcome, PaymentStatus::Canceled)
                     .await
             }
             ProviderStatus::Refunded => {
-                let result = self
-                    .accept_refund(provider, reference, outcome, None)
-                    .await?;
+                let result = self.accept_refund(shop, reference, outcome, None).await?;
                 self.renewal_after_refund(&result).await;
                 Ok(result)
             }
             ProviderStatus::PartiallyRefunded { refunded } => {
                 let result = self
-                    .accept_refund(provider, reference, outcome, Some(refunded))
+                    .accept_refund(shop, reference, outcome, Some(refunded))
                     .await?;
                 self.renewal_after_refund(&result).await;
                 Ok(result)
             }
-            ProviderStatus::RefundDeclined => {
-                self.decline_refund(provider, reference, outcome).await
-            }
+            ProviderStatus::RefundDeclined => self.decline_refund(shop, reference, outcome).await,
         }
     }
 
     async fn precheck(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         outcome: &WebhookOutcome,
         account: Option<&str>,
     ) -> ServiceResult<PrecheckVerdict> {
+        let provider = shop.provider;
         let mut conn = self.services.store().conn().await?;
         let Some(reference) = &outcome.payment else {
             return Ok(PrecheckVerdict::UnknownInvoice);
         };
-        let Some(payment) = lookup(&mut conn, provider, reference).await? else {
+        let Some(payment) = lookup(&mut conn, shop, reference).await? else {
             drop(conn);
+            if !shop.till.is_first() {
+                return Ok(PrecheckVerdict::UnknownInvoice);
+            }
             return Ok(
                 match crate::legacy::invoices::precheck(self.services, provider, outcome).await? {
                     Some(true) => PrecheckVerdict::Accept,
@@ -1265,20 +1283,21 @@ impl<'a> PaymentInbox<'a> {
 
     async fn note_event(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         outcome: &WebhookOutcome,
         notice: &ProviderNotice,
     ) -> ServiceResult<()> {
+        let provider = shop.provider;
         let mut conn = self.services.store().conn().await?;
         let payment = match &outcome.payment {
-            Some(reference) => lookup(&mut conn, provider, reference).await?,
+            Some(reference) => lookup(&mut conn, shop, reference).await?,
             None => None,
         };
         let recorded = conn
             .payment_notices()
             .record(&NewPaymentNotice {
                 provider: provider.to_string(),
-                event_key: outcome.event_key.clone(),
+                event_key: shop.event_key(&outcome.event_key),
                 kind: notice.kind,
                 payment_id: payment.as_ref().map(|p| p.id),
                 client_id: payment.as_ref().map(|p| p.client_id),
@@ -1312,7 +1331,7 @@ impl<'a> PaymentInbox<'a> {
             conn.payment_notices()
                 .record(&NewPaymentNotice {
                     provider: provider.to_string(),
-                    event_key: format!("gift_chargeback:{}", outcome.event_key),
+                    event_key: shop.event_key(&format!("gift_chargeback:{}", outcome.event_key)),
                     kind: NoticeKind::RefundReported,
                     payment_id: Some(payment.id),
                     client_id: Some(payment.client_id),
@@ -1346,16 +1365,16 @@ impl<'a> PaymentInbox<'a> {
 
     async fn accept_held(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<AcceptResult> {
         let mut tx = self.services.store().begin().await?;
-        let payment = locate(&mut tx, provider, reference).await?;
+        let payment = locate(&mut tx, shop, reference).await?;
         if payment.status != PaymentStatus::Pending {
             drop(tx);
             if let Some(notice) = outcome.notice() {
-                self.note_event(provider, outcome, notice).await?;
+                self.note_event(shop, outcome, notice).await?;
             }
             return Ok(AcceptResult::Ignored {
                 reason: format!("платёж уже {}", payment.status.as_str()),
@@ -1447,13 +1466,14 @@ impl<'a> PaymentInbox<'a> {
 
     async fn accept_underpaid(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
         received: Amount,
     ) -> ServiceResult<AcceptResult> {
+        let provider = shop.provider;
         let mut tx = self.services.store().begin().await?;
-        let payment = locate(&mut tx, provider, reference).await?;
+        let payment = locate(&mut tx, shop, reference).await?;
         if payment.status.is_paid_like() {
             return Ok(AcceptResult::Ignored {
                 reason: format!("платёж уже {}", payment.status.as_str()),
@@ -1695,7 +1715,7 @@ impl<'a> PaymentInbox<'a> {
         else {
             return Ok(());
         };
-        if record.created_at > payment.created_at {
+        if record.till != payment.till || record.created_at > payment.created_at {
             return Ok(());
         }
         tx.saved_methods().revoke(record.id).await?;
@@ -1748,19 +1768,20 @@ impl<'a> PaymentInbox<'a> {
 
     async fn accept_paid(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
         received: Option<Amount>,
     ) -> ServiceResult<AcceptResult> {
+        let provider = shop.provider;
         let mut tx = self.services.store().begin().await?;
-        let payment = locate(&mut tx, provider, reference).await?;
+        let payment = locate(&mut tx, shop, reference).await?;
         let outcome = self
             .in_invoice_currency(&mut tx, provider, &payment, outcome)
             .await?;
         let outcome = outcome.as_ref();
         if let Some(txid) = repeat_txid(&payment, outcome.provider_txid.as_deref()) {
-            if !self.repeat_confirmed(provider, outcome).await? {
+            if !self.repeat_confirmed(shop, outcome).await? {
                 tracing::warn!(payment = %payment.id, provider, "платёжка не подтвердила повторную оплату");
                 return Err(ServiceError::rejected(
                     REPEAT_UNCONFIRMED,
@@ -1844,15 +1865,16 @@ impl<'a> PaymentInbox<'a> {
 
     async fn repeat_confirmed(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<bool> {
+        let provider = shop.provider;
         let registry = self.services.payments();
         let Some(found) = registry.get(provider) else {
             return Ok(true);
         };
         Ok(found
-            .confirm_repeat(&registry.config(provider), outcome)
+            .confirm_repeat(&registry.config(shop), outcome)
             .await?)
     }
 
@@ -1865,7 +1887,7 @@ impl<'a> PaymentInbox<'a> {
     ) -> ServiceResult<AcceptResult> {
         if let Some(existing) = tx
             .payments()
-            .by_provider_txid(original.provider.as_str(), txid)
+            .by_provider_txid(original.shop(), txid)
             .await?
         {
             if existing.order_id != original.order_id {
@@ -1890,6 +1912,7 @@ impl<'a> PaymentInbox<'a> {
                 order_id: original.order_id,
                 client_id: original.client_id,
                 provider: original.provider.clone(),
+                till: original.till,
                 method: Some(REPEAT_METHOD.into()),
                 amount,
                 expires_at: None,
@@ -2262,20 +2285,25 @@ impl<'a> PaymentInbox<'a> {
             &method.token,
         )?;
         tx.saved_methods()
-            .save(paid.client_id, provider, &sealed, method.title.as_deref())
+            .save(
+                paid.client_id,
+                paid.shop(),
+                &sealed,
+                method.title.as_deref(),
+            )
             .await?;
         Ok(())
     }
 
     async fn accept_failure(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
         target: PaymentStatus,
     ) -> ServiceResult<AcceptResult> {
         let mut tx = self.services.store().begin().await?;
-        let payment = locate(&mut tx, provider, reference).await?;
+        let payment = locate(&mut tx, shop, reference).await?;
         if outcome.method_revoked() {
             self.revoke_method(&mut tx, &payment).await?;
         }
@@ -2325,21 +2353,16 @@ impl<'a> PaymentInbox<'a> {
 
     async fn accept_refund(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
         partial: Option<Amount>,
     ) -> ServiceResult<AcceptResult> {
         let mut tx = self.services.store().begin().await?;
-        let payment = locate_refunded(
-            &mut tx,
-            provider,
-            reference,
-            outcome.provider_txid.as_deref(),
-        )
-        .await?;
+        let payment =
+            locate_refunded(&mut tx, shop, reference, outcome.provider_txid.as_deref()).await?;
         if !payment.status.is_paid_like() {
-            self.note_unpaid_refund(&mut tx, provider, &payment, outcome, partial)
+            self.note_unpaid_refund(&mut tx, shop, &payment, outcome, partial)
                 .await?;
             tx.commit().await?;
             return Ok(AcceptResult::Ignored {
@@ -2424,11 +2447,12 @@ impl<'a> PaymentInbox<'a> {
     async fn note_unpaid_refund(
         &self,
         tx: &mut Tx,
-        provider: &str,
+        shop: Shop<'_>,
         payment: &Payment,
         outcome: &WebhookOutcome,
         partial: Option<Amount>,
     ) -> ServiceResult<()> {
+        let provider = shop.provider;
         let reported = partial.or(outcome.amount).unwrap_or(payment.amount);
         let underpaid = format!("{}:payment:{}", Received::Underpaid.key(), payment.id);
         let credited = tx.ledger().credited_by_key(&underpaid).await?;
@@ -2448,7 +2472,7 @@ impl<'a> PaymentInbox<'a> {
             .payment_notices()
             .record(&NewPaymentNotice {
                 provider: provider.to_string(),
-                event_key: outcome.event_key.clone(),
+                event_key: shop.event_key(&outcome.event_key),
                 kind: NoticeKind::RefundReported,
                 payment_id: Some(payment.id),
                 client_id: Some(payment.client_id),
@@ -2584,18 +2608,13 @@ impl<'a> PaymentInbox<'a> {
 
     async fn decline_refund(
         &self,
-        provider: &str,
+        shop: Shop<'_>,
         reference: &PaymentRef,
         outcome: &WebhookOutcome,
     ) -> ServiceResult<AcceptResult> {
         let mut tx = self.services.store().begin().await?;
-        let payment = locate_refunded(
-            &mut tx,
-            provider,
-            reference,
-            outcome.provider_txid.as_deref(),
-        )
-        .await?;
+        let payment =
+            locate_refunded(&mut tx, shop, reference, outcome.provider_txid.as_deref()).await?;
         let requests = tx.payments().provider_refunds(payment.id).await?;
         let Some(request) = matching_request(&requests, &outcome.event_key, outcome.amount) else {
             return Ok(AcceptResult::Ignored {
@@ -3275,7 +3294,7 @@ impl<'a> PaymentInbox<'a> {
                     }
                     _ => None,
                 };
-                let mut config = self.services.payments().config(provider.id());
+                let mut config = self.services.payments().config(payment.shop());
                 if provider.kind() == ProviderKind::Stars
                     && let Some(token) = self.services.multi_bots().stars_token(payment.id).await?
                 {
@@ -3488,7 +3507,7 @@ impl<'a> PaymentInbox<'a> {
             payment_id: payment.id,
             status: payment.status,
             provider: payment.provider.as_str().to_string(),
-            provider_title: title,
+            provider_title: payment.till.named(&title),
             amount: payment.amount,
             refunded: Amount::new(already, payment.amount.currency),
             waiting: Amount::new(waiting, payment.amount.currency),
@@ -3600,7 +3619,7 @@ impl<'a> PaymentInbox<'a> {
         else {
             return Ok(PollResult::Pending);
         };
-        let config = self.services.payments().config(provider.id());
+        let config = self.services.payments().config(payment.shop());
         let outcome = match provider
             .fetch_status(&config, &payment.public_id.to_string())
             .await
@@ -3625,13 +3644,13 @@ impl<'a> PaymentInbox<'a> {
         ) {
             return Ok(PollResult::Pending);
         }
-        self.settle_polled(provider.as_ref(), payment.id, &txid, outcome)
+        self.settle_polled(payment.shop(), payment.id, &txid, outcome)
             .await
     }
 
     async fn settle_polled(
         &self,
-        provider: &dyn PaymentProvider,
+        shop: Shop<'_>,
         payment_id: PaymentId,
         txid: &str,
         outcome: WebhookOutcome,
@@ -3641,7 +3660,7 @@ impl<'a> PaymentInbox<'a> {
             provider_txid: Some(txid.to_string()),
             ..outcome
         };
-        self.apply_outcome(provider.id(), &outcome).await?;
+        self.apply_outcome(shop, &outcome).await?;
         Ok(PollResult::Settled)
     }
 
@@ -3769,7 +3788,7 @@ impl<'a> PaymentInbox<'a> {
         else {
             return Ok(PollResult::Unsupported);
         };
-        let config = self.services.payments().config(provider.id());
+        let config = self.services.payments().config(payment.shop());
         let external = if provider.status_by_order() {
             payment.public_id.to_string()
         } else {
@@ -3799,7 +3818,7 @@ impl<'a> PaymentInbox<'a> {
             self.track_pending(payment.id, provider_txid).await?;
             return Ok(PollResult::Pending);
         }
-        self.settle_polled(provider.as_ref(), payment.id, provider_txid, outcome)
+        self.settle_polled(payment.shop(), payment.id, provider_txid, outcome)
             .await
     }
 
@@ -3840,7 +3859,7 @@ impl<'a> PaymentInbox<'a> {
         let Some(provider) = self.services.payments().get(payment.provider.as_str()) else {
             return Ok(RefundPoll::Unsupported);
         };
-        let config = self.services.payments().config(provider.id());
+        let config = self.services.payments().config(payment.shop());
         let outcome = match provider.fetch_refund(&config, refund_id).await {
             Ok(Some(outcome)) => outcome,
             Ok(None)
@@ -3858,7 +3877,7 @@ impl<'a> PaymentInbox<'a> {
                     provider_txid: payment.provider_txid.clone(),
                     ..outcome
                 };
-                self.apply_outcome(provider.id(), &outcome).await?;
+                self.apply_outcome(payment.shop(), &outcome).await?;
                 Ok(RefundPoll::Settled)
             }
             _ => Ok(RefundPoll::Waiting),

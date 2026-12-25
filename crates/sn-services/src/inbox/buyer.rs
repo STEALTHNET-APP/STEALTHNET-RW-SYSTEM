@@ -169,7 +169,12 @@ impl PaymentInbox<'_> {
             && payment.amount == Amount::from(amount)
         {
             return self
-                .accept_paid(provider, &PaymentRef::Payment(payment.id), outcome, None)
+                .accept_paid(
+                    Shop::first(provider),
+                    &PaymentRef::Payment(payment.id),
+                    outcome,
+                    None,
+                )
                 .await;
         }
         let terms = if latest
@@ -330,6 +335,7 @@ impl PaymentInbox<'_> {
                 order_id: created.id,
                 client_id,
                 provider: ProviderId::from(provider),
+                till: Till::FIRST,
                 method: None,
                 amount: amount.into(),
                 expires_at: None,
@@ -368,6 +374,7 @@ impl PaymentInbox<'_> {
                 order_id: order.id,
                 client_id: order.client_id,
                 provider: ProviderId::from(providers::BALANCE),
+                till: Till::FIRST,
                 method: None,
                 amount: total.into(),
                 expires_at: None,

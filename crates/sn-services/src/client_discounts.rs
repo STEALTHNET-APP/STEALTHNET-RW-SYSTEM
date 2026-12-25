@@ -9,6 +9,7 @@ use sn_domain::client_discount::ClientDiscountDraft;
 use sn_domain::ids::{AdminId, ClientId, TariffId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::tariff::Tariff;
+use sn_domain::till::Shop;
 use sn_modules::client_discount::TEMPLATE;
 use sn_store::{
     ClientDiscountItem, ClientDiscountRecord, Db, DiscountSource, LockSpace, NewClientDiscount,
@@ -187,8 +188,11 @@ impl<'a> ClientDiscounts<'a> {
             .providers()
             .iter()
             .filter(|provider| {
-                registry.is_available(provider.id(), currency)
-                    && provider.renewals_enabled(&registry.config(provider.id()))
+                registry.open_tills(provider.id()).into_iter().any(|till| {
+                    let shop = Shop::new(provider.id(), till);
+                    registry.is_available(shop, currency)
+                        && provider.renewals_enabled(&registry.config(shop))
+                })
             })
             .map(|provider| provider.title().to_string())
             .collect()

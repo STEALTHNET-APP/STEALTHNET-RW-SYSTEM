@@ -284,6 +284,7 @@ mod tests {
                         label: Default::default(),
                         topup_bonus: Default::default(),
                         fees: Default::default(),
+                        second: None,
                     },
                 )
             })

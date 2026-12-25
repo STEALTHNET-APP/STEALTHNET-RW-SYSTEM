@@ -365,6 +365,7 @@ async fn wata_повтор_оплаченного_уведомления_ище�
             .webhooks()
             .record(&NewInboundWebhook {
                 source: providers::WATA.into(),
+                till: Default::default(),
                 dedupe_key: format!("{TX}:paid"),
                 remote_ip: Some("198.51.100.7".into()),
                 headers: json!({ "content-type": "application/json" }),

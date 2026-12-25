@@ -119,6 +119,7 @@ async fn failed_row(kit: &Kit, key: &str, outcome: &WebhookOutcome) -> i64 {
         .webhooks()
         .record(&NewInboundWebhook {
             source: KASSA.into(),
+            till: Default::default(),
             dedupe_key: key.into(),
             remote_ip: Some("203.0.113.9".into()),
             headers: serde_json::json!({ "content-type": "application/json" }),
@@ -272,6 +273,7 @@ async fn журнал_фильтруется_по_платёжке_итогу_п
     let filled = fill(&kit).await;
     let crypto = InboundWebhook {
         provider: providers::CRYPTOPAY.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![("crypto-pay-api-signature".into(), "00".into())],
             body: Bytes::from_static(b"{\"update_type\":\"invoice_paid\"}"),
@@ -569,6 +571,7 @@ async fn повторная_обработка_упавшего_уведомле
             .webhooks()
             .record(&NewInboundWebhook {
                 source: KASSA.into(),
+                till: Default::default(),
                 dedupe_key: "retry-3".into(),
                 remote_ip: None,
                 headers: serde_json::json!({}),
@@ -608,6 +611,7 @@ async fn повторная_обработка_упавшего_уведомле
             .record_rejected(
                 &NewInboundWebhook {
                     source: KASSA.into(),
+                    till: Default::default(),
                     dedupe_key: "rejected:retry-4".into(),
                     remote_ip: None,
                     headers: serde_json::json!({}),
@@ -721,6 +725,7 @@ fn технические_ошибки_базы_пишутся_понятно() 
     let row = |error: &str| JournalRow {
         id: 1,
         source: KASSA.into(),
+        till: Default::default(),
         outcome: InboxOutcome::Error,
         payment_id: None,
         client_id: None,
@@ -770,6 +775,7 @@ async fn поиск_не_заглядывает_в_тела_сохранённы
     let mut conn = kit.services.store().conn().await.unwrap();
     let row = |key: &'static str, body: &'static [u8]| NewInboundWebhook {
         source: KASSA.into(),
+        till: Default::default(),
         dedupe_key: key.into(),
         remote_ip: Some("203.0.113.9".into()),
         headers: serde_json::json!({}),
@@ -931,6 +937,7 @@ async fn later_row(kit: &Kit, key: &str, outcome: &WebhookOutcome, payment: &Pay
         .webhooks()
         .record(&NewInboundWebhook {
             source: KASSA.into(),
+            till: Default::default(),
             dedupe_key: key.into(),
             remote_ip: Some("203.0.113.9".into()),
             headers: serde_json::json!({}),

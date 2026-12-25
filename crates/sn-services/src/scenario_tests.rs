@@ -2193,6 +2193,7 @@ async fn pending_payment(
             order_id: order.id,
             client_id,
             provider: ProviderId::from(provider),
+            till: Default::default(),
             method: None,
             amount,
             expires_at: None,

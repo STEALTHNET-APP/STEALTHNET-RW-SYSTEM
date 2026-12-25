@@ -222,7 +222,7 @@ function Payments() {
                 <span className="mo-text">
                   <span className="mo-name">{name}</span>
                   <span className="muted">
-                    {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method))}
+                    {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method, p.till))}
                   </span>
                   {promoLine(p.order, p.amount) ? <span className="muted">{promoLine(p.order, p.amount)}</span> : null}
                 </span>
@@ -275,7 +275,7 @@ function Payments() {
       {confirm ? (
         <ConfirmDialog
           title="Отметить платёж оплаченным?"
-          text={`${personName(confirm.client, confirm.client_id)}, ${amountText(confirm.amount)}, ${lowerFirst(methodText(confirm.provider, confirm.method))}. Заказ выполнится так же, как после обычной оплаты: клиент получит подписку и сообщение. Отмечайте, только если деньги действительно пришли.`}
+          text={`${personName(confirm.client, confirm.client_id)}, ${amountText(confirm.amount)}, ${lowerFirst(methodText(confirm.provider, confirm.method, confirm.till))}. Заказ выполнится так же, как после обычной оплаты: клиент получит подписку и сообщение. Отмечайте, только если деньги действительно пришли.`}
           confirm="Отметить оплаченным"
           run={async () => {
             await api(`/api/admin/payments/${confirm.id}/mark-paid`, {
@@ -292,7 +292,7 @@ function Payments() {
       {cancel ? (
         <ConfirmDialog
           title="Отменить неоплаченный счёт?"
-          text={`${personName(cancel.client, cancel.client_id)}, ${amountText(cancel.amount)}, ${lowerFirst(methodText(cancel.provider, cancel.method))}. Счёт уйдёт в «Истекли и отменены», а заказ закроется, если других счетов по нему нет. Если клиент всё же оплатит этот счёт, оплата засчитается как обычно.`}
+          text={`${personName(cancel.client, cancel.client_id)}, ${amountText(cancel.amount)}, ${lowerFirst(methodText(cancel.provider, cancel.method, cancel.till))}. Счёт уйдёт в «Истекли и отменены», а заказ закроется, если других счетов по нему нет. Если клиент всё же оплатит этот счёт, оплата засчитается как обычно.`}
           confirm="Отменить счёт"
           dismiss="Не отменять"
           run={async () => {

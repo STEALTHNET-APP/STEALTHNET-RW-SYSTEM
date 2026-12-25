@@ -2210,7 +2210,7 @@ pub(crate) async fn receipt_gate(
     let services = turn.services().clone();
     let step = services
         .checkout()
-        .receipt_step(client.id, provider, method)
+        .receipt_step(client.id, provider, method, Channel::Bot)
         .await?;
     if step == ReceiptStep::Ready || (step == ReceiptStep::Choice && turn.no_receipt) {
         return Ok(phone_gate(turn, provider, method, back));

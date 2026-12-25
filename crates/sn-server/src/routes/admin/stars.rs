@@ -282,6 +282,7 @@ mod tests {
                     order_id: order.id,
                     client_id,
                     provider: ProviderId::from(providers::STARS),
+                    till: Default::default(),
                     method: None,
                     amount: Amount::new(350, PayCurrency::Xtr),
                     expires_at: None,

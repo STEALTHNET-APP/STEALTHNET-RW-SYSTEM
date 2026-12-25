@@ -111,7 +111,7 @@ pub(crate) fn method_title(
             .unwrap_or_else(|| {
                 sn_payments::english::shown(
                     found
-                        .client_label(currency, &registry.config(provider))
+                        .client_label(currency, &registry.config(payment.shop()))
                         .title,
                 )
             }),

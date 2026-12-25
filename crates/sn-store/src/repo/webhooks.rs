@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::money::{Amount, PayCurrency};
 use sn_domain::payment::PaymentStatus;
+use sn_domain::till::{Shop, Till};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ const TRAIL: &str = "(CASE WHEN jsonb_array_length(webhook_inbox.trail) >= 30 \
 const COLUMNS: &str = "w.id, w.source, w.outcome, w.payment_id, p.client_id, w.error, w.remote_ip, \
      w.received_at, w.processed_at, w.claimed_at, w.deliveries, w.parsed, w.event, w.body IS NOT NULL AS has_body, \
      p.public_id AS payment_public_id, p.amount_minor, p.currency, p.status AS payment_status, \
-     o.public_id AS order_public_id, w.legacy_path, w.legacy_invoice_id";
+     o.public_id AS order_public_id, w.legacy_path, w.legacy_invoice_id, w.till";
 const BODY_SEARCH_MIN: usize = 6;
 const MASKED_SINCE: &str = "COALESCE((SELECT m.installed_on FROM _sqlx_migrations m WHERE m.version = 290 AND m.success), '-infinity'::timestamptz)";
 const PROVIDERS: &str = "WITH RECURSIVE k (v) AS (SELECT min(provider) FROM payments \
@@ -109,6 +110,7 @@ impl InboxOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewInboundWebhook {
     pub source: String,
+    pub till: Till,
     pub dedupe_key: String,
     pub remote_ip: Option<String>,
     pub headers: serde_json::Value,
@@ -151,6 +153,7 @@ struct InboxEntryRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetryClaim {
     pub source: String,
+    pub till: Till,
     pub dedupe_key: String,
     pub parsed: serde_json::Value,
     pub body: Option<Vec<u8>>,
@@ -192,6 +195,7 @@ pub struct JournalRow {
     pub payment: Option<JournalPayment>,
     pub legacy_path: bool,
     pub legacy_invoice: bool,
+    pub till: Till,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +256,7 @@ struct JournalRowData {
     order_public_id: Option<Uuid>,
     legacy_path: bool,
     legacy_invoice_id: Option<i64>,
+    till: i32,
 }
 
 impl JournalRowData {
@@ -288,6 +293,7 @@ impl JournalRowData {
             payment,
             legacy_path: self.legacy_path,
             legacy_invoice: self.legacy_invoice_id.is_some(),
+            till: super::payments::till(self.till)?,
         })
     }
 }
@@ -312,8 +318,8 @@ impl<'c> WebhooksRepo<'c> {
 
     pub async fn record(&mut self, hook: &NewInboundWebhook) -> StoreResult<InboxRecord> {
         let (id, outcome, deliveries): (i64, String, i32) = sqlx::query_as(&format!(
-            "INSERT INTO webhook_inbox (source, dedupe_key, remote_ip, headers, body, parsed, event) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+            "INSERT INTO webhook_inbox (source, dedupe_key, remote_ip, headers, body, parsed, event, till) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (source, dedupe_key) DO UPDATE SET deliveries = webhook_inbox.deliveries + 1, \
              event = COALESCE(webhook_inbox.event, EXCLUDED.event), \
              parsed = CASE WHEN webhook_inbox.outcome IN ({FINAL}) OR EXCLUDED.parsed IS NULL \
@@ -328,6 +334,7 @@ impl<'c> WebhooksRepo<'c> {
         .bind(&hook.body)
         .bind(&hook.parsed)
         .bind(&hook.event)
+        .bind(hook.till.number())
         .fetch_one(&mut *self.conn)
         .await?;
         Ok(InboxRecord {
@@ -398,8 +405,8 @@ impl<'c> WebhooksRepo<'c> {
             )));
         }
         let inserted: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO webhook_inbox (source, dedupe_key, remote_ip, headers, body, outcome, error, processed_at, event, trail) \
-             VALUES ($1, $2, $3, $4, NULL, $5, $6, now(), $7, jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(\
+            "INSERT INTO webhook_inbox (source, dedupe_key, remote_ip, headers, body, outcome, error, processed_at, event, till, trail) \
+             VALUES ($1, $2, $3, $4, NULL, $5, $6, now(), $7, $8, jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(\
              'at', now(), 'step', 'processed', 'outcome', $5::text, 'note', $6::text)))) \
              ON CONFLICT (source, dedupe_key) DO NOTHING RETURNING id",
         )
@@ -410,24 +417,27 @@ impl<'c> WebhooksRepo<'c> {
         .bind(outcome.as_str())
         .bind(error)
         .bind(&hook.event)
+        .bind(hook.till.number())
         .fetch_optional(&mut *self.conn)
         .await?;
         Ok(inserted.is_some())
     }
 
-    pub async fn trace(
+    pub async fn trace<'s>(
         &mut self,
-        source: &str,
+        shop: impl Into<Shop<'s>>,
         since: DateTime<Utc>,
     ) -> StoreResult<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+        let shop = shop.into();
         Ok(sqlx::query_as(
             "SELECT \
                  max(received_at) FILTER (WHERE outcome IN ('accepted', 'duplicate', 'ignored', 'payment_not_found', 'amount_mismatch', 'rejected_business')), \
                  max(received_at) FILTER (WHERE outcome = 'rejected_signature') \
-             FROM webhook_inbox WHERE source = $1 AND received_at >= $2",
+             FROM webhook_inbox WHERE source = $1 AND received_at >= $2 AND till = $3",
         )
-        .bind(source)
+        .bind(shop.provider)
         .bind(since)
+        .bind(shop.till.number())
         .fetch_one(&mut *self.conn)
         .await?)
     }
@@ -439,14 +449,20 @@ impl<'c> WebhooksRepo<'c> {
         stale_before: DateTime<Utc>,
         ignored: &str,
     ) -> StoreResult<Option<RetryClaim>> {
-        type Claimed = (String, String, Option<serde_json::Value>, Option<Vec<u8>>);
+        type Claimed = (
+            String,
+            i32,
+            String,
+            Option<serde_json::Value>,
+            Option<Vec<u8>>,
+        );
         let row: Option<Claimed> = sqlx::query_as(&format!(
             "UPDATE webhook_inbox SET outcome = 'received', claimed_at = now(), \
              trail = {TRAIL} || jsonb_build_array(jsonb_build_object('at', now(), 'step', 'retry', 'admin_id', $2::bigint)) \
              WHERE id = $1 AND parsed IS NOT NULL AND (outcome = 'error' OR \
              (outcome = 'ignored' AND error = $4) OR \
              (outcome = 'received' AND COALESCE(claimed_at, received_at) < $3)) \
-             RETURNING source, dedupe_key, parsed, body"
+             RETURNING source, till, dedupe_key, parsed, body"
         ))
         .bind(id)
         .bind(admin.0)
@@ -454,13 +470,15 @@ impl<'c> WebhooksRepo<'c> {
         .bind(ignored)
         .fetch_optional(&mut *self.conn)
         .await?;
-        Ok(row.and_then(|(source, dedupe_key, parsed, body)| {
-            parsed.map(|parsed| RetryClaim {
-                source,
-                dedupe_key,
-                parsed,
-                body,
-            })
+        let Some((source, till, dedupe_key, Some(parsed), body)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(RetryClaim {
+            source,
+            till: super::payments::till(till)?,
+            dedupe_key,
+            parsed,
+            body,
         }))
     }
 
@@ -678,6 +696,7 @@ mod tests {
     fn hook(key: &str, body: Option<&[u8]>) -> NewInboundWebhook {
         NewInboundWebhook {
             source: "cryptopay".into(),
+            till: Default::default(),
             dedupe_key: key.into(),
             remote_ip: Some("203.0.113.7".into()),
             headers: serde_json::json!({}),

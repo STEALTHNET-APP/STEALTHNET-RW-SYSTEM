@@ -72,6 +72,7 @@ async fn paid(h: &Http, method: Option<&str>, amount: i64) {
             order_id: order.id,
             client_id: client.id,
             provider: ProviderId::from(providers::YOOKASSA),
+            till: Default::default(),
             method: None,
             amount: Amount::new(amount, PayCurrency::Rub),
             expires_at: None,

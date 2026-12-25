@@ -30,6 +30,7 @@ use sn_domain::tariff::{
     Category, PeriodOffer, Tariff, TariffPeriod, TariffSnapshot, period_offers,
 };
 use sn_domain::tariff_texts::Place;
+use sn_domain::till::{Shop, Till};
 use sn_modules::catalog::{antibot, promo};
 use sn_modules::{
     ItemHook, ModuleContext, ModuleRegistry, QuoteHook, QuoteOrigin, client_discount,
@@ -731,21 +732,21 @@ async fn cancel_replaced(
     Ok(dropped)
 }
 
-type InvoiceRow = (String, Option<String>, Option<serde_json::Value>);
+type InvoiceRow = (String, i32, Option<String>, Option<serde_json::Value>);
 
 pub(crate) async fn cancel_at_providers(services: &Services, payments: &[PaymentId]) {
     for &payment_id in payments {
         let found: ServiceResult<Option<InvoiceRow>> = async {
             let mut conn = services.store().conn().await?;
             Ok(sqlx::query_as(
-                "SELECT provider, provider_txid, provider_payload FROM payments WHERE id = $1",
+                "SELECT provider, till, provider_txid, provider_payload FROM payments WHERE id = $1",
             )
             .bind(payment_id.0)
             .fetch_optional(conn.conn())
             .await?)
         }
         .await;
-        let (provider_id, txid, payload) = match found {
+        let (provider_id, till, txid, payload) = match found {
             Ok(Some(found)) => found,
             Ok(None) => continue,
             Err(err) => {
@@ -757,7 +758,10 @@ pub(crate) async fn cancel_at_providers(services: &Services, payments: &[Payment
             continue;
         };
         let payload = payload.unwrap_or(serde_json::Value::Null);
-        let config = services.payments().config(provider.id());
+        let Some(till) = Till::new(till) else {
+            continue;
+        };
+        let config = services.payments().config(Shop::new(provider.id(), till));
         let canceled = tokio::time::timeout(
             PROVIDER_CANCEL_TIMEOUT,
             provider.cancel_invoice(
@@ -854,6 +858,7 @@ async fn record_paid(
             order_id: created.id,
             client_id: created.client_id,
             provider: ProviderId::from(provider),
+            till: Till::FIRST,
             method: method.map(str::to_string),
             amount,
             expires_at: None,
@@ -1438,6 +1443,7 @@ impl<'a> Checkout<'a> {
                     currency,
                     extra_devices: cart.extra_devices,
                     current: current.as_ref(),
+                    channel,
                 },
             )
             .await?;
@@ -1488,8 +1494,12 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         provider: &str,
         method: Option<&str>,
+        channel: Channel,
     ) -> ServiceResult<bool> {
-        Ok(self.receipt_step(client_id, provider, method).await? != ReceiptStep::Ready)
+        Ok(self
+            .receipt_step(client_id, provider, method, channel)
+            .await?
+            != ReceiptStep::Ready)
     }
 
     pub async fn receipt_step(
@@ -1497,12 +1507,13 @@ impl<'a> Checkout<'a> {
         client_id: ClientId,
         provider: &str,
         method: Option<&str>,
+        channel: Channel,
     ) -> ServiceResult<ReceiptStep> {
         let registry = self.services.payments();
         let Some(found) = registry.get(provider) else {
             return Ok(ReceiptStep::Ready);
         };
-        let config = registry.config(found.id());
+        let config = registry.config(registry.shop_for(found.id(), channel.client()));
         if !found.needs_email(&config, method)
             || self.billing_email(client_id).await?.shown().is_some()
         {
@@ -2416,6 +2427,10 @@ impl<'a> Checkout<'a> {
             .as_deref()
             .map(|u| u.trim().trim_end_matches('/').to_string())
             .filter(|u| !u.is_empty());
+        let shop = self
+            .services
+            .payments()
+            .shop_for(provider.id(), channel.client());
         let external = provider.kind() == ProviderKind::External;
         if external && public_url.is_none() && !provider.polls_status() {
             return Err(ServiceError::rejected(
@@ -2452,6 +2467,7 @@ impl<'a> Checkout<'a> {
                 order_id: created.id,
                 client_id: created.client_id,
                 provider: ProviderId::from(provider.id()),
+                till: shop.till,
                 method: None,
                 amount,
                 expires_at: Some(now + ttl),
@@ -2494,7 +2510,7 @@ impl<'a> Checkout<'a> {
         let mut client_ref = client_ref(&mut tx, client).await?;
         if self.no_receipt
             && client_ref.email.is_none()
-            && provider.receipt_optional(&self.services.payments().config(provider.id()))
+            && provider.receipt_optional(&self.services.payments().config(shop))
         {
             client_ref.email = Some(sn_payments::stand_in::email(payment.public_id));
         }
@@ -2537,14 +2553,14 @@ impl<'a> Checkout<'a> {
                 .filter(|u| trusted_return_url(u, public_url.as_deref())),
             webhook_url: public_url
                 .as_deref()
-                .map(|base| format!("{base}/api/webhooks/pay/{}", provider.id()))
+                .map(|base| format!("{base}{}", shop.hook_path()))
                 .unwrap_or_default(),
             expires_in: ttl,
             save_payment_method,
             method,
             payer_phone,
         };
-        let mut config = self.services.payments().config(provider.id());
+        let mut config = self.services.payments().config(shop);
         let stars_bot = match (
             provider.kind(),
             self.services.extra_bot_id(),
@@ -2581,7 +2597,7 @@ impl<'a> Checkout<'a> {
                 let mut conn = self.services.store().conn().await?;
                 crate::renewals::note_invoice(
                     &mut conn,
-                    provider.id(),
+                    shop,
                     payment.id,
                     &created,
                     &invoice,

@@ -125,6 +125,7 @@ mod payment_journal;
 mod photos;
 mod promo_days;
 mod provider_check;
+mod provider_tills;
 mod proxy;
 mod referral_balance;
 mod referral_from_main;
@@ -459,6 +460,7 @@ impl Http {
                 order_id: order.id,
                 client_id,
                 provider: ProviderId::from(providers::CRYPTOPAY),
+                till: Default::default(),
                 method: None,
                 amount: q.total.into(),
                 expires_at: None,

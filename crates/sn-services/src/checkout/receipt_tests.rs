@@ -41,7 +41,7 @@ async fn pay(kit: &Kit, client_id: ClientId, tariff: &Tariff, declined: bool) ->
 async fn step(kit: &Kit, client_id: ClientId) -> ReceiptStep {
     kit.services
         .checkout()
-        .receipt_step(client_id, TEST_PAY, None)
+        .receipt_step(client_id, TEST_PAY, None, Channel::Cabinet)
         .await
         .unwrap()
 }
@@ -83,7 +83,7 @@ async fn без_настройки_почту_спрашивают_как_ран
     assert!(
         kit.services
             .checkout()
-            .email_needed(client_id, TEST_PAY, None)
+            .email_needed(client_id, TEST_PAY, None, Channel::Cabinet)
             .await
             .unwrap()
     );
@@ -106,7 +106,7 @@ async fn отказ_от_чека_даёт_новый_служебный_адр�
     assert!(
         kit.services
             .checkout()
-            .email_needed(client_id, TEST_PAY, None)
+            .email_needed(client_id, TEST_PAY, None, Channel::Cabinet)
             .await
             .unwrap()
     );

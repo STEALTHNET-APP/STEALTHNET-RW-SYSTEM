@@ -10,6 +10,7 @@ use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::money::{Amount, Currency};
 use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{NoticeKind, Payment, PaymentStatus};
+use sn_domain::till::Shop;
 use sn_payments::{
     OutcomeSignal, PaymentError, PaymentRef, ProviderKind, ProviderStatus, WebhookOutcome,
     WebhookRequest,
@@ -544,7 +545,10 @@ impl PaymentInbox<'_> {
         };
         JournalItem {
             id: row.id,
-            provider_title: self.provider_title(&row.source),
+            provider_title: self
+                .services
+                .payments()
+                .shop_title(Shop::new(&row.source, row.till)),
             provider: row.source,
             received_at: row.received_at,
             processed_at: row.processed_at,
@@ -683,16 +687,17 @@ impl PaymentInbox<'_> {
     }
 
     async fn retry_guard(&self, row: &JournalRow, outcome: &WebhookOutcome) -> ServiceResult<()> {
+        let shop = Shop::new(&row.source, row.till);
         let mut conn = self.services.store().conn().await?;
         if let Some(closed) = conn
             .payment_notices()
-            .closed_credit(&row.source, &outcome.event_key)
+            .closed_credit(&row.source, &shop.event_key(&outcome.event_key))
             .await?
         {
             return Err(notice_closed(&closed));
         }
         let payment = match &outcome.payment {
-            Some(reference) => super::lookup(&mut conn, &row.source, reference).await?,
+            Some(reference) => super::lookup(&mut conn, shop, reference).await?,
             None => None,
         };
         if let Some(payment) = &payment {
@@ -726,25 +731,25 @@ impl PaymentInbox<'_> {
             }
         }
         drop(conn);
-        self.recheck(&row.source, outcome, payment.as_ref()).await
+        self.recheck(shop, outcome, payment.as_ref()).await
     }
 
     async fn recheck(
         &self,
-        source: &str,
+        shop: Shop<'_>,
         outcome: &WebhookOutcome,
         payment: Option<&Payment>,
     ) -> ServiceResult<()> {
         let Some(provider) = self
             .services
             .payments()
-            .get(source)
+            .get(shop.provider)
             .filter(|p| p.kind() == ProviderKind::External)
         else {
             return Ok(());
         };
         if let Some(PaymentRef::Renewal(renewal)) = &outcome.payment {
-            let config = self.services.payments().config(provider.id());
+            let config = self.services.payments().config(shop);
             let confirmed = tokio::time::timeout(
                 RETRY_CHECK_TIMEOUT,
                 provider.confirm_renewal(&config, &renewal.series, &renewal.txid),
@@ -802,7 +807,7 @@ impl PaymentInbox<'_> {
         let Some(external) = external else {
             return Ok(());
         };
-        let config = self.services.payments().config(provider.id());
+        let config = self.services.payments().config(shop);
         let fresh = match tokio::time::timeout(
             RETRY_CHECK_TIMEOUT,
             provider.fetch_status(&config, &external),
@@ -909,6 +914,7 @@ impl PaymentInbox<'_> {
             let entry = self.retry_entry(id).await?;
             return Err(unavailable(&entry.row, now));
         };
+        let shop = Shop::new(&claim.source, claim.till);
         let mut legacy_invoice = None;
         let settled = match serde_json::from_value::<WebhookOutcome>(claim.parsed) {
             Ok(mut outcome) => {
@@ -919,7 +925,7 @@ impl PaymentInbox<'_> {
                 {
                     outcome.saved_method = None;
                 }
-                let result = self.apply_outcome(&claim.source, &outcome).await;
+                let result = self.apply_outcome(shop, &outcome).await;
                 let mut settled = super::Settled::from(result);
                 let request = WebhookRequest {
                     headers: Vec::new(),
@@ -929,10 +935,10 @@ impl PaymentInbox<'_> {
                     query: None,
                 };
                 legacy_invoice = self
-                    .settle_legacy(&claim.source, &outcome, &request, &mut settled, Some(admin))
+                    .settle_legacy(shop, &outcome, &request, &mut settled, Some(admin))
                     .await;
                 if settled.payment_id.is_none() {
-                    settled.payment_id = self.linked_payment(&claim.source, &outcome).await;
+                    settled.payment_id = self.linked_payment(shop, &outcome).await;
                 }
                 settled
             }

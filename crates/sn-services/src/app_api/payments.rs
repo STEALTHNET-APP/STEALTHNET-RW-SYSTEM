@@ -509,7 +509,12 @@ impl AppApi<'_> {
         for (method, from) in listed {
             let needs_email = method.needs_email
                 && checkout
-                    .email_needed(viewer.client_id, method.provider, method.method.as_deref())
+                    .email_needed(
+                        viewer.client_id,
+                        method.provider,
+                        method.method.as_deref(),
+                        Channel::Cabinet,
+                    )
                     .await?;
             if needs_email && viewer.key.is_some() {
                 continue;
@@ -709,7 +714,7 @@ impl AppApi<'_> {
         let needed = self
             .services
             .checkout()
-            .email_needed(viewer.client_id, provider, method)
+            .email_needed(viewer.client_id, provider, method, Channel::Cabinet)
             .await?;
         if !needed {
             return Ok(());

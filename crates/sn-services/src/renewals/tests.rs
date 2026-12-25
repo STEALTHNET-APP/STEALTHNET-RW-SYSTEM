@@ -133,6 +133,7 @@ async fn with_email(kit: &Kit, telegram: i64) -> ClientId {
 fn hook(body: Value) -> InboundWebhook {
     InboundWebhook {
         provider: providers::LAVA.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![("X-Api-Key".into(), WEBHOOK_KEY.into())],
             body: Bytes::from(serde_json::to_vec(&body).unwrap()),

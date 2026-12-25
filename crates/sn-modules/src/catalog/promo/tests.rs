@@ -1398,6 +1398,7 @@ async fn invoice(
             order_id: created.id,
             client_id: buyer,
             provider: sn_domain::payment::ProviderId::from("cryptopay"),
+            till: Default::default(),
             method: None,
             amount: Amount::from(q.total),
             expires_at,

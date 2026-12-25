@@ -11,6 +11,7 @@ use sn_domain::payment::{
     AUTORENEW_METHOD, NewPayment, Payment, PaymentStatus, ProviderId, RefundSubscriptionAction,
 };
 use sn_domain::pricing::BonusTerms;
+use sn_domain::till::{Shop, Till};
 use sqlx::PgConnection;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -329,6 +330,7 @@ struct PaymentRow {
     order_id: i64,
     client_id: i64,
     provider: String,
+    till: i32,
     method: Option<String>,
     amount_minor: i64,
     currency: String,
@@ -341,7 +343,7 @@ struct PaymentRow {
     pay_method: Option<String>,
 }
 
-const COLUMNS: &str = "id, public_id, order_id, client_id, provider, method, amount_minor, currency, status, \
+const COLUMNS: &str = "id, public_id, order_id, client_id, provider, till, method, amount_minor, currency, status, \
                        provider_txid, pay_url, expires_at, paid_at, created_at, pay_method";
 
 pub(crate) const TRANSITION_ATTEMPTS: usize = 4;
@@ -376,6 +378,10 @@ const AMOUNT_REST_DAYS: i32 = 30;
 
 pub const TXID_CONSTRAINT: &str = "payments_provider_txid_key";
 
+pub fn till(number: i32) -> StoreResult<Till> {
+    Till::new(number).ok_or_else(|| StoreError::Decode(format!("номер кассы: {number}")))
+}
+
 impl TryFrom<PaymentRow> for Payment {
     type Error = StoreError;
 
@@ -386,6 +392,7 @@ impl TryFrom<PaymentRow> for Payment {
             order_id: OrderId(row.order_id),
             client_id: ClientId(row.client_id),
             provider: ProviderId(row.provider),
+            till: till(row.till)?,
             method: row.method,
             pay_method: row.pay_method,
             amount: Amount::new(row.amount_minor, PayCurrency::parse(&row.currency)?),
@@ -438,8 +445,8 @@ impl<'c> PaymentsRepo<'c> {
             return Err(StoreError::Invalid("сумма платежа отрицательная".into()));
         }
         let row: PaymentRow = sqlx::query_as(&format!(
-            "INSERT INTO payments (order_id, client_id, provider, method, amount_minor, currency, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
+            "INSERT INTO payments (order_id, client_id, provider, method, amount_minor, currency, expires_at, till) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {COLUMNS}"
         ))
         .bind(payment.order_id.0)
         .bind(payment.client_id.0)
@@ -448,6 +455,7 @@ impl<'c> PaymentsRepo<'c> {
         .bind(payment.amount.minor)
         .bind(payment.amount.currency.code())
         .bind(payment.expires_at)
+        .bind(payment.till.number())
         .fetch_one(&mut *self.conn)
         .await?;
         row.try_into()
@@ -482,16 +490,18 @@ impl<'c> PaymentsRepo<'c> {
         row.try_into()
     }
 
-    pub async fn by_provider_txid(
+    pub async fn by_provider_txid<'s>(
         &mut self,
-        provider: &str,
+        shop: impl Into<Shop<'s>>,
         txid: &str,
     ) -> StoreResult<Option<Payment>> {
+        let shop = shop.into();
         let row: Option<PaymentRow> = sqlx::query_as(&format!(
-            "SELECT {COLUMNS} FROM payments WHERE provider = $1 AND provider_txid = $2"
+            "SELECT {COLUMNS} FROM payments WHERE provider = $1 AND provider_txid = $2 AND till = $3"
         ))
-        .bind(provider)
+        .bind(shop.provider)
         .bind(txid)
+        .bind(shop.till.number())
         .fetch_optional(&mut *self.conn)
         .await?;
         row.map(TryInto::try_into).transpose()
@@ -743,11 +753,23 @@ impl<'c> PaymentsRepo<'c> {
         row.map(TryInto::try_into).transpose()
     }
 
-    pub async fn latest_in_series(
+    pub async fn tills_of_txid(&mut self, provider: &str, txid: &str) -> StoreResult<Vec<Till>> {
+        let tills: Vec<i32> = sqlx::query_scalar(
+            "SELECT till FROM payments WHERE provider = $1 AND provider_txid = $2 ORDER BY till",
+        )
+        .bind(provider)
+        .bind(txid)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        tills.into_iter().map(till).collect()
+    }
+
+    pub async fn latest_in_series<'s>(
         &mut self,
-        provider: &str,
+        shop: impl Into<Shop<'s>>,
         prefix: &str,
     ) -> StoreResult<Option<Payment>> {
+        let shop = shop.into();
         let pattern = format!(
             "{}%",
             prefix
@@ -757,10 +779,11 @@ impl<'c> PaymentsRepo<'c> {
         );
         let row: Option<PaymentRow> = sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM payments WHERE provider = $1 AND provider_txid LIKE $2 ESCAPE '\\' \
-             AND status IN ('paid', 'refunded', 'partially_refunded') ORDER BY id DESC LIMIT 1"
+             AND till = $3 AND status IN ('paid', 'refunded', 'partially_refunded') ORDER BY id DESC LIMIT 1"
         ))
-        .bind(provider)
+        .bind(shop.provider)
         .bind(pattern)
+        .bind(shop.till.number())
         .fetch_optional(&mut *self.conn)
         .await?;
         row.map(TryInto::try_into).transpose()
@@ -1361,6 +1384,7 @@ mod tests {
                 order_id: order.id,
                 client_id: client,
                 provider: ProviderId::from("yoomoney"),
+                till: Default::default(),
                 method: None,
                 amount: total.into(),
                 expires_at: None,

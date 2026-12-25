@@ -16,6 +16,8 @@ import { ProviderFeeFields } from './ProviderFee';
 import { feeBody, feeForm, NO_FEE, type FeeForm, type ProviderFees } from './providerFees';
 import { AntilopaySetup } from './AntilopaySetup';
 import { PlategaSetup } from './PlategaSetup';
+import { AddSecondTill, SecondTillActions, SecondTillFields, TillTabs, useSecondTill, type TillTab } from './PaymentTills';
+import { hookPath, tillsLine, type SecondTill } from './tills';
 import { TributeSetup, tributeValue, type TributeValue } from './TributeSetup';
 
 type Channels = { cabinet: boolean; bot: boolean; miniapp: boolean };
@@ -126,6 +128,8 @@ type Provider = {
   fees?: ProviderFees;
   check?: CheckRecord | null;
   own_api_url?: string | null;
+  supports_tills?: boolean;
+  second?: SecondTill<CheckRecord> | null;
 };
 
 const CHECK_HEADS: Record<CheckStatus, string> = {
@@ -158,6 +162,11 @@ function checkMark(check: CheckRecord | null | undefined): { text: string; warn:
     case 'manual':
       return null;
   }
+}
+
+function secondMark(second: Provider['second']): string | null {
+  const mark = second?.enabled ? checkMark(second.check) : null;
+  return mark?.warn ? `вторая касса: ${mark.text}` : null;
 }
 
 function hookText(hook: HookCheck): string {
@@ -695,8 +704,8 @@ export function SettingsPayments() {
     setWork({ ...work, shown: { ...work.shown, [next.id]: shown } });
   };
 
-  const checked = (id: string, check: CheckRecord) => {
-    setProviders((list) => (list ? list.map((p) => (p.id === id ? { ...p, check } : p)) : list));
+  const checked = (id: string, check: CheckRecord, second: boolean) => {
+    setProviders((list) => (list ? list.map((p) => (p.id !== id ? p : second ? { ...p, second: p.second ? { ...p.second, check } : p.second } : { ...p, check })) : list));
   };
 
   const toggleChannel = (id: string, channel: keyof Channels) => {
@@ -778,8 +787,9 @@ export function SettingsPayments() {
                 <span className="pay-name">{p.title}</span>
                 <span className="pay-what muted">{ACCEPTS[p.id] ?? ''}</span>
                 <span className="pay-state" style={{ color: p.configured ? 'var(--ink-2)' : 'var(--warn)' }}>
-                  {p.configured ? 'Подключена' : 'Не настроена'}
+                  {p.configured ? (p.second?.enabled ? 'Подключена, 2 кассы' : 'Подключена') : 'Не настроена'}
                   {p.configured && mark ? <span className={mark.warn ? 'pay-checked warn' : 'pay-checked'}>{mark.text}</span> : null}
+                  {p.configured && secondMark(p.second) ? <span className="pay-checked warn">{secondMark(p.second)}</span> : null}
                 </span>
                 <span className={p.configured ? 'pay-switch' : 'pay-switch off'}>
                   <Switch on={on} onToggle={() => p.configured && edit({ shown: { ...work.shown, [p.id]: !on } })} label={`Показывать клиентам: ${p.title}`} disabled={!p.configured || busy} />
@@ -790,10 +800,12 @@ export function SettingsPayments() {
               </div>
               {channelLine(p.id, p.title)}
               {methodLine(p)}
+              {tillsLine(p.second) ? <p className="pay-mline muted">{tillsLine(p.second)}</p> : null}
               {bonusSummary(p, work.currency) ? <p className="pay-mline muted">{bonusSummary(p, work.currency)}</p> : null}
               {p.own_api_url ? (
                 <p className="pay-mline warn-line">Свой адрес API: {p.own_api_url}</p>
               ) : null}
+              {p.second?.own_api_url ? <p className="pay-mline warn-line">Свой адрес API второй кассы: {p.second.own_api_url}</p> : null}
               {p.issue ? (
                 <p className="pay-issue" role="status">
                   <span className="pay-issue-at">Проверка оплат, {issueTime(p.issue.at)}</span>
@@ -801,7 +813,7 @@ export function SettingsPayments() {
                 </p>
               ) : null}
               {setup === p.id ? (
-                <ProviderSetup provider={p} currency={work.currency} publicUrl={publicUrl} onClose={() => setSetup(null)} onSaved={configured} onChecked={(check) => checked(p.id, check)} />
+                <ProviderSetup provider={p} currency={work.currency} publicUrl={publicUrl} onClose={() => setSetup(null)} onSaved={configured} onChecked={(check, second) => checked(p.id, check, second)} />
               ) : null}
             </Fragment>
           );
@@ -822,7 +834,7 @@ export function SettingsPayments() {
               </button>
             </div>
             {setup === balance.id ? (
-              <ProviderSetup provider={balance} currency={work.currency} publicUrl={publicUrl} onClose={() => setSetup(null)} onSaved={configured} onChecked={(check) => checked(balance.id, check)} />
+              <ProviderSetup provider={balance} currency={work.currency} publicUrl={publicUrl} onClose={() => setSetup(null)} onSaved={configured} onChecked={(check, second) => checked(balance.id, check, second)} />
             ) : null}
             {methodLine(balance)}
             {balanceOn ? (
@@ -1021,7 +1033,7 @@ type SetupProps = {
   publicUrl: string | null;
   onClose: () => void;
   onSaved: (provider: Provider) => void;
-  onChecked: (check: CheckRecord) => void;
+  onChecked: (check: CheckRecord, second: boolean) => void;
 };
 
 function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChecked }: SetupProps) {
@@ -1042,6 +1054,9 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const [check, setCheck] = useState<CheckRecord | null>(provider.check ?? null);
   const [checking, setChecking] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [tab, setTab] = useState<TillTab>('first');
+  const second = useSecondTill<CheckRecord, Provider>(provider, schema, onSaved);
+  const onSecond = second.second !== null && tab === 'second';
   const [bonus, setBonus] = useState<BonusForm>(NO_BONUS);
   const [savedBonus, setSavedBonus] = useState(JSON.stringify(NO_BONUS));
   const [fee, setFee] = useState<FeeForm>(NO_FEE);
@@ -1101,7 +1116,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const ownHooks = OWN_HOOKS[provider.id];
   const hooks =
     provider.accepts_http_webhooks && !ownHooks
-      ? (HOOK_KINDS[provider.id] ?? ['']).map((kind) => ({ kind, url: `${origin}/api/webhooks/pay/${provider.id}${kind ? `/${kind}` : ''}` }))
+      ? (HOOK_KINDS[provider.id] ?? ['']).map((kind) => ({ kind, url: `${origin}${hookPath(provider.id, onSecond && second.second ? second.second.number : 1, kind)}` }))
       : [];
 
   const copy = async (url: string) => {
@@ -1145,7 +1160,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
   const keysPending = schema !== null && (Object.keys(changedConfig(schema, config, values)).length > 0 || secrets.clear.length > 0);
   const tributePending = withTribute && JSON.stringify(tribute) !== savedTribute;
   const lavaPending = withLava && JSON.stringify(lava) !== savedLava;
-  const pending =
+  const commonPending =
     keysPending ||
     tributePending ||
     lavaPending ||
@@ -1153,15 +1168,35 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
     feePending ||
     JSON.stringify(chosenMethods(rows)) !== savedRows ||
     JSON.stringify([labelTitle.trim(), labelHint.trim()]) !== savedLabel;
+  const pending = commonPending || second.pending;
   const checkable = provider.kind !== 'balance';
+  const shownCheck = onSecond ? (second.second?.check ?? null) : check;
+  const shownConnected = onSecond ? second.second?.configured === true : connected;
+  const shownPending = onSecond ? second.keysPending : keysPending;
+  const lockedField = (field: SettingField) => (field.need && !can(field.need) ? `Менять может только владелец или администратор ${needText(['settings', field.need])}` : null);
 
-  const runCheck = async () => {
+  const addSecond = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await second.add();
+      setTab('second');
+    } catch (err) {
+      setError(failText(err, 'Вторая касса не добавлена'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCheck = async (ofSecond: boolean) => {
     setChecking(true);
     setError(null);
     try {
-      const result = await api<CheckRecord>(`/api/admin/payments/providers/${provider.id}/check`, { method: 'POST' });
-      setCheck(result);
-      onChecked(result);
+      const result = await api<CheckRecord>(`/api/admin/payments/providers/${provider.id}${ofSecond ? '/second' : ''}/check`, { method: 'POST' });
+      if (!ofSecond) {
+        setCheck(result);
+      }
+      onChecked(result, ofSecond);
     } catch (err) {
       setError(failText(err, 'Проверка не выполнена'));
     } finally {
@@ -1175,7 +1210,13 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
     }
     const lacking = missingRequired(schema, config, values, secrets);
     if (lacking.length) {
-      setError(`Заполните: ${lacking.map((f) => f.label).join(', ')}`);
+      setError(`${second.second ? 'Первая касса, заполните' : 'Заполните'}: ${lacking.map((f) => f.label).join(', ')}`);
+      return;
+    }
+    const wrongSecond = second.pending ? second.problem() : null;
+    if (wrongSecond) {
+      setTab('second');
+      setError(wrongSecond);
       return;
     }
     if (withBonus && bonusPending) {
@@ -1204,6 +1245,27 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
     }
     setBusy(true);
     setError(null);
+    if (second.pending || (onSecond && second.second && !second.second.enabled && !second.second.configured)) {
+      const rekeyed = second.keysPending;
+      try {
+        const kept = await second.save();
+        if (!commonPending) {
+          setSaved(true);
+          setBusy(false);
+          if (rekeyed && kept?.configured) {
+            await runCheck(true);
+          } else {
+            onClose();
+          }
+          return;
+        }
+      } catch (err) {
+        setTab('second');
+        setError(failText(err, 'Вторая касса не сохранилась'));
+        setBusy(false);
+        return;
+      }
+    }
     try {
       const keysChanged = keysPending;
       const methods = chosenMethods(rows);
@@ -1256,12 +1318,69 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
       setCheck(null);
       setSaved(true);
       setBusy(false);
-      await runCheck();
+      await runCheck(false);
     } catch (err) {
       setError(failText(err, 'Настройки системы не сохранились'));
       setBusy(false);
     }
   };
+
+  const connection = (
+    <>
+      {hooks.length ? (
+        <div className="sf-field" style={{ maxWidth: 'none' }}>
+          <span className="sf-label">{`${hooks.length > 1 ? 'Адреса' : 'Адрес'} для уведомлений${onSecond ? ' второй кассы' : ''}`}</span>
+          {hooks.map((hook) => (
+            <span key={hook.url} className="pay-hook">
+              {hook.kind ? <span className="muted">{hook.kind}</span> : null}
+              <code className="mono">{hook.url}</code>
+              <button type="button" className="b34 hov" onClick={() => void copy(hook.url)}>
+                {copied === hook.url ? 'Скопировано' : 'Скопировать'}
+              </button>
+            </span>
+          ))}
+          <span className="cap">
+            Укажите в кабинете {provider.title}, чтобы оплаты засчитывались сразу{onSecond ? '. У первой кассы адрес прежний' : ''}
+          </span>
+          {HOOK_HINTS[provider.id] ? <span className="cap">{HOOK_HINTS[provider.id]}</span> : null}
+        </div>
+      ) : null}
+      {RETURN_DOMAIN[provider.id] ? (
+        <div className="sf-field" style={{ maxWidth: 'none' }}>
+          <span className="sf-label">Домен для возврата клиента</span>
+          <span className="pay-hook">
+            <code className="mono">{hostOf(origin)}</code>
+            <button type="button" className="b34 hov" onClick={() => void copy(hostOf(origin))}>
+              {copied === hostOf(origin) ? 'Скопировано' : 'Скопировать'}
+            </button>
+          </span>
+          <span className="cap">{RETURN_DOMAIN[provider.id]}</span>
+        </div>
+      ) : null}
+      {ownHooks ? (
+        <div className="sf-field" style={{ maxWidth: 'none' }}>
+          <span className="sf-label">Уведомления</span>
+          <span className="cap">{ownHooks}</span>
+        </div>
+      ) : null}
+      {checkable && schema ? (
+        <div className="sf-field" style={{ maxWidth: 'none' }}>
+          <span className="sf-label">Проверка подключения</span>
+          {saved && checking ? <span className="cap">Ключи сохранены, проверяем их запросом в {provider.title}</span> : null}
+          {shownCheck ? (
+            <CheckResult check={shownCheck} title={provider.title} />
+          ) : (
+            <span className="cap">
+              {shownConnected
+                ? `Панель отправит в ${provider.title} запрос с сохранёнными ключами. Он ничего не создаёт и не списывает деньги.`
+                : 'Проверить можно после того, как ключи будут заполнены и сохранены.'}
+            </span>
+          )}
+          {shownPending && shownConnected ? <span className="cap">Проверяются сохранённые ключи: сначала сохраните изменения.</span> : null}
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <div className="pay-setup-panel" role="group" aria-label={`Настройка ${provider.title}`}>
@@ -1269,7 +1388,9 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
       {schema && schema.length === 0 && provider.kind === 'stars' ? (
         <p className="muted">Звёзды принимает бот сервиса: отдельных ключей не нужно. Система станет «Подключена», когда в настройках будет указан токен бота.</p>
       ) : null}
-      {schema && schema.length > 0 ? (
+      {schema && second.second ? <TillTabs id={provider.id} second={second.second} places={second.places} tab={tab} onTab={setTab} /> : null}
+      {schema && onSecond ? <SecondTillFields id={provider.id} schema={schema} form={second} busy={busy} locked={lockedField} /> : null}
+      {schema && schema.length > 0 && !onSecond ? (
         <SchemaFields
           schema={schema}
           config={config}
@@ -1279,15 +1400,30 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
           onSecrets={setSecrets}
           busy={busy}
           idPrefix={`pay-${provider.id}`}
-          locked={(field) => (field.need && !can(field.need) ? `Менять может только владелец или администратор ${needText(['settings', field.need])}` : null)}
+          locked={lockedField}
         />
+      ) : null}
+      {schema && provider.supports_tills && shownConnected && shownPending ? (
+        <span className="cap">
+          Если это ключи другого магазина, панель не сможет проверить открытые счета и списать с сохранённых карт прежнего.
+          {second.second ? '' : ' Для другого магазина добавьте вторую кассу.'}
+        </span>
       ) : null}
       {schema && withTribute ? <TributeSetup value={tribute} onChange={setTribute} busy={busy} connected={connected} currency={currency} /> : null}
       {schema && withLava ? (
         <LavaSetup value={lava} onChange={setLava} busy={busy} connected={connected} currency={currency} switchedOff={values.recurring !== true} />
       ) : null}
-      {schema && provider.id === 'antilopay' ? <AntilopaySetup switchedOff={values.recurring !== true} sbpOn={rows.some((r) => r.code === 'sbp' && r.on)} /> : null}
-      {schema && withPlatega ? <PlategaSetup switchedOff={values.recurring !== true} methodOn={rows.some((r) => r.code === 'subscription' && r.on)} /> : null}
+      {schema && provider.id === 'antilopay' ? <AntilopaySetup switchedOff={(onSecond ? second.values : values).recurring !== true} sbpOn={rows.some((r) => r.code === 'sbp' && r.on)} /> : null}
+      {schema && withPlatega ? <PlategaSetup switchedOff={(onSecond ? second.values : values).recurring !== true} methodOn={rows.some((r) => r.code === 'subscription' && r.on)} /> : null}
+      {schema && second.second ? (
+        <>
+          {connection}
+          {onSecond ? <SecondTillActions id={provider.id} title={provider.title} form={second} busy={busy || checking} onError={setError} onRemoved={() => setTab('first')} /> : null}
+          <div className="till-rule" />
+          <span className="till-common">Общее для обеих касс</span>
+        </>
+      ) : null}
+      {schema && provider.supports_tills && !second.second && connected ? <AddSecondTill title={provider.title} busy={busy} onAdd={() => void addSecond()} /> : null}
       {rows.length ? (
         <div className="sf-field" style={{ maxWidth: 'none' }} role="group" aria-labelledby={`pay-m-${provider.id}`}>
           <span className="sf-label" id={`pay-m-${provider.id}`}>
@@ -1447,56 +1583,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
           busy={busy}
         />
       ) : null}
-      {hooks.length ? (
-        <div className="sf-field" style={{ maxWidth: 'none' }}>
-          <span className="sf-label">{hooks.length > 1 ? 'Адреса для уведомлений' : 'Адрес для уведомлений'}</span>
-          {hooks.map((hook) => (
-            <span key={hook.url} className="pay-hook">
-              {hook.kind ? <span className="muted">{hook.kind}</span> : null}
-              <code className="mono">{hook.url}</code>
-              <button type="button" className="b34 hov" onClick={() => void copy(hook.url)}>
-                {copied === hook.url ? 'Скопировано' : 'Скопировать'}
-              </button>
-            </span>
-          ))}
-          <span className="cap">Укажите в кабинете {provider.title}, чтобы оплаты засчитывались сразу</span>
-          {HOOK_HINTS[provider.id] ? <span className="cap">{HOOK_HINTS[provider.id]}</span> : null}
-        </div>
-      ) : null}
-      {RETURN_DOMAIN[provider.id] ? (
-        <div className="sf-field" style={{ maxWidth: 'none' }}>
-          <span className="sf-label">Домен для возврата клиента</span>
-          <span className="pay-hook">
-            <code className="mono">{hostOf(origin)}</code>
-            <button type="button" className="b34 hov" onClick={() => void copy(hostOf(origin))}>
-              {copied === hostOf(origin) ? 'Скопировано' : 'Скопировать'}
-            </button>
-          </span>
-          <span className="cap">{RETURN_DOMAIN[provider.id]}</span>
-        </div>
-      ) : null}
-      {ownHooks ? (
-        <div className="sf-field" style={{ maxWidth: 'none' }}>
-          <span className="sf-label">Уведомления</span>
-          <span className="cap">{ownHooks}</span>
-        </div>
-      ) : null}
-      {checkable && schema ? (
-        <div className="sf-field" style={{ maxWidth: 'none' }}>
-          <span className="sf-label">Проверка подключения</span>
-          {saved && checking ? <span className="cap">Ключи сохранены, проверяем их запросом в {provider.title}</span> : null}
-          {check ? (
-            <CheckResult check={check} title={provider.title} />
-          ) : (
-            <span className="cap">
-              {connected
-                ? `Панель отправит в ${provider.title} запрос с сохранёнными ключами. Он ничего не создаёт и не списывает деньги.`
-                : 'Проверить можно после того, как ключи будут заполнены и сохранены.'}
-            </span>
-          )}
-          {keysPending && connected ? <span className="cap">Проверяются сохранённые ключи: сначала сохраните изменения.</span> : null}
-        </div>
-      ) : null}
+      {second.second ? null : connection}
       {error ? (
         <p className="err" role="alert">
           {error}
@@ -1509,7 +1596,7 @@ function ProviderSetup({ provider, currency, publicUrl, onClose, onSaved, onChec
           </button>
         ) : null}
         {checkable && schema ? (
-          <button type="button" className="btn-line hov" onClick={() => void runCheck()} disabled={busy || checking || !connected || keysPending} style={{ padding: '0 16px' }}>
+          <button type="button" className="btn-line hov" onClick={() => void runCheck(onSecond)} disabled={busy || checking || !shownConnected || shownPending} style={{ padding: '0 16px' }}>
             {checking ? 'Проверяем…' : 'Проверить подключение'}
           </button>
         ) : null}

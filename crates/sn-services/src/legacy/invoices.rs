@@ -6,6 +6,7 @@ use sn_domain::money::{Currency, Money};
 use sn_domain::order::{NewOrder, OrderKind, PurchaseIntent};
 use sn_domain::payment::{NewPayment, ProviderId};
 use sn_domain::pricing::Quote;
+use sn_domain::till::Till;
 use sn_payments::{PaymentRef, ProviderStatus, WebhookOutcome, WebhookRequest};
 use sn_store::Db;
 
@@ -284,6 +285,7 @@ pub async fn settle(
             order_id: order.id,
             client_id: ClientId(row.client_id),
             provider: ProviderId::from(provider),
+            till: Till::FIRST,
             method: None,
             amount: total.into(),
             expires_at: None,

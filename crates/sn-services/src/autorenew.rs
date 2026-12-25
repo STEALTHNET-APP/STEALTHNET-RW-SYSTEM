@@ -21,6 +21,7 @@ use sn_domain::plan::{CurrentTariff, Lapse, classify};
 use sn_domain::pricing::{QuoteRequest, quote};
 use sn_domain::subscription::{AutoRenewState, Subscription, SubscriptionStatus};
 use sn_domain::tariff::{Tariff, TariffPeriod, TariffSnapshot};
+use sn_domain::till::{Shop, Till};
 use sn_modules::{QuoteHook, client_discount};
 use sn_payments::{
     ClientRef, InvoiceRequest, PaymentError, PaymentProvider, PaymentRef, ProviderConfig,
@@ -117,6 +118,7 @@ struct Slot<'s> {
 
 struct Card {
     provider: Arc<dyn PaymentProvider>,
+    till: Till,
     token: String,
 }
 
@@ -934,12 +936,20 @@ impl<'a> AutoRenew<'a> {
             .filter(|p| {
                 p.kind() == ProviderKind::External
                     && p.supports_recurring()
-                    && registry.is_available(p.id(), settings.currency)
+                    && registry.tills(p.id()).into_iter().any(|till| {
+                        registry.is_available(Shop::new(p.id(), till), settings.currency)
+                    })
             })
             .cloned()
             .collect();
         candidates.sort_by_key(|p| p.id() != providers::YOOKASSA);
         candidates
+    }
+
+    fn till_open(&self, provider: &str, till: Till) -> bool {
+        self.services
+            .payments()
+            .is_available(Shop::new(provider, till), self.services.settings().currency)
     }
 
     pub async fn has_saved_card(&self, client_id: ClientId) -> ServiceResult<bool> {
@@ -958,6 +968,7 @@ impl<'a> AutoRenew<'a> {
                 .saved_methods()
                 .active(client_id, provider.id())
                 .await?
+                .filter(|record| self.till_open(provider.id(), record.till))
             {
                 cards.push(SavedCardView {
                     id: record.id,
@@ -991,14 +1002,25 @@ impl<'a> AutoRenew<'a> {
             return Ok(None);
         };
         for provider in self.card_providers() {
-            let Some(record) = tx.saved_methods().active(client_id, provider.id()).await? else {
+            let Some(record) = tx
+                .saved_methods()
+                .active(client_id, provider.id())
+                .await?
+                .filter(|record| self.till_open(provider.id(), record.till))
+            else {
                 continue;
             };
             match secrets.open_string(
                 &saved_method_context(client_id, provider.id()),
                 &record.token,
             ) {
-                Ok(token) => return Ok(Some(Card { provider, token })),
+                Ok(token) => {
+                    return Ok(Some(Card {
+                        provider,
+                        till: record.till,
+                        token,
+                    }));
+                }
                 Err(err) => {
                     tracing::warn!(client = %client_id, provider = provider.id(), error = %err, "сохранённая карта не расшифрована");
                 }
@@ -1024,7 +1046,7 @@ impl<'a> AutoRenew<'a> {
         if client.email.is_none()
             && registry
                 .get(payment.provider.as_str())
-                .is_some_and(|provider| provider.receipt_optional(&registry.config(provider.id())))
+                .is_some_and(|provider| provider.receipt_optional(&registry.config(payment.shop())))
         {
             client.email = Some(sn_payments::stand_in::email(payment.public_id));
         }
@@ -1047,7 +1069,7 @@ impl<'a> AutoRenew<'a> {
             client,
             return_url: None,
             webhook_url: public_url
-                .map(|base| format!("{base}/api/webhooks/pay/{}", payment.provider.as_str()))
+                .map(|base| format!("{base}{}", payment.shop().hook_path()))
                 .unwrap_or_default(),
             expires_in: Duration::minutes(i64::from(settings.invoice_ttl_minutes)),
             save_payment_method: false,
@@ -1076,6 +1098,7 @@ impl<'a> AutoRenew<'a> {
                 order_id: created.id,
                 client_id: created.client_id,
                 provider: ProviderId::from(card.provider.id()),
+                till: card.till,
                 method: Some(AUTORENEW_METHOD.into()),
                 amount: total.into(),
                 expires_at: Some(self.hold_until(slot.paid_until, now)),
@@ -1109,7 +1132,7 @@ impl<'a> AutoRenew<'a> {
         let client = client_ref(&mut tx, &client).await?;
         tx.commit().await?;
         let request = self.charge_request(&payment, &created, client);
-        let config = self.services.payments().config(card.provider.id());
+        let config = self.services.payments().config(payment.shop());
         match card
             .provider
             .charge_saved(&config, &request, &card.token)
@@ -1136,7 +1159,7 @@ impl<'a> AutoRenew<'a> {
                 self.services
                     .inbox()
                     .apply_outcome(
-                        card.provider.id(),
+                        payment.shop(),
                         &WebhookOutcome {
                             event_key: format!("autorenew:{}", payment.id),
                             payment: Some(PaymentRef::Payment(payment.id)),
@@ -1190,7 +1213,7 @@ impl<'a> AutoRenew<'a> {
         self.services
             .inbox()
             .apply_outcome(
-                payment.provider.as_str(),
+                payment.shop(),
                 &WebhookOutcome {
                     payment: Some(PaymentRef::Payment(payment.id)),
                     ..outcome
@@ -1293,7 +1316,7 @@ impl<'a> AutoRenew<'a> {
         if payment.expires_at.is_some_and(|at| at <= now) {
             return Ok(ChargeCheck::Settled);
         }
-        let config = self.services.payments().config(provider.id());
+        let config = self.services.payments().config(payment.shop());
         let outcome = match payment.provider_txid.as_deref() {
             Some(txid) => match provider.fetch_status(&config, txid).await {
                 Ok(Some(outcome)) => outcome,
@@ -1370,6 +1393,12 @@ impl<'a> AutoRenew<'a> {
                     .into(),
             ));
         };
+        if record.till != payment.till {
+            return Ok(Repeat::Unclear(
+                "исход автосписания неизвестен, а сохранённая карта привязана к другой кассе: проверьте платёж в кабинете кассы"
+                    .into(),
+            ));
+        }
         let token = match secrets.open_string(
             &saved_method_context(payment.client_id, provider.id()),
             &record.token,

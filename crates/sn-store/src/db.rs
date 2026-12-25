@@ -83,6 +83,7 @@ pub enum LockSpace {
     GuestPurchase = 19,
     Alerts = 20,
     Transfers = 23,
+    Tills = 26,
 }
 
 impl LockSpace {

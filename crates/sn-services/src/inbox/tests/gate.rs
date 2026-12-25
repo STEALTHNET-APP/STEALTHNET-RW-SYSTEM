@@ -116,6 +116,7 @@ fn notification(object_id: &str, ip: &str) -> InboundWebhook {
     .to_string();
     InboundWebhook {
         provider: providers::YOOKASSA.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: Vec::new(),
             body: Bytes::from(body),

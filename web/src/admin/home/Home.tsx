@@ -615,7 +615,7 @@ function Daylight() {
                   <span className="hm-text">
                     <span style={{ fontWeight: 600 }}>{name}</span>
                     <span className="hm-note" style={{ color: 'var(--muted)' }}>
-                      {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method))}
+                      {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method, p.till))}
                     </span>
                   </span>
                   <span className="hm-sum">

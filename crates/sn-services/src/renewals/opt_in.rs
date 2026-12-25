@@ -119,7 +119,7 @@ impl Renewals<'_> {
         let Some(provider) = self.provider(&link.provider) else {
             return Ok(true);
         };
-        let config = self.services.payments().config(&link.provider);
+        let config = self.services.payments().config(link.shop());
         let Err(err) = provider
             .cancel_renewal(&config, &link.external_id, &link.email)
             .await

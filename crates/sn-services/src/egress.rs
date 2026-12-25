@@ -143,6 +143,22 @@ pub struct CheckView {
     pub items: Vec<CheckItem>,
 }
 
+fn till_targets(
+    provider: &dyn sn_payments::PaymentProvider,
+    state: Option<&sn_payments::ProviderState>,
+    title: &str,
+) -> Vec<(String, Option<String>)> {
+    let first = provider.api_url(&state.map(|state| state.config.clone()).unwrap_or_default());
+    let second = state
+        .and_then(|state| state.second.as_ref())
+        .filter(|second| provider.is_configured(&second.config))
+        .map(|second| provider.api_url(&second.config))
+        .filter(|url| *url != first);
+    let mut targets = vec![(title.to_string(), first)];
+    targets.extend(second.map(|url| (format!("{title}, вторая касса"), url)));
+    targets
+}
+
 struct Target {
     route: Route,
     title: String,
@@ -633,18 +649,19 @@ impl<'a> EgressOps<'a> {
                         let Some(provider) = registry.get(&option.id) else {
                             continue;
                         };
-                        let config = snapshot
-                            .states
-                            .get(&option.id)
-                            .map(|state| state.config.clone())
-                            .unwrap_or_default();
                         found = true;
-                        out.push(Target {
-                            route: *route,
-                            title: option.title.clone(),
-                            url: provider.api_url(&config).as_deref().and_then(parse),
-                            note: None,
-                        });
+                        for target in till_targets(
+                            provider.as_ref(),
+                            snapshot.states.get(&option.id),
+                            &option.title,
+                        ) {
+                            out.push(Target {
+                                route: *route,
+                                title: target.0,
+                                url: target.1.as_deref().and_then(parse),
+                                note: None,
+                            });
+                        }
                     }
                     if !found {
                         out.push(Target {

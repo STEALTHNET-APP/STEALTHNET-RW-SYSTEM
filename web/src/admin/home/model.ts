@@ -67,7 +67,7 @@ export type FeedItem = {
   data: Record<string, unknown> | null;
   client: Person | null;
   order: OrderBrief | null;
-  payment: { id: string; status: string; amount: Amount; provider: string; method: string | null } | null;
+  payment: { id: string; status: string; amount: Amount; provider: string; till?: number; method: string | null } | null;
   ticket: { id: number; subject: string | null; status: string; state?: 'waiting' | 'answered' | 'closed' } | null;
 };
 
@@ -88,6 +88,7 @@ export type PaymentItem = {
   public_id: string;
   client_id: number;
   provider: string;
+  till?: number;
   method: string | null;
   amount: Amount;
   status: string;
@@ -298,7 +299,7 @@ export function feedLine(item: FeedItem, nodes: NodeBrief[]): FeedLine | null {
     switch (item.kind) {
       case 'payment_paid': {
         const amount = item.payment ? amountText(item.payment.amount) : '';
-        const via = item.payment ? lowerFirst(methodText(item.payment.provider, item.payment.method)) : '';
+        const via = item.payment ? lowerFirst(methodText(item.payment.provider, item.payment.method, item.payment.till)) : '';
         return { ...base, who, what: bought(item.order), note: [amount, via].filter(Boolean).join(' · '), tone: 0, icon: 'person', action: null };
       }
       case 'payment_refunded': {

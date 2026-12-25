@@ -8,6 +8,7 @@ use serde::Serialize;
 use sn_domain::ids::{AdminId, ClientId, OrderId, PaymentId, TariffId};
 use sn_domain::money::{Amount, PayCurrency};
 use sn_domain::payment::{NoticeKind, Payment};
+use sn_domain::till::Shop;
 use sn_store::{ActorKind, AuditEntry, ClientPerson, Db, charge_review_filter, poll_key_prefix};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -417,11 +418,8 @@ impl<'a> DecisionsOps<'a> {
         })
     }
 
-    fn provider_title(&self, provider: &str) -> String {
-        self.services
-            .payments()
-            .get(provider)
-            .map_or_else(|| provider.to_string(), |p| p.title().to_string())
+    fn provider_title<'s>(&self, shop: impl Into<Shop<'s>>) -> String {
+        self.services.payments().shop_title(shop)
     }
 
     pub async fn orders(&self, limit: i64) -> ServiceResult<Vec<OrderReview>> {
@@ -446,14 +444,12 @@ impl<'a> DecisionsOps<'a> {
         Ok(items
             .into_iter()
             .map(|item| {
-                let provider = found
-                    .payments
-                    .get(&item.payment_id)
-                    .map(|payment| payment.provider.as_str().to_string());
+                let payment = found.payments.get(&item.payment_id);
+                let provider = payment.map(|payment| payment.provider.as_str().to_string());
                 RefundActionView {
                     client: found.people.get(&item.client_id).cloned(),
                     order: found.orders.get(&item.order_id).cloned(),
-                    provider_title: provider.as_deref().map(|p| self.provider_title(p)),
+                    provider_title: payment.map(|p| self.provider_title(p.shop())),
                     provider,
                     item,
                 }
@@ -495,7 +491,7 @@ impl<'a> DecisionsOps<'a> {
                     client_id: payment.map(|p| p.client_id),
                     client: payment.and_then(|p| found.people.get(&p.client_id).cloned()),
                     order: payment.and_then(|p| found.orders.get(&p.order_id).cloned()),
-                    provider_title: provider.as_deref().map(|p| self.provider_title(p)),
+                    provider_title: payment.map(|p| self.provider_title(p.shop())),
                     provider,
                     stuck: item.requested_at <= cutoff,
                     item,
@@ -512,11 +508,15 @@ impl<'a> DecisionsOps<'a> {
                 .await?
         };
         let clients: Vec<ClientId> = notices.iter().filter_map(|n| n.client_id).collect();
-        let found = self.found(&clients, &[], &[]).await?;
+        let payments: Vec<PaymentId> = notices.iter().filter_map(|n| n.payment_id).collect();
+        let found = self.found(&clients, &[], &payments).await?;
         Ok(notices
             .into_iter()
             .map(|notice| CreditView {
-                provider_title: self.provider_title(&notice.provider),
+                provider_title: match notice.payment_id.and_then(|id| found.payments.get(&id)) {
+                    Some(payment) => self.provider_title(payment.shop()),
+                    None => self.provider_title(notice.provider.as_str()),
+                },
                 title: notice.kind.title_ru(),
                 client: notice
                     .client_id
@@ -596,7 +596,7 @@ impl<'a> DecisionsOps<'a> {
                     client_id: payment.client_id,
                     client: found.people.get(&payment.client_id).cloned(),
                     order: found.orders.get(&payment.order_id).cloned(),
-                    provider_title: self.provider_title(payment.provider.as_str()),
+                    provider_title: self.provider_title(payment.shop()),
                     provider: payment.provider.as_str().to_string(),
                     amount: payment.amount,
                     reason: charge.reason.filter(|reason| !reason.trim().is_empty()),

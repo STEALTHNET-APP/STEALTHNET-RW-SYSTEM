@@ -30,6 +30,7 @@ use sn_domain::settings::{
     TRIAL_VARIANTS_MAX, TelegramBonus, TopUpAmounts, TopUpSettings, TrialSettings, TrialVariant,
     keys, secret_keys,
 };
+use sn_domain::till::{Shop, Till};
 use sn_domain::username_template::{NameExample, TEMPLATE_MAX, UsernameTemplate};
 use sn_modules::catalog::antibot::{AntibotSettings, captcha};
 use sn_modules::{ModuleConfig, ModuleView};
@@ -44,9 +45,14 @@ use sn_remnawave::{
     SquadSubscriptionSettings, SubscriptionSettings, UpdateExternalSquadRequest,
     UpdateSubscriptionSettingsRequest,
 };
-use sn_store::{Db, ModuleStateRow, SecretBox};
+use sn_store::{Db, LockSpace, ModuleStateRow, SecretBox};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+
+mod tills;
+pub use tills::{
+    StoredTill, TILL_IN_USE, TILL_INCOMPLETE, TILL_UNSUPPORTED, TillUpdate, TillUsage,
+};
 
 pub const SETTINGS_CHANNEL: &str = "settings_changed";
 pub const REMNA_WEBHOOK_PATH: &str = "/api/remnawave/webhook";
@@ -107,6 +113,10 @@ pub struct ProviderSettings {
     pub topup_bonus: TopupBonuses,
     #[serde(default, skip_serializing_if = "ProviderFees::is_empty")]
     pub fees: ProviderFees,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second: Option<StoredTill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_till: Option<Till>,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(key: &str, value: Value) -> Option<T> {
@@ -1127,6 +1137,7 @@ pub async fn registry_snapshot(
             .await?
             .and_then(|v| parse(&keys::provider(id), v))
             .unwrap_or_default();
+        let second = tills::second_state(db, secrets, provider.as_ref(), stored.second).await?;
         let mut config = ProviderConfig::new(stored.config);
         for field in provider.settings_schema().iter().filter(|f| f.is_secret()) {
             if let Some(value) =
@@ -1152,6 +1163,7 @@ pub async fn registry_snapshot(
                 label: stored.label,
                 topup_bonus: stored.topup_bonus,
                 fees: stored.fees,
+                second,
             },
         );
     }
@@ -1171,7 +1183,8 @@ pub async fn provider_checks(
         let Some(id) = key.strip_prefix(keys::PROVIDER_CHECKS) else {
             continue;
         };
-        if registry.get(id).is_none() {
+        let shop = Shop::parse_key(id);
+        if registry.get(shop.provider).is_none() {
             continue;
         }
         if let Some(record) = parse::<CheckRecord>(&key, value) {
@@ -2918,26 +2931,12 @@ impl<'a> SettingsOps<'a> {
                 ),
             ));
         }
+        tx.lock(LockSpace::Tills, 0).await?;
         let mut stored = self.stored_provider(&mut tx, id).await?;
         let before = stored.config.clone();
         let changes = apply_fields(&schema, &update.config, &update.clear, &mut stored.config)?;
         let guarded = guarded_changes(&schema, &before, &stored.config);
-        if let Some((field, need)) = guarded.iter().find_map(|(field, ..)| {
-            field
-                .need
-                .filter(|need| !granted.contains(need))
-                .map(|need| (field, need))
-        }) {
-            return Err(ServiceError::rejected(
-                FIELD_FORBIDDEN,
-                format!(
-                    "«{}» у {} может менять только владелец или администратор с правами «Настройки» и «{}»",
-                    field.label,
-                    provider.title(),
-                    crate::ext_modules::manifest::permission_title(need)
-                ),
-            ));
-        }
+        tills::guard_fields(provider.as_ref(), &guarded, granted)?;
         if let Some(enabled) = update.enabled {
             stored.enabled = Some(enabled);
         }
@@ -3155,8 +3154,16 @@ impl<'a> SettingsOps<'a> {
             .get(id)
             .filter(|p| p.kind() != ProviderKind::Balance)
             .ok_or(ServiceError::NotFound("платёжная система"))?;
+        self.check_shop(Shop::first(provider.id()), admin).await
+    }
+
+    async fn check_shop(&self, shop: Shop<'_>, admin: AdminId) -> ServiceResult<CheckRecord> {
+        let registry = self.services.payments();
+        let provider = registry
+            .get(shop.provider)
+            .ok_or(ServiceError::NotFound("платёжная система"))?;
         let id = provider.id();
-        let config = registry.config(id);
+        let config = registry.config(shop);
         if !provider.is_configured(&config) {
             return Err(ServiceError::rejected(
                 CHECK_UNCONFIGURED,
@@ -3170,7 +3177,7 @@ impl<'a> SettingsOps<'a> {
             Err(err) => ConnectionCheck::failed(&err),
             Ok(()) => {
                 crate::limits::RateLimits::new(self.services)
-                    .hit(crate::limits::rules::PAYMENT_CHECK, id)
+                    .hit(crate::limits::rules::PAYMENT_CHECK, &shop.key())
                     .await?;
                 let context = CheckContext {
                     webhook_url: self
@@ -3180,7 +3187,7 @@ impl<'a> SettingsOps<'a> {
                         .as_deref()
                         .map(|u| u.trim().trim_end_matches('/'))
                         .filter(|u| !u.is_empty())
-                        .map(|base| format!("{base}/api/webhooks/pay/{id}")),
+                        .map(|base| format!("{base}{}", shop.hook_path())),
                 };
                 tokio::time::timeout(
                     PROVIDER_CHECK_TIMEOUT,
@@ -3201,7 +3208,7 @@ impl<'a> SettingsOps<'a> {
         if provider.accepts_http_webhooks() {
             let since = self.services.now() - chrono::Duration::days(INBOX_TRACE_DAYS);
             let mut conn = self.services.store().conn().await?;
-            let (verified_at, rejected_at) = conn.webhooks().trace(id, since).await?;
+            let (verified_at, rejected_at) = conn.webhooks().trace(shop, since).await?;
             if verified_at.is_some() || rejected_at.is_some() {
                 check.inbox = Some(InboxTrace {
                     verified_at,
@@ -3221,21 +3228,20 @@ impl<'a> SettingsOps<'a> {
             at: self.services.now(),
             check,
         };
+        let mut audit = serde_json::json!({ "provider": id, "status": record.check.status });
+        if !shop.till.is_first() {
+            audit["till"] = serde_json::json!(shop.till);
+        }
         let mut tx = self.services.store().begin().await?;
         tx.settings()
-            .set_as(&keys::provider_check(id), &record, Some(admin))
+            .set_as(&keys::provider_check(&shop.key()), &record, Some(admin))
             .await?;
         tx.audit()
-            .record(&Actor::Admin(admin).audit(
-                "settings.provider_check",
-                "provider",
-                None,
-                serde_json::json!({ "provider": id, "status": record.check.status }),
-            ))
+            .record(&Actor::Admin(admin).audit("settings.provider_check", "provider", None, audit))
             .await?;
         tx.commit().await?;
-        registry.record_check(id, Some(record.clone()));
-        tracing::info!(provider = id, status = ?record.check.status, "проверено подключение платёжной системы");
+        registry.record_check(shop, Some(record.clone()));
+        tracing::info!(provider = id, till = %shop.till, status = ?record.check.status, "проверено подключение платёжной системы");
         Ok(record)
     }
 

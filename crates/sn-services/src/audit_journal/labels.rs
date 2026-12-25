@@ -2478,6 +2478,27 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 const ACTION_FIELDS: &[(&str, &str, &str)] = &[
+    ("settings.provider", "till", "Номер кассы"),
+    ("settings.provider_check", "till", "Номер кассы"),
+    ("settings.provider", "created", "Касса добавлена"),
+    ("settings.provider", "removed", "Касса удалена"),
+    ("settings.provider", "places", "Где работает касса"),
+    (
+        "settings.provider",
+        "invoices",
+        "Осталось неоплаченных счетов",
+    ),
+    (
+        "settings.provider",
+        "refunds",
+        "Осталось возвратов в работе",
+    ),
+    (
+        "settings.provider",
+        "renewals",
+        "Осталось автосписаний платёжки",
+    ),
+    ("settings.provider", "cards", "Осталось сохранённых карт"),
     (
         "subscription.autorenew_period",
         "from",
@@ -3154,6 +3175,9 @@ const VALUES: &[(&str, &str, &str)] = &[
     ("google_analytics_places", "landing", "лендинг"),
     ("google_analytics_places", "cabinet", "кабинет"),
     ("channels", "bot", "бот"),
+    ("places", "bot", "бот"),
+    ("places", "miniapp", "мини-приложение"),
+    ("places", "cabinet", "кабинет и сайт"),
     ("channels", "cabinet", "кабинет"),
     ("channels", "miniapp", "мини-приложение"),
     ("channel_mode", "off", "Выключена"),

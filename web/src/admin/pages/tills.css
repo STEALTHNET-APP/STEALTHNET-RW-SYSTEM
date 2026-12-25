@@ -1,0 +1,77 @@
+.sf-field.till-wide {
+  max-width: none;
+}
+
+.till-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.till-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 210px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.till-tab b {
+  font-weight: 700;
+}
+
+.till-tab span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.till-tab[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.till-places,
+.till-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.till-acts {
+  gap: 8px;
+}
+
+.till-act {
+  align-self: flex-start;
+}
+
+.till-note {
+  max-width: 760px;
+}
+
+.till-rule {
+  height: 1px;
+  background: var(--line);
+}
+
+.till-common {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .till-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    border-color: color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+}

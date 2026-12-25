@@ -381,7 +381,10 @@ impl Renewals<'_> {
             | RenewalStatus::Unknown
             | RenewalStatus::Pending
             | RenewalStatus::PastDue => {
-                if lock_series(&mut tx, LAVA, &series, None).await?.is_some() {
+                if lock_series(&mut tx, Shop::first(LAVA), &series, None)
+                    .await?
+                    .is_some()
+                {
                     State::Known
                 } else {
                     match self.bound(&mut tx, contract, term.tariff).await? {

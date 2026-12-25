@@ -3,6 +3,7 @@ use crate::access::ClientChannel;
 use crate::ids::{AdminId, ClientId, OrderId, PaymentId, RefundId};
 use crate::money::{Amount, Currency, Money};
 use crate::pricing::BonusTerms;
+use crate::till::{Shop, Till};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -411,6 +412,8 @@ pub struct Payment {
     pub order_id: OrderId,
     pub client_id: ClientId,
     pub provider: ProviderId,
+    #[serde(default)]
+    pub till: Till,
     pub method: Option<String>,
     pub pay_method: Option<String>,
     pub amount: Amount,
@@ -422,11 +425,18 @@ pub struct Payment {
     pub created_at: DateTime<Utc>,
 }
 
+impl Payment {
+    pub fn shop(&self) -> Shop<'_> {
+        self.into()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewPayment {
     pub order_id: OrderId,
     pub client_id: ClientId,
     pub provider: ProviderId,
+    pub till: Till,
     pub method: Option<String>,
     pub amount: Amount,
     pub expires_at: Option<DateTime<Utc>>,

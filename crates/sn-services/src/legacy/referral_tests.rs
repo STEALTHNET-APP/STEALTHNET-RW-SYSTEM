@@ -116,6 +116,7 @@ async fn live_payment(env: &Env, client: i64) -> i64 {
             order_id: order.id,
             client_id: ClientId(client),
             provider: ProviderId::from("platega"),
+            till: Default::default(),
             method: None,
             amount: Amount::new(10_000, PayCurrency::from(currency)),
             expires_at: None,

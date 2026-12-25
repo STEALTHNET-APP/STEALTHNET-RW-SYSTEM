@@ -98,6 +98,7 @@ async fn stars_invoice(services: &Services, telegram_id: i64, stars: i64) -> Pay
             order_id: order.id,
             client_id: client.id,
             provider: ProviderId::from(providers::STARS),
+            till: Default::default(),
             method: None,
             amount: Amount::new(stars, PayCurrency::Xtr),
             expires_at: None,

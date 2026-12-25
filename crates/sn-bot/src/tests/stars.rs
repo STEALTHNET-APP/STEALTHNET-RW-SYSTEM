@@ -222,6 +222,7 @@ pub(super) async fn stars_invoice(db: &TestDb, services: &Services, telegram_id:
             order_id: order.id,
             client_id: client.id,
             provider: ProviderId::from(providers::STARS),
+            till: Default::default(),
             method: None,
             amount: Amount::new(350, PayCurrency::Xtr),
             expires_at: None,

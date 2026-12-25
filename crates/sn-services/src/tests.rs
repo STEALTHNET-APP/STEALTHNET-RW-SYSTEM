@@ -242,6 +242,7 @@ async fn pending_payment(
             order_id: order.id,
             client_id,
             provider: ProviderId::from(providers::CRYPTOPAY),
+            till: Default::default(),
             method: None,
             amount: q.total.into(),
             expires_at: None,
@@ -261,6 +262,7 @@ fn crypto_hook(payment: Uuid, amount: &str, token: &str) -> InboundWebhook {
     .to_string();
     InboundWebhook {
         provider: providers::CRYPTOPAY.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![(
                 "crypto-pay-api-signature".into(),

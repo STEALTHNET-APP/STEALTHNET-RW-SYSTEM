@@ -26,6 +26,7 @@ use sn_domain::pricing::{AdjustmentSource, Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
 use sn_domain::support::{TicketFilter, TicketStatus};
 use sn_domain::tariff::{DevicePolicy, Tariff, TariffSnapshot, months_for_days};
+use sn_domain::till::Till;
 use sn_domain::traffic::{GIB, TrafficPolicy};
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::start_param;
@@ -107,6 +108,7 @@ pub struct PaymentBrief {
     pub status: PaymentStatus,
     pub amount: Amount,
     pub provider: ProviderId,
+    pub till: Till,
     pub method: Option<String>,
 }
 
@@ -365,6 +367,7 @@ fn payment_brief(payment: Payment) -> PaymentBrief {
         status: payment.status,
         amount: payment.amount,
         provider: payment.provider,
+        till: payment.till,
         method: payment.method,
     }
 }

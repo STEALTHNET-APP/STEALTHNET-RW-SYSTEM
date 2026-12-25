@@ -15,6 +15,7 @@ use serde_json::Value;
 use sn_domain::access::Permission;
 use sn_domain::format::{group_digits, plural_ru};
 use sn_domain::ids::{CategoryId, TariffId};
+use sn_domain::till::Shop;
 use sn_store::{ActorKind, AuditEntry, Db, StoreResult};
 use std::collections::{BTreeMap, HashMap};
 
@@ -452,7 +453,8 @@ async fn payment_outages(
     Ok(rows
         .into_iter()
         .map(|(provider, start, end)| {
-            let name = labels::provider(titles, &provider);
+            let shop = Shop::parse_key(&provider);
+            let name = shop.till.named(&labels::provider(titles, shop.provider));
             let text = match end {
                 Some(end) => format!("Сбой оплат через {name}: {}", span(end - start)),
                 None => format!("Сбой оплат через {name}, идёт {}", span(f.now - start)),

@@ -585,6 +585,10 @@ impl PaymentProvider for Tribute {
         "Tribute"
     }
 
+    fn supports_tills(&self) -> bool {
+        false
+    }
+
     fn currencies(&self) -> &'static [Currency] {
         &[Currency::Usd, Currency::Rub]
     }

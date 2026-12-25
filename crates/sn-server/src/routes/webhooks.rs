@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use sn_domain::payment::PaymentStatus;
+use sn_domain::till::Till;
 use sn_payments::{WebhookReply, WebhookRequest};
 use sn_remnawave::webhook::SIGNATURE_HEADER;
 use sn_services::bot_webhook::{self, Inbound};
@@ -29,6 +30,12 @@ pub fn routes() -> Router<AppState> {
             "/api/webhooks/pay/{provider}/{kind}",
             post(payment_webhook_kind)
                 .get(payment_webhook_kind)
+                .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY)),
+        )
+        .route(
+            "/api/webhooks/pay/{provider}/{till}/{kind}",
+            post(payment_webhook_till)
+                .get(payment_webhook_till)
                 .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY)),
         )
         .route("/api/remnawave/webhook", post(remnawave_webhook))
@@ -72,6 +79,7 @@ fn payload(method: &Method, query: Option<&str>, body: Bytes) -> Bytes {
 }
 
 struct Incoming {
+    till: Till,
     route_suffix: Option<String>,
     peer: Option<SocketAddr>,
     query: Option<String>,
@@ -82,13 +90,14 @@ struct Incoming {
 async fn handle_payment(
     state: AppState,
     provider: String,
-    route_suffix: Option<String>,
+    (till, route_suffix): (Till, Option<String>),
     peer: Option<SocketAddr>,
     query: Option<String>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Response> {
     let incoming = Incoming {
+        till,
         route_suffix,
         peer,
         query,
@@ -105,6 +114,7 @@ async fn receive(
     legacy: bool,
 ) -> ApiResult<Response> {
     let Incoming {
+        till,
         route_suffix,
         peer,
         query,
@@ -130,7 +140,11 @@ async fn receive(
         query,
     };
     let inbox = state.services.inbox();
-    let hook = InboundWebhook { provider, request };
+    let hook = InboundWebhook {
+        provider,
+        till,
+        request,
+    };
     let response = if legacy {
         inbox.handle_legacy(hook).await?
     } else {
@@ -168,6 +182,7 @@ async fn legacy_webhook(
 ) -> ApiResult<Response> {
     let body = payload(&method, query.as_deref(), body);
     let incoming = Incoming {
+        till: Till::FIRST,
         route_suffix: None,
         peer: peer.map(|p| p.0.0),
         query,
@@ -188,6 +203,7 @@ async fn legacy_webhook_kind(
 ) -> ApiResult<Response> {
     let body = payload(&method, query.as_deref(), body);
     let incoming = Incoming {
+        till: Till::FIRST,
         route_suffix: None,
         peer: peer.map(|p| p.0.0),
         query,
@@ -210,13 +226,20 @@ async fn payment_webhook(
     handle_payment(
         state,
         provider,
-        None,
+        (Till::FIRST, None),
         peer.map(|p| p.0.0),
         query,
         headers,
         body,
     )
     .await
+}
+
+fn till_or_kind(tail: String) -> (Till, Option<String>) {
+    match Till::parse(&tail) {
+        Some(till) => (till, None),
+        None => (Till::FIRST, Some(tail)),
+    }
 }
 
 async fn payment_webhook_kind(
@@ -232,7 +255,32 @@ async fn payment_webhook_kind(
     handle_payment(
         state,
         provider,
-        Some(kind),
+        till_or_kind(kind),
+        peer.map(|p| p.0.0),
+        query,
+        headers,
+        body,
+    )
+    .await
+}
+
+async fn payment_webhook_till(
+    State(state): State<AppState>,
+    Path((provider, till, kind)): Path<(String, String, String)>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    method: Method,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let Some(till) = Till::parse(&till) else {
+        return Err(ApiError::not_found());
+    };
+    let body = payload(&method, query.as_deref(), body);
+    handle_payment(
+        state,
+        provider,
+        (till, Some(kind)),
         peer.map(|p| p.0.0),
         query,
         headers,
@@ -571,6 +619,7 @@ mod tests {
                     order_id: order.id,
                     client_id: client,
                     provider: ProviderId::from(providers::CLOUDPAYMENTS),
+                    till: Default::default(),
                     method: None,
                     amount: total.into(),
                     expires_at: None,
@@ -759,6 +808,7 @@ mod tests {
                     order_id: order.id,
                     client_id: client,
                     provider: ProviderId::from(providers::OVERPAY),
+                    till: Default::default(),
                     method: None,
                     amount: total.into(),
                     expires_at: None,
@@ -905,6 +955,7 @@ mod tests {
                     order_id: order.id,
                     client_id: client,
                     provider: ProviderId::from(providers::CRYPTOPAY),
+                    till: Default::default(),
                     method: None,
                     amount: total.into(),
                     expires_at: None,

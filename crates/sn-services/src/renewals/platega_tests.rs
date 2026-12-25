@@ -112,6 +112,7 @@ async fn configure(kit: &Kit, recurring: bool) {
 fn hook(body: Value) -> InboundWebhook {
     InboundWebhook {
         provider: providers::PLATEGA.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![
                 ("X-MerchantId".into(), MERCHANT.into()),

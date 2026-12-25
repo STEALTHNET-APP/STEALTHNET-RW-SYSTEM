@@ -942,7 +942,9 @@ pub async fn topup_start(
         .and_then(|found| {
             sn_payments::charge(
                 found.as_ref(),
-                &registry.config(found.id()),
+                &registry.config(
+                    registry.shop_for(found.id(), Some(sn_domain::access::ClientChannel::Bot)),
+                ),
                 &MethodsContext {
                     currency,
                     total: asked,

@@ -674,6 +674,10 @@ pub trait PaymentProvider: Send + Sync + 'static {
         false
     }
 
+    fn supports_tills(&self) -> bool {
+        true
+    }
+
     fn verifies_webhooks_by_api(&self) -> bool {
         false
     }

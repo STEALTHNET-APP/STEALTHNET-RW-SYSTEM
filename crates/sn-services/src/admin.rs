@@ -262,6 +262,7 @@ struct PaymentRow {
     order_id: i64,
     client_id: i64,
     provider: String,
+    till: i32,
     method: Option<String>,
     amount_minor: i64,
     currency: String,
@@ -284,6 +285,7 @@ impl TryFrom<PaymentRow> for Payment {
             order_id: OrderId(row.order_id),
             client_id: ClientId(row.client_id),
             provider: ProviderId(row.provider),
+            till: sn_store::till(row.till)?,
             method: row.method,
             pay_method: row.pay_method,
             amount: Amount::new(row.amount_minor, PayCurrency::parse(&row.currency)?),
@@ -914,6 +916,7 @@ impl<'a> AdminOps<'a> {
                             status: payment.status,
                             amount: payment.amount,
                             provider: payment.provider.clone(),
+                            till: payment.till,
                             method: payment.method.clone(),
                         });
                     }
@@ -990,7 +993,7 @@ impl<'a> AdminOps<'a> {
     ) -> ServiceResult<Page<Payment>> {
         let mut conn = self.services.store().conn().await?;
         let rows: Vec<PaymentRow> = sqlx::query_as(
-            "SELECT id, public_id, order_id, client_id, provider, method, amount_minor, currency, status, \
+            "SELECT id, public_id, order_id, client_id, provider, till, method, amount_minor, currency, status, \
              provider_txid, pay_url, expires_at, paid_at, created_at, pay_method FROM payments \
              WHERE ($1::text IS NULL OR status = $1) AND ($2::text IS NULL OR provider = $2) \
              AND ($3::bigint IS NULL OR client_id = $3) AND ($4::bigint IS NULL OR id < $4) \
@@ -1077,7 +1080,7 @@ impl<'a> AdminOps<'a> {
         let accepted = self
             .services
             .inbox()
-            .apply_outcome(payment.provider.as_str(), &outcome)
+            .apply_outcome(payment.shop(), &outcome)
             .await?;
         let result = match accepted {
             AcceptResult::Accepted { order_id, .. } => MarkPaidResult::Accepted { order_id },

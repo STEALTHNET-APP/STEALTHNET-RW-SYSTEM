@@ -8,6 +8,7 @@ use sn_domain::payment::{
     ADMIN_CANCELED_REASON, AUTORENEW_METHOD, CLIENT_CANCELED_REASON, RENEWAL_METHOD,
     REPLACED_DISCOUNT_REASON, REPLACED_REASON,
 };
+use sn_domain::till::Shop;
 use sn_modules::context::CoreApi;
 use sn_payments::INVOICE_FAILED;
 use sn_store::{Db, LockSpace};
@@ -456,6 +457,7 @@ pub(super) fn back_text(title: &str, sign: Sign, started: DateTime<Utc>, back: &
 #[derive(sqlx::FromRow)]
 struct TryRow {
     provider: String,
+    till: i32,
     client_id: i64,
     created_at: DateTime<Utc>,
     paid_at: Option<DateTime<Utc>>,
@@ -493,7 +495,7 @@ async fn tries(
 ) -> ServiceResult<BTreeMap<String, Vec<Try>>> {
     debug_assert!(NATIVE.contains(AUTORENEW_METHOD) && NATIVE.contains(RENEWAL_METHOD));
     let rows: Vec<TryRow> = sqlx::query_as(&format!(
-        "SELECT provider, client_id, created_at, paid_at, status, \
+        "SELECT provider, till, client_id, created_at, paid_at, status, \
            (pay_url IS NOT NULL OR provider_txid IS NOT NULL) AS issued, failure_reason \
          FROM payments WHERE created_at >= $1 AND {NATIVE} ORDER BY id"
     ))
@@ -503,7 +505,8 @@ async fn tries(
     let mut out: BTreeMap<String, Vec<Try>> = BTreeMap::new();
     for row in rows {
         let reason = row.failure_reason.as_deref();
-        out.entry(row.provider).or_default().push(Try {
+        let shop = Shop::new(&row.provider, sn_store::till(row.till)?);
+        out.entry(shop.key()).or_default().push(Try {
             client: row.client_id,
             at: row.created_at,
             paid_at: row.paid_at,
@@ -514,19 +517,20 @@ async fn tries(
     Ok(out)
 }
 
-async fn first_paid(db: &mut impl Db, provider: &str) -> ServiceResult<Option<DateTime<Utc>>> {
+async fn first_paid(db: &mut impl Db, shop: Shop<'_>) -> ServiceResult<Option<DateTime<Utc>>> {
     Ok(sqlx::query_scalar(&format!(
-        "SELECT paid_at FROM payments WHERE provider = $1 AND paid_at IS NOT NULL AND {NATIVE} \
+        "SELECT paid_at FROM payments WHERE provider = $1 AND till = $2 AND paid_at IS NOT NULL AND {NATIVE} \
          ORDER BY id LIMIT 1"
     ))
-    .bind(provider)
+    .bind(shop.provider)
+    .bind(shop.till.number())
     .fetch_optional(db.conn())
     .await?)
 }
 
 async fn usual(
     db: &mut impl Db,
-    provider: &str,
+    shop: Shop<'_>,
     now: DateTime<Utc>,
 ) -> ServiceResult<Option<Usual>> {
     type Row = (i64, i64, Option<DateTime<Utc>>, Option<f64>);
@@ -536,15 +540,16 @@ async fn usual(
          FROM (SELECT client_id, date_trunc('day', created_at) AS day, bool_or(paid_at IS NOT NULL) AS paid, \
                  min(paid_at) AS first, \
                  min(extract(epoch FROM paid_at - created_at)) AS wait \
-               FROM payments WHERE provider = $1 AND created_at >= $2 AND created_at < $3 AND {NATIVE} \
+               FROM payments WHERE provider = $1 AND till = $5 AND created_at >= $2 AND created_at < $3 AND {NATIVE} \
                  AND (pay_url IS NOT NULL OR provider_txid IS NOT NULL) \
                  AND (paid_at IS NOT NULL OR failure_reason IS NULL OR NOT failure_reason = ANY($4)) \
                GROUP BY 1, 2) d"
     ))
-    .bind(provider)
+    .bind(shop.provider)
     .bind(now - Duration::days(USUAL_DAYS))
     .bind(now - Duration::hours(LOOK_HOURS))
     .bind(DROPPED.map(str::to_string).to_vec())
+    .bind(shop.till.number())
     .fetch_one(db.conn())
     .await?;
     Ok(since.map(|since| Usual {
@@ -556,19 +561,24 @@ async fn usual(
 }
 
 impl AlertsOps<'_> {
-    fn provider_title(&self, id: &str) -> String {
-        self.services
+    fn provider_title(&self, key: &str) -> String {
+        let shop = Shop::parse_key(key);
+        let title = self
+            .services
             .payment_titles()
             .into_iter()
-            .find(|t| t.provider == id)
-            .map_or_else(|| id.to_string(), |t| t.title)
+            .find(|t| t.provider == shop.provider)
+            .map_or_else(|| shop.provider.to_string(), |t| t.title);
+        shop.till.named(&title)
     }
 
-    fn provider_live(&self, id: &str) -> bool {
+    fn provider_live(&self, key: &str) -> bool {
         let registry = self.services.payments();
-        Currency::ALL
-            .into_iter()
-            .any(|currency| registry.is_available(id, currency))
+        let shop = Shop::parse_key(key);
+        registry.open_tills(shop.provider).contains(&shop.till)
+            && Currency::ALL
+                .into_iter()
+                .any(|currency| registry.is_available(shop, currency))
     }
 
     pub(super) async fn payments_down(&self, config: &AlertsConfig) -> ServiceResult<Vec<Alert>> {
@@ -652,7 +662,7 @@ impl AlertsOps<'_> {
             }
             let found = match refused {
                 Some(found) => {
-                    let settled = first_paid(&mut tx, provider)
+                    let settled = first_paid(&mut tx, Shop::parse_key(provider))
                         .await?
                         .is_some_and(|at| now - at >= Duration::hours(SETTLED_FIRST_HOURS));
                     settled.then(|| {
@@ -663,7 +673,7 @@ impl AlertsOps<'_> {
                         )
                     })
                 }
-                None => usual(&mut tx, provider, now)
+                None => usual(&mut tx, Shop::parse_key(provider), now)
                     .await?
                     .and_then(|usual| unpaid(&recent, &usual, now))
                     .map(|found| {

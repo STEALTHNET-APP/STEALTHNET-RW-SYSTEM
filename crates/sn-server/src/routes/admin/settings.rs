@@ -25,8 +25,8 @@ use sn_services::remna_shared::{MoveView, SharedInput, SharedView};
 use sn_services::settings::{
     BotUpdate, CoreUpdate, EmailReminderUpdate, ModuleConfigUpdate, ModuleConfigView,
     PaymentsUpdate, ProviderDetails, ProviderUpdate, RemnaCheck, RemnaCheckRequest, RemnaUpdate,
-    SubscriptionSettingsUpdate, TelegramBonusUpdate, UsernamePreview, UsernameTemplateUpdate,
-    WebhookSecret,
+    SubscriptionSettingsUpdate, TelegramBonusUpdate, TillUpdate, TillUsage, UsernamePreview,
+    UsernameTemplateUpdate, WebhookSecret,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -73,6 +73,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/payments/providers/{id}/check", post(check_provider))
         .route("/payments/providers/{id}/catalog", get(provider_catalog))
+        .route(
+            "/payments/providers/{id}/second",
+            get(second_usage).patch(update_second).delete(remove_second),
+        )
+        .route("/payments/providers/{id}/second/check", post(check_second))
         .route("/payments/providers/{id}/renewals", get(provider_renewals))
         .route(
             "/payments/providers/{id}/renewal-terms",
@@ -572,6 +577,72 @@ async fn update_provider(
             .services
             .settings_ops()
             .update_provider_as(&id, &body, admin.0.admin_id, &granted)
+            .await?,
+    ))
+}
+
+async fn update_second(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<TillUpdate>,
+) -> ApiResult<Json<ProviderDetails>> {
+    admin.require(Permission::Settings)?;
+    let granted: Vec<Permission> = Permission::ALL
+        .into_iter()
+        .filter(|permission| admin.can(*permission))
+        .collect();
+    Ok(Json(
+        state
+            .services
+            .settings_ops()
+            .update_till(&id, &body, admin.0.admin_id, &granted)
+            .await?,
+    ))
+}
+
+async fn second_usage(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<TillUsage>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(state.services.settings_ops().till_usage(&id).await?))
+}
+
+#[derive(Deserialize)]
+struct RemoveSecond {
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn remove_second(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<RemoveSecond>,
+) -> ApiResult<Json<ProviderDetails>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .settings_ops()
+            .remove_till(&id, query.confirm, admin.0.admin_id)
+            .await?,
+    ))
+}
+
+async fn check_second(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<sn_payments::CheckRecord>> {
+    admin.require(Permission::Settings)?;
+    Ok(Json(
+        state
+            .services
+            .settings_ops()
+            .check_till(&id, admin.0.admin_id)
             .await?,
     ))
 }

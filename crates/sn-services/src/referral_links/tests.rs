@@ -112,6 +112,7 @@ async fn paid(kit: &Kit, payer: ClientId, amount: Amount) -> PaymentId {
                 order_id: order.id,
                 client_id: payer,
                 provider: ProviderId::from("testpay"),
+                till: Default::default(),
                 method: None,
                 amount,
                 expires_at: None,

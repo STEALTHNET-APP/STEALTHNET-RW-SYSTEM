@@ -159,6 +159,7 @@ async fn pays(services: &Services, client: ClientId, minor: i64) {
                 order_id: order.id,
                 client_id: client,
                 provider: ProviderId::from(providers::CRYPTOPAY),
+                till: Default::default(),
                 method: None,
                 amount: amount.into(),
                 expires_at: None,

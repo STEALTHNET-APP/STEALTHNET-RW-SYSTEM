@@ -2720,6 +2720,7 @@ async fn legacy_hook(env: &Env, body: &str, signature: &str) -> sn_payments::Web
         .inbox()
         .handle_legacy(crate::inbox::InboundWebhook {
             provider: "cryptopay".into(),
+            till: Default::default(),
             request,
         })
         .await

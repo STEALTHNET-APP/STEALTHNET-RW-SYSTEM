@@ -146,7 +146,7 @@ export type ReferralCredit = {
   level: number;
   percent: number;
   client: Person & { telegram_id?: string | null; email?: string | null };
-  payment: { id: string; number: number; status: string; amount: Amount; provider: string; method: string | null };
+  payment: { id: string; number: number; status: string; amount: Amount; provider: string; till?: number; method: string | null };
   paid_at: string | null;
   order: OrderBrief | null;
 };
@@ -160,6 +160,7 @@ export type HistoryItem = { at: string } & (
         status: 'paid' | 'partially_refunded' | 'refunded' | 'failed' | string;
         amount: Amount;
         provider: string;
+        till?: number;
         method: string | null;
       };
       order: OrderBrief | null;

@@ -57,6 +57,7 @@ pub mod svg;
 pub mod tariff;
 pub mod tariff_texts;
 pub mod theme;
+pub mod till;
 pub mod traffic;
 pub mod username_template;
 pub mod video;

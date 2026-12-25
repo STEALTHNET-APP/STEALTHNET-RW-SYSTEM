@@ -36,6 +36,7 @@ mod polling;
 mod receipt;
 mod refund_cut;
 mod resume;
+mod tills;
 mod tribute;
 
 const KASSA: &str = "kassa";
@@ -361,6 +362,7 @@ async fn kassa_topup(kit: &Kit, client_id: ClientId, minor: i64) -> Payment {
 fn kassa_hook(secret: &str, body: &serde_json::Value) -> InboundWebhook {
     InboundWebhook {
         provider: KASSA.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![("x-kassa-secret".into(), secret.into())],
             body: Bytes::from(body.to_string()),
@@ -493,6 +495,7 @@ async fn pending(
             order_id: order.id,
             client_id,
             provider: ProviderId::from(provider),
+            till: Default::default(),
             method: None,
             amount,
             expires_at,
@@ -516,6 +519,7 @@ async fn extra_payment(
             order_id,
             client_id,
             provider: ProviderId::from(provider),
+            till: Default::default(),
             method: None,
             amount,
             expires_at: None,
@@ -533,6 +537,7 @@ fn crypto_hook(payment: Uuid, amount: &str, update_id: i64) -> InboundWebhook {
     .to_string();
     InboundWebhook {
         provider: providers::CRYPTOPAY.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![(
                 "crypto-pay-api-signature".into(),
@@ -2000,6 +2005,7 @@ async fn вебхук_ненастроенной_системы_получает
     };
     let hook = |provider: &str, fill: u8, ip: &str| InboundWebhook {
         provider: provider.into(),
+        till: Default::default(),
         request: WebhookRequest {
             headers: vec![("user-agent".into(), "probe/1.0".into())],
             body: Bytes::from(vec![fill; 4096]),

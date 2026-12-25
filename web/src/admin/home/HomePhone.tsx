@@ -270,7 +270,7 @@ export function HomePhone() {
                       <strong className="num">{amountText(p.amount)}</strong>
                     </span>
                     <span className="hp-note muted hp-ell">
-                      {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method))}
+                      {orderLine(p.order)} · {lowerFirst(methodText(p.provider, p.method, p.till))}
                     </span>
                     <span className={`hp-note ${status.tone}`}>{status.text.charAt(0).toUpperCase() + status.text.slice(1)}</span>
                   </span>

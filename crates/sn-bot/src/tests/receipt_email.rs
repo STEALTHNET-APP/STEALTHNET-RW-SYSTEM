@@ -409,7 +409,12 @@ async fn юkassa_спрашивает_почту_только_с_чеками() 
         async move {
             services
                 .checkout()
-                .email_needed(client.id, providers::YOOKASSA, Some("bank_card"))
+                .email_needed(
+                    client.id,
+                    providers::YOOKASSA,
+                    Some("bank_card"),
+                    sn_services::checkout::Channel::Bot,
+                )
                 .await
                 .unwrap()
         }
@@ -422,7 +427,12 @@ async fn юkassa_спрашивает_почту_только_с_чеками() 
     assert_eq!(
         services
             .checkout()
-            .receipt_step(client.id, providers::YOOKASSA, Some("bank_card"))
+            .receipt_step(
+                client.id,
+                providers::YOOKASSA,
+                Some("bank_card"),
+                sn_services::checkout::Channel::Bot
+            )
             .await
             .unwrap(),
         sn_services::checkout::ReceiptStep::Choice,

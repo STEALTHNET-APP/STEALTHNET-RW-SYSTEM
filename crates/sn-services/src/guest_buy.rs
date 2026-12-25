@@ -327,7 +327,7 @@ impl<'a> GuestBuy<'a> {
         let ready = registry.providers().iter().any(|provider| {
             provider.kind() == ProviderKind::External
                 && !provider.needs_telegram()
-                && registry.is_available(provider.id(), currency)
+                && registry.available_in(provider.id(), Some(ClientChannel::Cabinet), currency)
                 && registry.allowed_in(provider.id(), ClientChannel::Cabinet)
         });
         (!ready).then_some(

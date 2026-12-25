@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use sn_domain::ids::{AdminId, ClientId, OrderId, PaymentId, RefundId, SubscriptionId};
 use sn_domain::money::{Amount, PayCurrency};
 use sn_domain::payment::{Refund, RefundMethod, RefundSubscriptionAction};
+use sn_domain::till::{Shop, Till};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -12,6 +13,7 @@ pub struct SavedMethodRecord {
     pub id: i64,
     pub client_id: ClientId,
     pub provider: String,
+    pub till: Till,
     pub token: SealedSecret,
     pub title: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -20,6 +22,7 @@ pub struct SavedMethodRecord {
 #[derive(sqlx::FromRow)]
 struct SavedMethodRow {
     id: i64,
+    till: i32,
     token_nonce: Vec<u8>,
     token_ciphertext: Vec<u8>,
     title: Option<String>,
@@ -35,13 +38,14 @@ impl<'c> SavedMethodsRepo<'c> {
         SavedMethodsRepo { conn }
     }
 
-    pub async fn save(
+    pub async fn save<'s>(
         &mut self,
         client_id: ClientId,
-        provider: &str,
+        shop: impl Into<Shop<'s>>,
         token: &SealedSecret,
         title: Option<&str>,
     ) -> StoreResult<i64> {
+        let Shop { provider, till } = shop.into();
         sqlx::query(
             "UPDATE saved_payment_methods SET revoked_at = now() WHERE client_id = $1 AND provider = $2 AND revoked_at IS NULL",
         )
@@ -50,14 +54,15 @@ impl<'c> SavedMethodsRepo<'c> {
         .execute(&mut *self.conn)
         .await?;
         Ok(sqlx::query_scalar(
-            "INSERT INTO saved_payment_methods (client_id, provider, token_nonce, token_ciphertext, title) \
-             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            "INSERT INTO saved_payment_methods (client_id, provider, token_nonce, token_ciphertext, title, till) \
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         )
         .bind(client_id.0)
         .bind(provider)
         .bind(&token.nonce)
         .bind(&token.ciphertext)
         .bind(title)
+        .bind(till.number())
         .fetch_one(&mut *self.conn)
         .await?)
     }
@@ -85,24 +90,28 @@ impl<'c> SavedMethodsRepo<'c> {
         provider: &str,
     ) -> StoreResult<Option<SavedMethodRecord>> {
         let row: Option<SavedMethodRow> = sqlx::query_as(
-            "SELECT id, token_nonce, token_ciphertext, title, created_at FROM saved_payment_methods \
+            "SELECT id, till, token_nonce, token_ciphertext, title, created_at FROM saved_payment_methods \
              WHERE client_id = $1 AND provider = $2 AND revoked_at IS NULL",
         )
         .bind(client_id.0)
         .bind(provider)
         .fetch_optional(&mut *self.conn)
         .await?;
-        Ok(row.map(|row| SavedMethodRecord {
-            id: row.id,
-            client_id,
-            provider: provider.to_string(),
-            token: SealedSecret {
-                nonce: row.token_nonce,
-                ciphertext: row.token_ciphertext,
-            },
-            title: row.title,
-            created_at: row.created_at,
-        }))
+        row.map(|row| {
+            Ok(SavedMethodRecord {
+                id: row.id,
+                client_id,
+                provider: provider.to_string(),
+                till: super::payments::till(row.till)?,
+                token: SealedSecret {
+                    nonce: row.token_nonce,
+                    ciphertext: row.token_ciphertext,
+                },
+                title: row.title,
+                created_at: row.created_at,
+            })
+        })
+        .transpose()
     }
 
     pub async fn revoke(&mut self, id: i64) -> StoreResult<()> {
