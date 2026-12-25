@@ -163,7 +163,7 @@ pub async fn refresh_since(
     db: &mut impl Db,
     since: DateTime<Utc>,
     currency: Currency,
-    islands: &[i64],
+    clients: &[i64],
 ) -> StoreResult<usize> {
     sqlx::query(&format!(
         "{CLIENT_UPSERT}{CLIENT_SELECT} WHERE NOT c.awaiting_payment \
@@ -182,14 +182,16 @@ pub async fn refresh_since(
     sqlx::query(&CONNECTED.replace(
         "$FILTER",
         "sb.client_id IN (SELECT client_id FROM subscriptions \
-           WHERE first_connected_at > $1 - interval '1 day')",
+           WHERE first_connected_at > $1 - interval '1 day' \
+           UNION ALL SELECT unnest($2::bigint[]))",
     ))
     .bind(since)
+    .bind(clients)
     .execute(db.conn())
     .await?;
-    if !islands.is_empty() {
+    if !clients.is_empty() {
         sqlx::query(&FIRST_ISLANDS.replace("$CLIENTS", "unnest($1::bigint[]) c(id)"))
-            .bind(islands)
+            .bind(clients)
             .execute(db.conn())
             .await?;
     }

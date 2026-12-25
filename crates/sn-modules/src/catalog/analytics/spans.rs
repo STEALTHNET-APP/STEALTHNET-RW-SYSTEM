@@ -197,6 +197,32 @@ type OrderRow = (
     Option<i64>,
 );
 
+async fn former_owners(db: &mut impl Db, clients: &[i64]) -> StoreResult<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT s.client_id FROM orders o JOIN analytics_spans s ON s.order_id = o.id \
+         WHERE o.client_id = ANY($1) AND s.client_id <> o.client_id",
+    )
+    .bind(clients)
+    .fetch_all(db.conn())
+    .await?)
+}
+
+async fn forget(db: &mut impl Db, clients: &[i64]) -> StoreResult<()> {
+    sqlx::query("DELETE FROM analytics_spans WHERE client_id = ANY($1)")
+        .bind(clients)
+        .execute(db.conn())
+        .await?;
+    sqlx::query("DELETE FROM analytics_islands WHERE client_id = ANY($1)")
+        .bind(clients)
+        .execute(db.conn())
+        .await?;
+    sqlx::query("DELETE FROM analytics_terms WHERE client_id = ANY($1)")
+        .bind(clients)
+        .execute(db.conn())
+        .await?;
+    Ok(())
+}
+
 async fn rebuild(db: &mut impl Db, clients: &[i64], currency: Currency) -> StoreResult<()> {
     let rows: Vec<OrderRow> = sqlx::query_as(
         "SELECT o.id, o.client_id, o.subscription_id, o.kind, o.paid_at, \
@@ -214,18 +240,6 @@ async fn rebuild(db: &mut impl Db, clients: &[i64], currency: Currency) -> Store
     .bind(currency.code())
     .fetch_all(db.conn())
     .await?;
-    sqlx::query("DELETE FROM analytics_spans WHERE client_id = ANY($1)")
-        .bind(clients)
-        .execute(db.conn())
-        .await?;
-    sqlx::query("DELETE FROM analytics_islands WHERE client_id = ANY($1)")
-        .bind(clients)
-        .execute(db.conn())
-        .await?;
-    sqlx::query("DELETE FROM analytics_terms WHERE client_id = ANY($1)")
-        .bind(clients)
-        .execute(db.conn())
-        .await?;
     let mut span_cols = SpanColumns::default();
     let mut term_cols = TermColumns::default();
     let mut island_cols = IslandColumns::default();
@@ -446,13 +460,24 @@ pub async fn refresh(
     };
     let clients: Vec<i64> = match since {
         Some((since, _)) => {
-            sqlx::query_scalar(
+            let mut clients: Vec<i64> = sqlx::query_scalar(
                 "SELECT DISTINCT client_id FROM orders \
                  WHERE updated_at > $1 AND kind IN ('new', 'renewal', 'change')",
             )
             .bind(since)
             .fetch_all(tx.conn())
-            .await?
+            .await?;
+            let mut former = Vec::new();
+            for chunk in clients.chunks(CHUNK) {
+                former.extend(former_owners(&mut tx, chunk).await?);
+            }
+            clients.extend(former);
+            clients.sort_unstable();
+            clients.dedup();
+            for chunk in clients.chunks(CHUNK) {
+                forget(&mut tx, chunk).await?;
+            }
+            clients
         }
         None => {
             sqlx::query("DELETE FROM analytics_spans")

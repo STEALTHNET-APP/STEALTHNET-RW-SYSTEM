@@ -6,6 +6,7 @@ mod clients;
 mod daily;
 mod days;
 mod infra;
+mod joined;
 mod leaving;
 mod lists;
 mod marks;

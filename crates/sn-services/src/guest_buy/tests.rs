@@ -8,6 +8,7 @@ use sn_domain::access::{ClientChannel, ClientPrincipal};
 use sn_domain::ids::AdminId;
 use sn_domain::payment::{RefundMethod, RefundSubscriptionAction};
 use sn_domain::tariff::Tariff;
+use sn_modules::catalog::analytics;
 use sn_modules::catalog::mail::MailModule;
 use sn_payments::{PaymentRef, ProviderStatus, WebhookOutcome, WebhookReply};
 use sn_remnawave::RemnawaveApi;
@@ -737,6 +738,58 @@ async fn дни_складываются_один_раз_с_подпиской_�
             .ended_at
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn аналитика_считает_добавленную_покупку_за_новым_владельцем() {
+    let Some(shop) = shop().await else { return };
+    let separate = shop.member(711, "separate@example.com", true).await;
+    let summed = shop.member(712, "summed@example.com", true).await;
+    provision(&shop.kit, summed.client_id, &shop.tariff, 30).await;
+    let store = shop.kit.services.store().clone();
+    let currency = shop.kit.services.settings().currency;
+    for (owner, email, way) in [
+        (&separate, "separate@example.com", JoinWay::Subscription),
+        (&summed, "summed@example.com", JoinWay::Days),
+    ] {
+        let started = shop.bought(email).await;
+        let guest = shop.guest(&started).await;
+        let order = order_by_public_id(&shop.kit.services, started.order_id).await;
+        analytics::spans::refresh(&store, currency, None)
+            .await
+            .unwrap();
+        shop.later(Duration::hours(1));
+        let offers = shop.buy().offers(owner).await.unwrap();
+        assert_eq!(shop.buy().join(owner, offers[0].id).await.unwrap(), way);
+        for _ in 0..2 {
+            let done = analytics::spans::refresh(&store, currency, None)
+                .await
+                .unwrap();
+            assert!(!done.full);
+            let mut conn = store.conn().await.unwrap();
+            for table in ["analytics_spans", "analytics_payments"] {
+                let owners: Vec<i64> = sqlx::query_scalar(&format!(
+                    "SELECT client_id FROM {table} WHERE order_id = $1"
+                ))
+                .bind(order.id.0)
+                .fetch_all(sn_store::Db::conn(&mut conn))
+                .await
+                .unwrap();
+                assert_eq!(owners, [owner.client_id.0], "{table}");
+            }
+            let left: i64 = sqlx::query_scalar(
+                "SELECT (SELECT count(*) FROM analytics_spans WHERE client_id = $1) \
+                      + (SELECT count(*) FROM analytics_islands WHERE client_id = $1) \
+                      + (SELECT count(*) FROM analytics_terms WHERE client_id = $1) \
+                      + (SELECT count(*) FROM analytics_clients WHERE client_id = $1)",
+            )
+            .bind(guest.0)
+            .fetch_one(sn_store::Db::conn(&mut conn))
+            .await
+            .unwrap();
+            assert_eq!(left, 0);
+        }
+    }
 }
 
 #[tokio::test]
