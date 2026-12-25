@@ -87,6 +87,7 @@ mod faq;
 mod featured_term;
 mod freekassa;
 mod gift_cancel;
+mod gift_promo_field;
 mod gram;
 mod guest_buy;
 mod heleket;

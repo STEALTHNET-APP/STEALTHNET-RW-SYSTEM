@@ -6,6 +6,7 @@ use sn_domain::settings::keys;
 use sn_domain::subscription::SubscriptionKind;
 use sn_domain::traffic::TrafficReset;
 use sn_modules::catalog::gifts::{GiftStatus, TEMPLATE_READY, TEMPLATE_REDEEMED};
+use sn_modules::catalog::promo::PromoScope;
 use sn_modules::catalog::promolinks::{self, NewLink};
 
 fn remnawave() -> Arc<sn_remnawave::fake::FakeRemnawave> {
@@ -1190,6 +1191,16 @@ async fn пакеты_одинакового_срока_различимы_до_
 }
 
 async fn gift_code(services: &Services, code: &str, percent: u8, others_only: bool) {
+    scoped_code(services, code, percent, others_only, PromoScope::Gift).await;
+}
+
+async fn scoped_code(
+    services: &Services,
+    code: &str,
+    percent: u8,
+    others_only: bool,
+    scope: PromoScope,
+) {
     sn_modules::catalog::promo::create(
         &services.module_context(),
         &NewPromo {
@@ -1203,7 +1214,7 @@ async fn gift_code(services: &Services, code: &str, percent: u8, others_only: bo
             tariff_ids: Vec::new(),
             note: None,
             first_tariff_id: None,
-            scope: sn_modules::catalog::promo::PromoScope::Gift,
+            scope,
             others_only,
         },
         None,
@@ -1230,8 +1241,8 @@ async fn промокод_вводится_при_покупке_подарка_
     let ask = format!("gpc:{pick}");
     let buttons = last_buttons(&server).await;
     assert!(
-        !buttons.contains(&ask),
-        "без промокодов на подарки экран прежний: {buttons:?}"
+        buttons.contains(&ask),
+        "промокод можно ввести и без кодов на подарки: {buttons:?}"
     );
 
     gift_code(&services, "FORFRIEND", 50, true).await;
@@ -1278,6 +1289,42 @@ async fn промокод_вводится_при_покупке_подарка_
         1,
         "повторное нажатие второй раз не списывает"
     );
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn код_для_своей_подписки_в_подарке_отвечает_понятной_причиной() {
+    let Some((db, services, server, ctx)) = setup().await else {
+        return;
+    };
+    enable(&services, ModuleId::Gifts).await;
+    services
+        .modules()
+        .set_enabled(services.store(), ModuleId::Promo, false, None)
+        .await
+        .unwrap();
+    services.set_remna(Some(remnawave()));
+    let tariff = standard(&db).await;
+    let pick = format!("{}:{}", tariff.id, tariff.periods[0].id);
+    let ask = format!("gpc:{pick}");
+    handle_update(&ctx, text_update(1, 743, "/start")).await;
+    handle_update(&ctx, callback_update(2, 743, &format!("gp:{pick}"))).await;
+    assert!(
+        !last_buttons(&server).await.contains(&ask),
+        "без модуля промокодов вводить нечего"
+    );
+
+    enable(&services, ModuleId::Promo).await;
+    scoped_code(&services, "MYSELF", 50, false, PromoScope::Own).await;
+    handle_update(&ctx, callback_update(3, 743, &format!("gp:{pick}"))).await;
+    assert!(last_buttons(&server).await.contains(&ask));
+    handle_update(&ctx, callback_update(4, 743, &ask)).await;
+    handle_update(&ctx, text_update(5, 743, "myself")).await;
+    let refused = last_text(&server).await;
+    assert!(refused.contains("не действует на подарки"), "{refused}");
+    let buttons = last_buttons(&server).await;
+    assert!(buttons.contains(&ask), "{buttons:?}");
+    assert!(buttons.contains(&format!("gp:{pick}")), "{buttons:?}");
     db.cleanup().await;
 }
 

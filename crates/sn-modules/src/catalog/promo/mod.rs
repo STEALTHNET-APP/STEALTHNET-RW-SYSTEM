@@ -30,7 +30,7 @@ use std::future::Future;
 use std::net::IpAddr;
 use tracing::Instrument;
 
-pub use scope::{PromoScope, gifts_accept_codes, others_only};
+pub use scope::{PromoScope, others_only};
 pub use store::ListFilter;
 
 pub const BOT_ENTRY: &str = "promo";
@@ -451,6 +451,10 @@ pub fn evaluate(
     purpose: Purpose,
 ) -> Result<(), PromoRejection> {
     validity(code, now)?;
+    if matches!(purpose, Purpose::Gift { .. }) {
+        kind_fits(code, purpose)?;
+        scope::fits(code, purpose)?;
+    }
     applicability(code, purpose)?;
     limits(code, &usage.for_purpose(purpose))?;
     kind_fits(code, purpose)?;

@@ -312,6 +312,23 @@ fn область_кода_проверяется_для_своей_подпис
         evaluate(&days, &usage, now(), gift),
         Err(PromoRejection::DaysCode)
     );
+    let mut other = code(PromoKind::Percent { percent: 5 });
+    other.tariff_ids = vec![TariffId(2)];
+    let spent = Usage {
+        active_total: 1,
+        client_active: 1,
+        ..Usage::default()
+    };
+    for usage in [&usage, &spent] {
+        assert_eq!(
+            evaluate(&other, usage, now(), gift),
+            Err(PromoRejection::NotForGifts)
+        );
+    }
+    assert_eq!(
+        evaluate(&other, &usage, now(), checkout()),
+        Err(PromoRejection::WrongTariff)
+    );
     let mut first = code(PromoKind::Percent { percent: 5 });
     first.scope = PromoScope::All;
     first.first_purchase_only = true;

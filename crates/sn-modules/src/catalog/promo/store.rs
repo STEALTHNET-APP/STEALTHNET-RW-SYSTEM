@@ -255,17 +255,6 @@ pub async fn usage(
     })
 }
 
-pub async fn gift_code_open(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM promo_codes WHERE scope <> 'own' AND active \
-           AND (valid_from IS NULL OR valid_from <= $1) \
-           AND (valid_until IS NULL OR valid_until > $1))",
-    )
-    .bind(now)
-    .fetch_one(db.conn())
-    .await?)
-}
-
 pub async fn others_only(db: &mut impl Db, promo_id: i64) -> StoreResult<bool> {
     let found: Option<bool> =
         sqlx::query_scalar("SELECT others_only FROM promo_codes WHERE id = $1")

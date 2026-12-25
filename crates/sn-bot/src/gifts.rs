@@ -360,7 +360,7 @@ async fn quote(
         lines.add(ui::text(c, "buy.no_methods", &[]));
     }
     let pick = format!("{}:{}", request.tariff_id, request.period_id);
-    keyboard = keyboard.push(crate::gift_promo::button(turn, c, &pick).await?);
+    keyboard = keyboard.push(crate::gift_promo::button(turn, c, &pick));
     let back = match single {
         Some(_) => "gb".to_string(),
         None => format!("gt:{}", request.tariff_id),

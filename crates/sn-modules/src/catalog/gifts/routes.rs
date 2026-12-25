@@ -3,7 +3,6 @@ use super::{
     ListFilter, MyGift, RedeemPreview, Redeemed, SettingsUpdate, SettingsView,
 };
 use crate::catalog::installation_currency;
-use crate::catalog::promo::gifts_accept_codes;
 use crate::catalog::web::{Admin, Customer, WebError, drop_fields, json_value};
 use crate::context::{GrantTarget, ModuleContext};
 use axum::extract::{Path, Query, State};
@@ -151,8 +150,7 @@ async fn offers(
         offers: super::offers(&mut conn, currency, ctx.core.now(), core.remna_offset()).await?,
         code_days: settings.code_days,
         separate_redeem: settings.separate_redeem,
-        promo: ctx.core.module_enabled(ModuleId::Promo)
-            && gifts_accept_codes(&mut conn, ctx.core.now()).await?,
+        promo: ctx.core.module_enabled(ModuleId::Promo),
         featured: core.landing.featured(),
     }))
 }

@@ -155,26 +155,12 @@ pub fn notes(c: &BotContent, view: &ItemQuoteView, lines: &mut Lines) {
     lines.add(ui::text(c, key, &[("promotion", Text(&promotion.name))]));
 }
 
-pub async fn button(
-    turn: &Turn<'_>,
-    c: &BotContent,
-    pick: &str,
-) -> Result<Option<Button>, BotError> {
-    let services = turn.services();
+pub fn button(turn: &Turn<'_>, c: &BotContent, pick: &str) -> Option<Button> {
     if turn.session.gift_promo.is_some() {
-        return Ok(ui::button(
-            c,
-            "buy.btn.promo_remove",
-            &[],
-            format!("{REMOVE}:{pick}"),
-        ));
+        return ui::button(c, "buy.btn.promo_remove", &[], format!("{REMOVE}:{pick}"));
     }
-    if !services.modules().is_enabled(ModuleId::Promo) {
-        return Ok(None);
+    if !turn.services().modules().is_enabled(ModuleId::Promo) {
+        return None;
     }
-    let mut conn = services.store().conn().await?;
-    if !promo::gifts_accept_codes(&mut conn, services.now()).await? {
-        return Ok(None);
-    }
-    Ok(ui::button(c, "buy.btn.promo", &[], format!("{ASK}:{pick}")))
+    ui::button(c, "buy.btn.promo", &[], format!("{ASK}:{pick}"))
 }

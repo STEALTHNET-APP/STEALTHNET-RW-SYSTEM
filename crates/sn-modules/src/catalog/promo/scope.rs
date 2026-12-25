@@ -1,6 +1,5 @@
 use super::{NewPromo, PromoCode, PromoKind, PromoRejection, Purpose, Usage, invalid, store};
 use crate::error::ModuleError;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::ids::TariffId;
 use sn_domain::module::ModuleId;
@@ -95,8 +94,4 @@ pub(super) fn validate(new: &NewPromo, kind: PromoKind) -> Result<(), ModuleErro
 
 pub async fn others_only(db: &mut impl Db, promo_id: i64) -> StoreResult<bool> {
     store::others_only(db, promo_id).await
-}
-
-pub async fn gifts_accept_codes(db: &mut impl Db, now: DateTime<Utc>) -> StoreResult<bool> {
-    store::gift_code_open(db, now).await
 }
