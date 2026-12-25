@@ -461,6 +461,21 @@ span.mce-icon {
   flex: 1 1 auto;
 }
 
+.mce-tab-own {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mce-twice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .mce-tab-tools {
   display: flex;
   flex: 0 0 auto;

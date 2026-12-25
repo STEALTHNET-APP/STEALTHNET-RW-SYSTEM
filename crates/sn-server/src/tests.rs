@@ -108,6 +108,7 @@ mod miniapp;
 mod module_hooks;
 mod module_packages;
 mod module_pages_access;
+mod module_places;
 mod multi_bots;
 mod multi_subscriptions;
 mod new_devices_offer;

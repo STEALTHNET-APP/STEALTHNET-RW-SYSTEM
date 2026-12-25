@@ -14,17 +14,21 @@ import {
   leadsTo,
   linkIcon,
   linkUrl,
+  moduleOf,
+  moduleTabs,
   normalizeConfig,
   personFirst,
   pick,
   profileBlock,
   profileButtons,
   profileOn,
+  rowsWithModules,
   say,
   shownBanners,
   siteFriendsName,
   shownTo,
   standardConfig,
+  wantsModules,
   withName,
   withPercent,
 } from './config.ts';
@@ -304,4 +308,40 @@ test('ссылка на раздел ищется в баннерах, кноп�
   assert.equal(find({ profile: [{ kind: 'links', items: [own] }] }), true);
   assert.equal(find({ profile: [{ kind: 'links', items: [{ ...own, on: false }] }] }), false);
   assert.equal(find({ profile: [{ kind: 'links', on: false, items: [own] }] }), false);
+});
+
+test('модуль без правок стоит последним, а поставленный второй раз не появляется', () => {
+  const names = (items) => rowsWithModules(items, ['bonus', 'game']).map((item) => item.std ?? item.to);
+  const standard = homeBlock(standardConfig(), 'sections').items;
+  assert.deepEqual(names(standard).slice(-3), ['support', 'module:bonus', 'module:game']);
+  const moved = homeBlock(normalizeConfig({ home: [{ kind: 'sections', items: [{ to: 'module:game' }, { to: 'module:game' }, { to: 'module:bonus', on: false }] }] }), 'sections').items;
+  assert.deepEqual(names(moved).filter((name) => name.startsWith('module:')), ['module:game', 'module:bonus']);
+  assert.equal(moved.find((item) => item.to === 'module:bonus').on, false);
+  assert.equal(moved.length, 10);
+});
+
+test('модуль в меню внизу: вкладка остаётся одна и подсвечивается на своём экране', () => {
+  const config = normalizeConfig({ tabs: [{ std: 'home' }, { std: 'plans' }, { to: 'module:bonus' }, { to: 'module:bonus' }, { to: 'https://example.com' }, { std: 'profile' }] });
+  assert.deepEqual(config.tabs, [{ std: 'home' }, { std: 'plans' }, { to: 'module:bonus' }, { std: 'profile' }]);
+  assert.ok(moduleTabs(config));
+  assert.ok(!moduleTabs(standardConfig()));
+  assert.equal(currentTab(config.tabs, '/app/m/bonus'), 'module:bonus');
+  assert.equal(currentTab(config.tabs, '/app/m/bonus-2'), null);
+  assert.equal(currentTab(config.tabs, '/app'), 'home');
+});
+
+test('список модулей нужен, только когда модулю есть где стоять', () => {
+  const hidden = { kind: 'sections', on: false };
+  assert.ok(wantsModules(standardConfig()));
+  assert.ok(!wantsModules(normalizeConfig({ home: [hidden] })));
+  assert.ok(wantsModules(normalizeConfig({ home: [hidden], profile: [{ kind: 'links', items: [{ to: 'module:bonus' }] }] })));
+  assert.ok(!wantsModules(normalizeConfig({ home: [hidden], profile: [{ kind: 'links', items: [{ to: 'module:bonus', on: false }] }] })));
+  assert.ok(wantsModules(normalizeConfig({ home: [hidden, { kind: 'banners', items: [{ to: 'module:bonus' }] }] })));
+});
+
+test('номер модуля в ссылке только разрешённый', () => {
+  assert.equal(moduleOf('module:wolf-moons2'), 'wolf-moons2');
+  for (const bad of ['module:', 'module:a', 'module:2game', 'module:../x', 'game', null, 5]) {
+    assert.equal(moduleOf(bad), null);
+  }
 });

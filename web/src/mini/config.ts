@@ -1,3 +1,4 @@
+import type { ExtButton } from '../lib/extModules';
 import type { Lang } from '../lib/i18n';
 import type { IconName } from '../lib/icons';
 import type { FirstPayments, FriendBonus, FriendGift } from '../lib/referral';
@@ -65,7 +66,7 @@ export type AccountBlock = { kind: 'account' };
 export type ProfileBlock = PersonBlock | BalanceBlock | FriendsBlock | HelpBlock | LinksBlock | DocumentsBlock | AccountBlock;
 export type ProfileKind = ProfileBlock['kind'];
 
-export type Tab = { std: SectionKey; label?: Phrase };
+export type Tab = { std?: SectionKey; to?: string; label?: Phrase; icon?: Glyph };
 
 export type Header = { balance: boolean; avatar: boolean };
 
@@ -131,6 +132,24 @@ const PATHS: Record<SectionKey, string> = {
 const HOME_PATHS = ['/app', '/app/', '/app/topup', '/app/payments', '/app/roulette', '/app/promo'];
 
 const SECTIONS = new Set<string>(Object.keys(PATHS));
+
+const MODULE = /^module:([a-z][a-z0-9-]{1,39})$/;
+
+export function moduleOf(to: unknown): string | null {
+  return typeof to === 'string' ? (MODULE.exec(to)?.[1] ?? null) : null;
+}
+
+export function moduleTarget(module: string): string {
+  return `module:${module}`;
+}
+
+export function moduleIn(item: { std?: SectionKey; to?: string | null }): string | null {
+  return item.std ? null : moduleOf(item.to);
+}
+
+export function hasModule(items: Array<{ std?: SectionKey; to?: string | null }>, module: string): boolean {
+  return items.some((item) => moduleIn(item) === module);
+}
 
 export function isSection(value: unknown): value is SectionKey {
   return typeof value === 'string' && SECTIONS.has(value);
@@ -210,6 +229,10 @@ function itemsOf(raw: unknown, sections: SectionKey[]): Item[] {
   const out: Item[] = [];
   for (const entry of Array.isArray(raw) ? raw : []) {
     const item = record(entry) as Item | null;
+    const module = item ? moduleIn(item) : null;
+    if (module && hasModule(out, module)) {
+      continue;
+    }
     if (item && (item.std === undefined || (sections.includes(item.std) && !out.some((other) => other.std === item.std)))) {
       out.push(item);
     }
@@ -240,12 +263,38 @@ function tabsOf(raw: unknown): Tab[] {
   const out: Tab[] = [];
   for (const entry of Array.isArray(raw) ? raw : []) {
     const std = record(entry)?.std;
+    const module = std === undefined ? moduleOf(record(entry)?.to) : null;
+    if (module) {
+      if (!hasModule(out, module)) {
+        out.push(entry as Tab);
+      }
+      continue;
+    }
     if (isSection(std) && TAB_KEYS.includes(std) && !out.some((tab) => tab.std === std)) {
       out.push(entry as Tab);
     }
   }
   const complete = ALWAYS_TABS.every((key) => out.some((tab) => tab.std === key));
   return complete && out.length <= TABS_MAX ? out : standardTabs();
+}
+
+export function rowsWithModules(items: Item[], modules: string[]): Item[] {
+  return [...items, ...modules.filter((module) => !hasModule(items, module)).map((module): Item => ({ to: moduleTarget(module) }))];
+}
+
+export function moduleTabs(config: MiniConfig): boolean {
+  return config.tabs.some((tab) => moduleIn(tab) !== null);
+}
+
+export function wantsModules(config: MiniConfig): boolean {
+  if (moduleTabs(config) || homeBlock(config, 'sections').on !== false) {
+    return true;
+  }
+  return [...config.home, ...config.profile].some((block) => 'items' in block && block.on !== false && (block.items ?? []).some((item: Banner | Item) => item.on !== false && moduleOf(item.to) !== null));
+}
+
+export function tabKey(tab: Tab): string {
+  return tab.std ?? tab.to ?? '';
 }
 
 export function personFirst(profile: ProfileBlock[]): ProfileBlock[] {
@@ -417,10 +466,13 @@ export function linkIcon(item: Item): IconName {
   return item.icon ?? (item.to && isSection(item.to) ? SECTION_ICONS[item.to] : /^https:\/\/t\.me\//i.test(item.to ?? '') ? 'send' : 'globe');
 }
 
-export function currentTab(tabs: Tab[], pathname: string): SectionKey | null {
-  const own = tabs.find((tab) => tab.std !== 'home' && pathname.startsWith(PATHS[tab.std]));
+export function currentTab(tabs: Tab[], pathname: string): string | null {
+  const own = tabs.find((tab) => {
+    const module = moduleIn(tab);
+    return module ? pathname === `/app/m/${module}` : !!tab.std && tab.std !== 'home' && pathname.startsWith(PATHS[tab.std]);
+  });
   if (own) {
-    return own.std;
+    return tabKey(own);
   }
   if (pathname.startsWith(PATHS.friends)) {
     return 'profile';
@@ -453,6 +505,7 @@ export type MiniDraft = {
   state: Audience;
   screen: PreviewScreen;
   off: SectionKey[];
+  modules?: ExtButton[];
   percent: number;
   levels?: number[];
   gift?: FriendGift | null;

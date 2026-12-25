@@ -2,6 +2,7 @@ use crate::Actor;
 use crate::absent::keep_in_blocks;
 use crate::bot_layout::miniapp_off;
 use crate::error::{ServiceError, ServiceResult};
+use crate::ext_modules::cabinet::ModulePlace;
 use crate::landing::ImageRulesView;
 use crate::own_css::{CssCheck, CssPlaces, CssReport, OwnCss, StyleFile};
 use crate::services::Services;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 pub const ASSET_PREFIX: &str = "miniapp.";
 pub const STALE_AFTER_SECONDS: i64 = 3600;
 pub const INVALID: &str = "miniapp.invalid";
+pub const OUTDATED: &str = "miniapp.outdated";
 const KEPT_FIELDS: [(&str, &[&str]); 2] = [("subscription", &["autorenew"]), ("friends", &["qr"])];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +45,7 @@ pub struct MiniAppView {
     pub limits: Limits,
     pub image: ImageRulesView,
     pub sections: Vec<SectionView>,
+    pub modules: Vec<ModulePlace>,
     pub english: bool,
     pub off: Option<&'static str>,
     pub friends_percent: u8,
@@ -190,6 +193,13 @@ impl<'a> MiniAppOps<'a> {
         sections
     }
 
+    async fn module_places(&self) -> ServiceResult<Vec<ModulePlace>> {
+        self.services
+            .ext_modules()
+            .places(&self.services.settings().miniapp.modules())
+            .await
+    }
+
     pub async fn view(&self) -> ServiceResult<MiniAppView> {
         let settings = self.services.settings();
         let levels = self.friends_levels();
@@ -202,6 +212,7 @@ impl<'a> MiniAppOps<'a> {
             limits: LIMITS,
             image: ImageRulesView::landing(),
             sections: self.sections().await,
+            modules: self.module_places().await?,
             english: settings.languages.several(),
             off: miniapp_off(self.services),
             friends_percent: levels[0],
@@ -249,8 +260,9 @@ impl<'a> MiniAppOps<'a> {
         let mut tabs = Vec::with_capacity(config.tabs.len());
         for tab in config.tabs {
             let off = match tab.std {
-                Section::Roulette => self.roulette_off().await,
-                section => self.tab_off(section),
+                Some(Section::Roulette) => self.roulette_off().await,
+                Some(section) => self.tab_off(section),
+                None => None,
             };
             if off.is_none() {
                 tabs.push(tab);
@@ -295,6 +307,15 @@ impl<'a> MiniAppOps<'a> {
 
     pub async fn update(&self, raw: &Value, admin: AdminId) -> ServiceResult<MiniAppView> {
         let mut raw = raw.clone();
+        if self.config().has_module_tabs()
+            && raw.get("tabs").is_some()
+            && raw.get("module_tabs").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(ServiceError::rejected(
+                OUTDATED,
+                "Страница открыта до обновления панели и не знает о модулях в меню внизу. Обновите её и повторите правку",
+            ));
+        }
         let now = serde_json::to_value(self.config())
             .map_err(|err| ServiceError::Internal(err.to_string()))?;
         for screen in ["home", "profile"] {
@@ -706,7 +727,12 @@ mod tests {
         let ops = env.services.miniapp();
         assert!(!ops.config().is_standard());
         let public = ops.public().await.unwrap();
-        let tabs: Vec<Section> = public.config.tabs.iter().map(|tab| tab.std).collect();
+        let tabs: Vec<Section> = public
+            .config
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.std)
+            .collect();
         assert_eq!(tabs, [Section::Home, Section::Plans, Section::Profile]);
         let text = serde_json::to_string(&public).unwrap();
         assert!(text.contains("Привет"), "{text}");
@@ -784,7 +810,7 @@ mod tests {
             .config
             .tabs
             .iter()
-            .map(|tab| tab.std.as_str())
+            .filter_map(|tab| tab.std.map(Section::as_str))
             .collect();
         assert_eq!(names, ["home", "plans", "profile"]);
         assert_eq!(ops.config().tabs.len(), 4);

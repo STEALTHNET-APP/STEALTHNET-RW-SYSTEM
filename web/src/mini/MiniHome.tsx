@@ -20,8 +20,8 @@ import {
   imageOf,
   imageUrl,
   isSection,
-  linkIcon,
   pick,
+  rowsWithModules,
   say,
   SECTION_ICONS,
   shownBanners,
@@ -38,8 +38,7 @@ import {
 import { homeNoteOf } from './homeNote';
 import { EMPTY_TEXTS } from './labels';
 import { MINI_SUB_KEY, MiniSubSwitch, ThemeCirc, useMini } from './MiniApp';
-import { useExtRows } from './MiniExtModule';
-import { actionLabel, Row, rowLabel, supportTarget, trialText, useExtras, useLinkTarget, useRows, useTargets, type Extras, type Target } from './sections';
+import { actionLabel, Row, rowLabel, supportTarget, trialText, useExtras, useLinkTarget, useModules, useOwn, useRows, useTargets, type Extras, type Target } from './sections';
 import { openExternal } from './telegram';
 import { MiniAutorenew } from './MiniAutorenew';
 import { MiniChannelBonus } from './MiniChannelBonus';
@@ -122,13 +121,14 @@ function Header() {
 
 function BannerCard({ banner, target }: { banner: Banner; target: Target | null }) {
   const { lang, theme } = useMini();
+  const { find } = useModules();
   const image = imageOf(banner, lang, theme);
   const src = imageUrl(image);
   const title = say(banner.title, lang);
   const text = say(banner.text, lang);
   const inner = (
     <>
-      {src ? <img className="mn-banner-img" src={src} width={image?.width} height={image?.height} alt={title || text ? '' : isSection(banner.to) ? rowLabel(banner.to) : t('Баннер')} draggable={false} /> : null}
+      {src ? <img className="mn-banner-img" src={src} width={image?.width} height={image?.height} alt={title || text ? '' : isSection(banner.to) ? rowLabel(banner.to) : (find(banner.to)?.button ?? t('Баннер'))} draggable={false} /> : null}
       {title || text ? (
         <span className="mn-banner-row">
           <span className="mn-banner-text">
@@ -435,7 +435,7 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
   const { expired } = useStatus();
   const connect = useConnect();
   const target = useTargets(extras);
-  const link = useLinkTarget(extras);
+  const ownItem = useOwn(extras);
   const state = audienceOf(subs);
   const limit = view?.subscription.mirror.hwid_limit ?? view?.tariff?.devices.included ?? null;
   const devCount = devices?.length ?? view?.subscription.mirror.devices_count ?? 0;
@@ -443,9 +443,8 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
 
   const shown = (block.items ?? []).flatMap((item, index): Array<Btn & { key: string }> => {
     if (!item.std) {
-      const at = shownTo(item.for, state) ? link(item.to) : null;
-      const label = say(item.label, lang);
-      return at && label ? [{ key: `own-${index}`, label, icon: linkIcon(item), target: at }] : [];
+      const own = ownItem(item, state);
+      return own ? [{ key: `own-${index}`, ...own }] : [];
     }
     const at = target(item.std);
     if (!at) {
@@ -473,9 +472,9 @@ function Actions({ block, extras }: { block: ActionsBlock; extras: Extras }) {
 }
 
 function Sections({ block, extras }: { block: SectionsBlock; extras: Extras }) {
-  const { subs } = useMini();
-  const own = useRows(extras, audienceOf(subs))(block.items ?? []);
-  const rows = [...own, ...useExtRows()];
+  const { subs, modules } = useMini();
+  const items = rowsWithModules(block.items ?? [], modules.map((button) => button.module));
+  const rows = useRows(extras, audienceOf(subs))(items);
   if (rows.length === 0) {
     return null;
   }

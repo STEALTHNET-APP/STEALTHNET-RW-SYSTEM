@@ -255,3 +255,57 @@ test('перенос подписки пропадает из списка пр�
   assert.ok(model.targetKeys(sections(off), 'carryover').includes('carryover'));
   assert.ok(model.targetKeys(sections(off), null).includes('gifts'));
 });
+
+const MODULES = [
+  { module: 'bonus', button: 'Бонусы', icon: 'star', off: null },
+  { module: 'game', button: 'Игра', icon: 'trophy', off: 'Модуль выключен' },
+];
+const sections = (config) => config.home.find((block) => block.kind === 'sections');
+
+test('модуль без правок виден последним и сам в настройку не попадает', () => {
+  const config = standardConfig();
+  const rows = model.editorRows(sections(config).items, MODULES);
+  assert.deepEqual(rows.at(-1), { to: 'module:bonus' });
+  assert.equal(rows.length, 9);
+  assert.deepEqual(model.trimRows(rows, MODULES), sections(config).items);
+  assert.equal(model.homeSummary(sections(config), standard, MODULES), '9\u00a0пунктов');
+  const first = [rows.at(-1), ...rows.slice(0, -1)];
+  assert.deepEqual(model.trimRows(first, MODULES), first);
+  const off = [...rows.slice(0, -1), { to: 'module:bonus', on: false }];
+  assert.deepEqual(model.trimRows(off, MODULES), off);
+  const two = MODULES.map((item) => ({ ...item, off: null }));
+  const swapped = [...sections(config).items, { to: 'module:game' }, { to: 'module:bonus' }];
+  assert.deepEqual(model.editorRows(model.trimRows(swapped, two), two), swapped);
+});
+
+test('кнопку модуля можно скрыть на главной, а выключенная там не считается', () => {
+  const config = standardConfig();
+  assert.ok(model.onHome(config, MODULES, 'bonus'));
+  assert.ok(!model.onHome(config, MODULES, 'game'));
+  const next = model.hideOnHome(config, MODULES, 'bonus');
+  assert.ok(!model.onHome(next, MODULES, 'bonus'));
+  assert.deepEqual(model.sent(next).home[4].items.at(-1), { on: false, to: 'module:bonus' });
+  assert.equal(model.homeSummary(sections(next), standard, MODULES), '9\u00a0пунктов, скрыто 1');
+  const hidden = normalizeConfig({ home: [{ kind: 'sections', on: false }] });
+  assert.ok(!model.onHome(hidden, MODULES, 'bonus'));
+});
+
+test('модулю название не обязательно, а место удалённого остаётся', () => {
+  const config = normalizeConfig({
+    tabs: [{ std: 'home' }, { std: 'plans' }, { to: 'module:bonus', icon: 'gift' }, { std: 'profile' }],
+    profile: [{ kind: 'links', items: [{ to: 'module:bonus' }, { to: 'module:lost' }] }],
+  });
+  assert.deepEqual(model.problemsOf(config, LIMITS, MODULES), []);
+  assert.deepEqual(model.sent(config).tabs[2], { to: 'module:bonus', icon: 'gift' });
+  assert.equal(model.sent(config).module_tabs, true);
+  assert.equal(model.tabName(config.tabs[2], MODULES), 'Бонусы');
+  assert.equal(model.itemName({ to: 'module:bonus' }, standard, MODULES), 'Бонусы');
+  assert.equal(model.itemIcon({ to: 'module:bonus' }, MODULES), 'star');
+  assert.equal(model.itemIcon({ to: 'module:bonus', icon: 'gift' }, MODULES), 'gift');
+  assert.equal(model.linkText('module:bonus', MODULES), 'Модуль «Бонусы»');
+  assert.deepEqual(model.moduleInfo(MODULES, 'module:lost'), { module: 'lost', button: 'lost', icon: 'blocks', off: 'Модуль удалён', gone: true });
+  assert.deepEqual(model.freeModules(MODULES, config.tabs), []);
+  assert.deepEqual(model.freeModules(MODULES, []).map((item) => item.module), ['bonus']);
+  const long = normalizeConfig({ tabs: [{ std: 'home' }, { std: 'plans' }, { to: 'module:bonus', label: { ru: 'Очень длинное название' } }, { std: 'profile' }] });
+  assert.deepEqual(model.problemsOf(long, LIMITS, MODULES).map((problem) => problem.text), ['Меню внизу, «Бонусы»: не длиннее 12 символов, сейчас 22']);
+});

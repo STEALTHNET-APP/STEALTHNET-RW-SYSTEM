@@ -3,7 +3,8 @@ import { Link, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { api, ApiError, CONSENT_EVENT, MAINTENANCE_EVENT, setBearer } from '../lib/api';
 import { BrandMark } from '../lib/brand';
 import { applyLang, guessLang, likelyLang, otherLang, rememberLang, siteLangs, t, useApplied, useLang, type Lang } from '../lib/i18n';
-import { Icon } from '../lib/icons';
+import { extIcon, extPath, loadExtButtons, PROFILE_FROM, useExtButtons, type ExtButton } from '../lib/extModules';
+import { Icon, type IconName } from '../lib/icons';
 import { styleFile, useOwnStyles } from '../lib/ownStyles';
 import { maintenanceOf, maintenanceText, untilText, useMaintenanceWatch } from '../lib/maintenance';
 import { moneyExact } from '../lib/format';
@@ -20,7 +21,7 @@ import { planName, type ClientMe, type Device, type SubscriptionView } from '../
 import { archived, liveSubs, ownName, pickSub, readRemembered, remember as rememberSub, subLabel, subTerm, takeBetterStart, useShowPressed } from '../cabinet/subs';
 import { initData, launchData, loadTelegram, openExternal, paintTelegram, telegramLanguage, telegramName, telegramUsername, webApp, type WebApp } from './telegram';
 import { backTarget } from './back';
-import { currentTab, normalizeConfig, pick, SECTION_ICONS, sectionPath, type MiniConfig } from './config';
+import { currentTab, moduleIn, moduleTabs, normalizeConfig, pick, say, SECTION_ICONS, sectionPath, tabKey, wantsModules, type MiniConfig, type Tab } from './config';
 import { watchInsets } from './insets';
 import { fullscreenOn, holdFullscreen, holdScreen } from './screen';
 import { lockZoom } from './zoom';
@@ -45,7 +46,7 @@ import { MiniRoulette } from './MiniRoulette';
 import { MiniWithdraw } from './MiniWithdraw';
 import { MiniCarryover } from './MiniCarryover';
 import { MiniNewTicket, MiniSupport, MiniTicket } from './MiniSupport';
-import { supportEntry, tabLabel, unreadText, type Extras } from './sections';
+import { supportEntry, tabLabel, unreadText, type Extras, type Target } from './sections';
 import './mini.css';
 import './support.css';
 import './amber.css';
@@ -77,6 +78,7 @@ export type MiniCtx = {
   nextLang: Lang | null;
   switchLang: (next: Lang) => void;
   config: MiniConfig;
+  modules: ExtButton[];
   name: string | null;
   username: string | null;
   unread: number;
@@ -163,6 +165,11 @@ export function MiniApp() {
   const applied = useApplied(wanted);
   const lang = useLang();
 
+  const config = useMemo(() => normalizeConfig(site.miniapp), [site.miniapp]);
+  const early = useRef(false);
+  early.current = moduleTabs(config);
+  const modules = useExtButtons(state.kind === 'in' && !state.me.must_accept && !maintenance && wantsModules(config));
+
   const fetchDetail = useCallback(async (live: SubscriptionView) => {
     const id = live.subscription.id;
     const [view, devices] = await Promise.all([
@@ -179,7 +186,8 @@ export function MiniApp() {
       setState({ kind: 'in', me });
       return;
     }
-    const list = liveSubs(await api<SubscriptionView[]>('/api/client/subscriptions'));
+    const [loaded] = await Promise.all([api<SubscriptionView[]>('/api/client/subscriptions'), early.current ? loadExtButtons().catch(() => null) : null]);
+    const list = liveSubs(loaded);
     const chosen = pickSub(list, takeBetterStart(MINI_SUB_KEY, list) ?? readRemembered(MINI_SUB_KEY));
     if (whole && chosen) {
       await fetchDetail(chosen);
@@ -359,15 +367,14 @@ export function MiniApp() {
   const devices = hit?.devices ?? null;
   const ready = hit !== undefined;
   const nextLang = otherLang(lang, langs);
-  const config = useMemo(() => normalizeConfig(site.miniapp), [site.miniapp]);
   const name = useMemo(() => (state.kind === 'in' ? telegramName() : null), [state.kind]);
   const username = useMemo(() => (state.kind === 'in' ? telegramUsername() : null), [state.kind]);
   const ctx = useMemo<MiniCtx | null>(
     () =>
       state.kind === 'in'
-        ? { me: state.me, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme: fixed ? null : flipTheme, lang, nextLang, switchLang, config, name, username, unread, setUnread, demo: null }
+        ? { me: state.me, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme: fixed ? null : flipTheme, lang, nextLang, switchLang, config, modules, name, username, unread, setUnread, demo: null }
         : null,
-    [state, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme, fixed, lang, nextLang, switchLang, config, name, username, unread, setUnread],
+    [state, site, subs, view, devices, ready, choose, setView, setDevices, reload, payments, followPayment, theme, flipTheme, fixed, lang, nextLang, switchLang, config, modules, name, username, unread, setUnread],
   );
 
   if (!shown) {
@@ -519,23 +526,33 @@ function TelegramBack({ app }: { app: WebApp | null }) {
   return null;
 }
 
+type ShownTab = { tab: Tab; target: Target; label: string; icon: IconName };
+
 export function MiniNav({ path }: { path?: string }) {
   const { pathname } = useLocation();
-  const { config, lang, site, unread } = useMini();
-  const current = currentTab(config.tabs, path ?? pathname);
-  const tabs = config.tabs.flatMap((tab) => {
-    const target = tab.std === 'support' ? supportEntry(site) : { to: sectionPath(tab.std) };
-    return target ? [{ tab, target }] : [];
+  const { config, lang, site, unread, modules } = useMini();
+  const here = path ?? pathname;
+  const current = currentTab(config.tabs, here);
+  const tabs = config.tabs.flatMap((tab): ShownTab[] => {
+    if (tab.std) {
+      const target = tab.std === 'support' ? supportEntry(site) : { to: sectionPath(tab.std) };
+      return target ? [{ tab, target, label: pick(tab.label, lang, tabLabel(tab.std)), icon: SECTION_ICONS[tab.std] }] : [];
+    }
+    const module = moduleIn(tab);
+    const button = modules.find((item) => item.module === module);
+    const from = here.startsWith(sectionPath('profile')) ? PROFILE_FROM : '';
+    return button ? [{ tab, target: { to: `${extPath('/app', button.module)}${from}` }, label: say(tab.label, lang) || button.button, icon: tab.icon ?? extIcon(button.icon) }] : [];
   });
-  const own = tabs.length !== 4 || tabs.some(({ tab }) => tab.label);
+  const own = tabs.length !== 4 || tabs.some(({ tab }) => tab.label || !tab.std);
   const marked = unread > 0 && supportTickets(site) ? (tabs.some(({ tab }) => tab.std === 'support') ? 'support' : 'profile') : null;
   return (
     <nav aria-label={t('Меню')} className={own ? 'mn-nav own' : 'mn-nav'} data-part="tabs" style={tabs.length === 4 ? undefined : { gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
-      {tabs.map(({ tab, target }) => {
+      {tabs.map(({ tab, target, label, icon }) => {
+        const key = tabKey(tab);
         const inner = (
           <>
-            <Icon name={SECTION_ICONS[tab.std]} size={23} />
-            <span>{pick(tab.label, lang, tabLabel(tab.std))}</span>
+            <Icon name={icon} size={23} />
+            <span>{label}</span>
             {marked === tab.std ? (
               <span className="mn-tab-dot">
                 <span className="sr-only">{unreadText(unread)}</span>
@@ -544,11 +561,11 @@ export function MiniNav({ path }: { path?: string }) {
           </>
         );
         return target.to ? (
-          <Link key={tab.std} to={target.to} className="mn-tab press" aria-current={current === tab.std ? 'page' : undefined}>
+          <Link key={key} to={target.to} className="mn-tab press" aria-current={current === key ? 'page' : undefined}>
             {inner}
           </Link>
         ) : (
-          <button key={tab.std} type="button" className="mn-tab press" onClick={() => target.url && openExternal(target.url)}>
+          <button key={key} type="button" className="mn-tab press" onClick={() => target.url && openExternal(target.url)}>
             {inner}
           </button>
         );

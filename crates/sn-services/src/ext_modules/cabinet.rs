@@ -1,4 +1,5 @@
 use super::bot::{ScreenFailure, https, invalid};
+use super::manifest::CABINET_ICONS;
 use super::{ExtModulesOps, store};
 use crate::error::ServiceResult;
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,7 @@ use serde_json::json;
 use sn_domain::client::{IdentityKind, Locale};
 use sn_domain::ids::ClientId;
 use sn_store::Db;
+use std::collections::BTreeSet;
 
 pub const OPEN_KIND: &str = "cabinet_open";
 
@@ -21,6 +23,32 @@ pub struct CabinetButton {
 pub enum Place {
     Cabinet,
     Miniapp,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenedFrom {
+    #[default]
+    Home,
+    Profile,
+}
+
+impl Place {
+    pub const fn back(self, from: OpenedFrom) -> &'static str {
+        match (self, from) {
+            (Place::Cabinet, _) => "/cabinet",
+            (Place::Miniapp, OpenedFrom::Home) => "/app",
+            (Place::Miniapp, OpenedFrom::Profile) => "/app/profile",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModulePlace {
+    pub module: String,
+    pub button: String,
+    pub icon: String,
+    pub off: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -58,12 +86,45 @@ impl ExtModulesOps<'_> {
         Ok(buttons)
     }
 
+    pub async fn places(&self, placed: &BTreeSet<&str>) -> ServiceResult<Vec<ModulePlace>> {
+        let mut conn = self.services.store().conn().await?;
+        let mut places: Vec<ModulePlace> = store::list(&mut conn)
+            .await?
+            .into_iter()
+            .filter_map(|row| {
+                let ready = row.managed && row.manifest.run.is_some();
+                match row.manifest.cabinet {
+                    Some(cabinet) if ready => Some(ModulePlace {
+                        module: row.manifest.id,
+                        button: cabinet.button,
+                        icon: cabinet.icon,
+                        off: (!row.enabled).then_some("Модуль выключен"),
+                    }),
+                    _ if placed.contains(row.manifest.id.as_str()) => Some(ModulePlace {
+                        module: row.manifest.id,
+                        button: row.manifest.name,
+                        icon: CABINET_ICONS[0].to_string(),
+                        off: Some("У модуля больше нет кнопки для клиентов"),
+                    }),
+                    _ => None,
+                }
+            })
+            .collect();
+        places.sort_by(|a, b| {
+            a.button
+                .cmp(&b.button)
+                .then_with(|| a.module.cmp(&b.module))
+        });
+        Ok(places)
+    }
+
     pub async fn cabinet_open(
         &self,
         module: &str,
         client: ClientId,
         locale: Locale,
         place: Place,
+        from: OpenedFrom,
     ) -> Result<String, ScreenFailure> {
         let unreachable =
             |err: crate::error::ServiceError| ScreenFailure::Unreachable(err.to_string());
@@ -88,6 +149,7 @@ impl ExtModulesOps<'_> {
             "telegram_id": telegram_id,
             "locale": locale,
             "place": place,
+            "back": place.back(from),
         });
         let body = self
             .ask_module(module, OPEN_KIND, "cab", data, |manifest| {
@@ -101,6 +163,14 @@ impl ExtModulesOps<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn назад_ведёт_туда_откуда_клиент_открыл_модуль() {
+        assert_eq!(Place::Miniapp.back(OpenedFrom::Home), "/app");
+        assert_eq!(Place::Miniapp.back(OpenedFrom::Profile), "/app/profile");
+        assert_eq!(Place::Cabinet.back(OpenedFrom::Home), "/cabinet");
+        assert_eq!(Place::Cabinet.back(OpenedFrom::Profile), "/cabinet");
+    }
 
     #[test]
     fn ссылка_модуля_для_кабинета_только_https() {

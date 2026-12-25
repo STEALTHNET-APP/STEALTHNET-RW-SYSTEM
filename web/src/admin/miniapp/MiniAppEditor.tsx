@@ -40,10 +40,12 @@ import {
   headerSummary,
   homeChanged,
   homeSummary,
+  hideOnHome,
   IMAGE_RULES,
   isStandard,
   LIMITS,
   moved,
+  onHome,
   problemsOf,
   PROFILE_NAMES,
   profileChanged,
@@ -53,9 +55,11 @@ import {
   sameConfig,
   screenOf,
   SCREENS,
+  working,
   type AdminView,
   type ImageRules,
   type Limits,
+  type ModuleInfo,
   type Screen,
   type SectionInfo,
 } from './model';
@@ -63,7 +67,7 @@ import { PreviewFrame, StateSegs, ThemeSegs, useSize, useViewportHeight, type Fo
 import '../form.css';
 import './mini-editor.css';
 
-type Meta = { limits: Limits; rules: ImageRules; sections: SectionInfo[]; english: boolean; off: string | null; percent: number; levels: number[]; gift: FriendGift | null; first: FirstPayments | null; friend: FriendBonus | null };
+type Meta = { limits: Limits; rules: ImageRules; sections: SectionInfo[]; modules: ModuleInfo[]; english: boolean; off: string | null; percent: number; levels: number[]; gift: FriendGift | null; first: FirstPayments | null; friend: FriendBonus | null };
 
 const API = '/api/admin/settings/miniapp';
 const CHROME = 182;
@@ -114,7 +118,7 @@ export function SettingsMiniApp() {
   const viewport = useViewportHeight();
   const [saved, setSaved] = useState<MiniConfig | null>(null);
   const [draft, setDraft] = useState<MiniConfig | null>(null);
-  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, sections: [], english: false, off: null, percent: 0, levels: [], gift: null, first: null, friend: null });
+  const [meta, setMeta] = useState<Meta>({ limits: LIMITS, rules: IMAGE_RULES, sections: [], modules: [], english: false, off: null, percent: 0, levels: [], gift: null, first: null, friend: null });
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cssSaved, setCssSaved] = useState<CssTexts<MiniPlace>>({});
   const [cssDraft, setCssDraft] = useState<CssTexts<MiniPlace>>({});
@@ -152,6 +156,7 @@ export function SettingsMiniApp() {
       limits: { ...LIMITS, ...(view.limits ?? {}) },
       rules: view.image ?? IMAGE_RULES,
       sections: view.sections ?? [],
+      modules: view.modules ?? [],
       english: view.english === true,
       off: view.off ?? null,
       percent: view.friends_percent ?? 0,
@@ -190,10 +195,18 @@ export function SettingsMiniApp() {
 
   const shownLang: Lang = meta.english ? lang : 'ru';
   const text = useCallback((ru: string) => (shownLang === 'en' ? (english?.[ru] ?? ru) : ru), [shownLang, english]);
-  const kit: Kit = useMemo(() => ({ lang: shownLang, phone, limits: meta.limits, rules: meta.rules, sections: meta.sections, english: meta.english, text }), [shownLang, phone, meta, text]);
+  const patch = useCallback((next: (config: MiniConfig) => MiniConfig) => {
+    setDraft((current) => (current ? next(current) : current));
+    setNote('');
+    setError(null);
+  }, []);
+  const shows = useCallback((module: string) => (draft ? onHome(draft, meta.modules, module) : false), [draft, meta.modules]);
+  const hides = useCallback((module: string) => patch((config) => hideOnHome(config, meta.modules, module)), [patch, meta.modules]);
+  const kit: Kit = useMemo(() => ({ lang: shownLang, phone, limits: meta.limits, rules: meta.rules, sections: meta.sections, modules: meta.modules, onHome: shows, hideOnHome: hides, english: meta.english, text }), [shownLang, phone, meta, shows, hides, text]);
   const off = useMemo(() => meta.sections.filter((section) => section.off).map((section) => section.key), [meta.sections]);
+  const buttons = useMemo(() => working(meta.modules), [meta.modules]);
   const dirty = useMemo(() => (saved && draft ? !sameConfig(saved, draft) || !sameCss(MINI_PLACES, cssDraft, cssSaved) : false), [saved, draft, cssDraft, cssSaved]);
-  const blockProblems = useMemo(() => (draft ? problemsOf(draft, meta.limits) : []), [draft, meta.limits]);
+  const blockProblems = useMemo(() => (draft ? problemsOf(draft, meta.limits, meta.modules) : []), [draft, meta.limits, meta.modules]);
   const cssProblems = useMemo(() => placeProblems(MINI_PLACES, cssDraft, css.problems, (place) => placeMax(place, meta.limits), placeName), [cssDraft, css.problems, meta.limits]);
   const problems = useMemo(() => [...blockProblems, ...cssProblems], [blockProblems, cssProblems]);
   const previewCss = useMemo(() => joinStyles(MINI_PLACES, css.styles), [css.styles]);
@@ -237,12 +250,6 @@ export function SettingsMiniApp() {
     setNote('');
     setError(null);
   };
-
-  const patch = useCallback((next: (config: MiniConfig) => MiniConfig) => {
-    setDraft((current) => (current ? next(current) : current));
-    setNote('');
-    setError(null);
-  }, []);
 
   const changeHome = (block: HomeBlock) => patch((config) => ({ ...config, home: config.home.map((other) => (other.kind === block.kind ? block : other)) }));
   const changeProfile = (block: ProfileBlock) => {
@@ -425,7 +432,7 @@ export function SettingsMiniApp() {
             key={kind}
             id={kind}
             name={name}
-            summary={mark(on || kind === 'greeting' ? homeSummary(block, actionText) : 'Скрыт', kind)}
+            summary={mark(on || kind === 'greeting' ? homeSummary(block, actionText, meta.modules) : 'Скрыт', kind)}
             bad={badParts.has(kind)}
             open={open === kind}
             off={!on}
@@ -530,7 +537,7 @@ export function SettingsMiniApp() {
   const previewScreen: PreviewScreen = friendsScreen ? 'friends' : screen === 'profile' ? 'profile' : 'home';
   const previewHeight = Math.max(400, Math.min(844, viewport - gridTop - CHROME));
   const frame = (height: number, pick: (part: Part) => void) => (
-    <PreviewFrame config={draft} css={previewCss} theme={theme} lang={shownLang} state={state} screen={previewScreen} off={off} percent={meta.percent} levels={meta.levels} gift={meta.gift} first={meta.first} friend={meta.friend} focus={focus} height={height} onPick={pick} />
+    <PreviewFrame config={draft} css={previewCss} theme={theme} lang={shownLang} state={state} screen={previewScreen} off={off} modules={buttons} percent={meta.percent} levels={meta.levels} gift={meta.gift} first={meta.first} friend={meta.friend} focus={focus} height={height} onPick={pick} />
   );
 
   let status: ReactNode;

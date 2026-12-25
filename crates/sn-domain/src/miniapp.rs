@@ -26,6 +26,10 @@ pub const ACTIONS_MAX: usize = 4;
 pub const TABS_MIN: usize = 3;
 pub const TABS_MAX: usize = 5;
 pub const LINKS_MAX: usize = 8;
+pub const MODULES_MAX: usize = 40;
+pub const MODULE_PREFIX: &str = "module:";
+const MODULE_ID_MIN: usize = 2;
+const MODULE_ID_MAX: usize = 40;
 pub const STORED_IMAGES_MAX: usize = 45;
 
 const URL_HINT: &str = "нужна ссылка вида https://… или t.me/…";
@@ -521,6 +525,13 @@ impl Item {
             ..Item::default()
         }
     }
+
+    pub fn module(&self) -> Option<&str> {
+        match self.std {
+            None => self.to.as_deref().and_then(module_of),
+            Some(_) => None,
+        }
+    }
 }
 
 fn standard_actions() -> Vec<Item> {
@@ -671,16 +682,30 @@ impl HomeBlock {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
-    pub std: Section,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub std: Option<Section>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     #[serde(default, skip_serializing_if = "Phrase::is_unset")]
     pub label: Phrase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Glyph>,
 }
 
 impl Tab {
     pub fn standard(section: Section) -> Tab {
         Tab {
-            std: section,
+            std: Some(section),
+            to: None,
             label: Phrase::default(),
+            icon: None,
+        }
+    }
+
+    pub fn module(&self) -> Option<&str> {
+        match self.std {
+            None => self.to.as_deref().and_then(module_of),
+            Some(_) => None,
         }
     }
 }
@@ -1118,7 +1143,7 @@ impl MiniAppConfig {
     }
 
     pub fn published(&self) -> MiniAppConfig {
-        let own_on = |item: &Item| item.std.is_some() || item.on;
+        let own_on = |item: &Item| item.std.is_some() || item.on || item.module().is_some();
         let mut copy = MiniAppConfig {
             header: self.header.clone(),
             home: self.home.clone(),
@@ -1141,6 +1166,15 @@ impl MiniAppConfig {
                     let shown = rows.on;
                     rows.items
                         .retain(|item| own_on(item) && (shown || item.std.is_some()));
+                    for item in &mut rows.items {
+                        if !item.on && item.module().is_some() {
+                            *item = Item {
+                                on: false,
+                                to: item.to.take(),
+                                ..Item::default()
+                            };
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1152,6 +1186,31 @@ impl MiniAppConfig {
             }
         }
         copy
+    }
+
+    pub fn has_module_tabs(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.module().is_some())
+    }
+
+    pub fn modules(&self) -> BTreeSet<&str> {
+        let home = self.home.iter().flat_map(|block| match block {
+            HomeBlock::Actions(actions) => actions.items.as_slice(),
+            HomeBlock::Sections(rows) => rows.items.as_slice(),
+            _ => &[],
+        });
+        let profile = self.profile.iter().flat_map(|block| match block {
+            ProfileBlock::Links(links) => links.items.as_slice(),
+            _ => &[],
+        });
+        let banners = self
+            .banners()
+            .iter()
+            .filter_map(|banner| banner.to.as_deref().and_then(module_of));
+        home.chain(profile)
+            .filter_map(Item::module)
+            .chain(self.tabs.iter().filter_map(Tab::module))
+            .chain(banners)
+            .collect()
     }
 
     pub fn friends(&self) -> Friends {
@@ -1284,7 +1343,7 @@ fn allowed(items: Vec<Item>, sections: &[Section]) -> Vec<Item> {
             Some(section) => {
                 sections.contains(&section) && kept.iter().all(|i| i.std != Some(section))
             }
-            None => true,
+            None => item.module().is_none() || kept.iter().all(|i| i.module() != item.module()),
         };
         if keep {
             kept.push(item);
@@ -1298,7 +1357,7 @@ fn known<T: DeserializeOwned>(value: &Value) -> bool {
 }
 
 fn known_target(value: &Value) -> bool {
-    value.as_str().is_some_and(|to| target(to).is_ok())
+    value.as_str().is_some_and(|to| place_target(to).is_ok())
 }
 
 type Check = fn(&Value) -> bool;
@@ -1415,21 +1474,41 @@ fn parse_tabs(raw: Option<&Value>) -> Checked<Vec<Tab>> {
     let mut tabs: Vec<Tab> = Vec::with_capacity(list.len());
     for (index, value) in list.iter().enumerate() {
         let place = at.then(format!("вкладка {}", index + 1));
+        let to = value.get("to").and_then(Value::as_str).map(str::trim);
+        if let Some(id) = to.and_then(module_of) {
+            let tab: Tab = read(value, &place.0)?;
+            if tab.std.is_some() {
+                return Err(place.fail("вкладка ведёт либо в раздел, либо в модуль"));
+            }
+            if tabs.iter().any(|tab| tab.module() == Some(id)) {
+                return Err(place.fail(format!("модуль «{id}» уже есть в меню")));
+            }
+            tabs.push(Tab {
+                std: None,
+                to: Some(module_target(id)),
+                label: tab.label.line(&place.then("надпись"), TAB_LABEL_MAX)?,
+                icon: tab.icon,
+            });
+            continue;
+        }
         let name = value.get("std").and_then(Value::as_str).unwrap_or_default();
         let Some(section) = Section::parse(name).filter(|s| Section::TABS.contains(s)) else {
             return Err(place.fail(format!("раздела «{}» для вкладки нет", shown(name))));
         };
-        if tabs.iter().any(|tab| tab.std == section) {
+        if tabs.iter().any(|tab| tab.std == Some(section)) {
             return Err(place.fail(format!("«{}» уже есть в меню", section.title())));
         }
         let tab: Tab = read(value, &place.0)?;
+        if tab.to.is_some() || tab.icon.is_some() {
+            return Err(place.fail("у раздела не бывает своей ссылки и значка"));
+        }
         tabs.push(Tab {
-            std: section,
             label: tab.label.line(&place.then("надпись"), TAB_LABEL_MAX)?,
+            ..Tab::standard(section)
         });
     }
     for section in Section::ALWAYS_TABS {
-        if tabs.iter().all(|tab| tab.std != section) {
+        if tabs.iter().all(|tab| tab.std != Some(section)) {
             return Err(at.fail(format!(
                 "вкладку «{}» убрать нельзя: {}",
                 section.title(),
@@ -1451,13 +1530,19 @@ const fn always_reason(section: Section) -> &'static str {
 fn arranged_tabs(raw: Vec<Tab>) -> Vec<Tab> {
     let mut tabs: Vec<Tab> = Vec::new();
     for tab in raw {
-        if Section::TABS.contains(&tab.std) && tabs.iter().all(|t| t.std != tab.std) {
+        let known = match tab.std {
+            Some(section) => {
+                Section::TABS.contains(&section) && tabs.iter().all(|t| t.std != tab.std)
+            }
+            None => tab.module().is_some() && tabs.iter().all(|t| t.module() != tab.module()),
+        };
+        if known {
             tabs.push(tab);
         }
     }
     let complete = Section::ALWAYS_TABS
         .iter()
-        .all(|section| tabs.iter().any(|tab| tab.std == *section));
+        .all(|section| tabs.iter().any(|tab| tab.std == Some(*section)));
     if complete && (TABS_MIN..=TABS_MAX).contains(&tabs.len()) {
         tabs
     } else {
@@ -1529,6 +1614,30 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
+pub fn module_of(to: &str) -> Option<&str> {
+    let id = to.strip_prefix(MODULE_PREFIX)?;
+    let shape = id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && (MODULE_ID_MIN..=MODULE_ID_MAX).contains(&id.len());
+    shape.then_some(id)
+}
+
+pub fn module_target(id: &str) -> String {
+    format!("{MODULE_PREFIX}{id}")
+}
+
+fn place_target(raw: &str) -> Result<String, String> {
+    let to = raw.trim();
+    if !to.starts_with(MODULE_PREFIX) {
+        return target(raw);
+    }
+    module_of(to)
+        .map(module_target)
+        .ok_or_else(|| "такого модуля быть не может".into())
+}
+
 pub fn target(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -1595,7 +1704,9 @@ fn https_url(url: &str) -> Result<String, String> {
 fn clean_target(raw: Option<String>, at: &At) -> Checked<Option<String>> {
     match raw.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
-        Some(value) => target(value).map(Some).map_err(|reason| at.fail(reason)),
+        Some(value) => place_target(value)
+            .map(Some)
+            .map_err(|reason| at.fail(reason)),
     }
 }
 
@@ -1695,9 +1806,14 @@ impl Item {
     }
 
     fn clean_own(self, at: &At, max: usize) -> Checked<Item> {
-        let label = self.label.required_line(&at.then("название"), max)?;
-        let to = target(self.to.as_deref().unwrap_or_default())
-            .map_err(|reason| at.then("ссылка").fail(reason))?;
+        let to = place_target(self.to.as_deref().unwrap_or_default());
+        let place = at.then("название");
+        let label = if to.as_deref().is_ok_and(|to| module_of(to).is_some()) {
+            self.label.line(&place, max)?
+        } else {
+            self.label.required_line(&place, max)?
+        };
+        let to = to.map_err(|reason| at.then("ссылка").fail(reason))?;
         Ok(Item {
             std: None,
             on: self.on,
@@ -1709,12 +1825,22 @@ impl Item {
     }
 }
 
+fn once(item: Item, seen: &mut BTreeSet<String>, at: &At) -> Checked<Item> {
+    match item.module() {
+        Some(id) if !seen.insert(id.to_string()) => {
+            Err(at.fail(format!("модуль «{id}» указан дважды")))
+        }
+        _ => Ok(item),
+    }
+}
+
 impl Actions {
     fn clean(self, at: &At) -> Checked<Actions> {
         if self.items.len() > ACTIONS_MAX {
             return Err(at.fail(format!("не больше {ACTIONS_MAX} кнопок")));
         }
         let mut seen = BTreeSet::new();
+        let mut modules = BTreeSet::new();
         let mut items = Vec::with_capacity(self.items.len());
         for (index, item) in self.items.into_iter().enumerate() {
             let place = At::new(format!("Главная, кнопка {}", index + 1));
@@ -1725,7 +1851,7 @@ impl Actions {
                     }
                     item.clean_std(&place, &Section::ACTIONS, BUTTON_MAX)?
                 }
-                None => item.clean_own(&place, BUTTON_MAX)?,
+                None => once(item.clean_own(&place, BUTTON_MAX)?, &mut modules, &place)?,
             };
             item.on = true;
             items.push(item);
@@ -1743,11 +1869,20 @@ impl Actions {
 
 impl Rows {
     fn clean(self, at: &At) -> Checked<Rows> {
-        let own = self.items.iter().filter(|item| item.std.is_none()).count();
+        let placed = self
+            .items
+            .iter()
+            .filter(|item| item.module().is_some())
+            .count();
+        let own = self.items.iter().filter(|item| item.std.is_none()).count() - placed;
         if own > LINKS_MAX {
             return Err(at.fail(format!("не больше {LINKS_MAX} своих ссылок")));
         }
+        if placed > MODULES_MAX {
+            return Err(at.fail(format!("не больше {MODULES_MAX} модулей")));
+        }
         let mut seen = BTreeSet::new();
+        let mut modules = BTreeSet::new();
         let mut items = Vec::with_capacity(self.items.len());
         for (index, item) in self.items.into_iter().enumerate() {
             items.push(match item.std {
@@ -1758,7 +1893,10 @@ impl Rows {
                     }
                     item.clean_std(&place, &Section::ROWS, LABEL_MAX)?
                 }
-                None => item.clean_own(&at.then(format!("пункт {}", index + 1)), LABEL_MAX)?,
+                None => {
+                    let place = at.then(format!("пункт {}", index + 1));
+                    once(item.clean_own(&place, LABEL_MAX)?, &mut modules, &place)?
+                }
             });
         }
         Ok(Rows { on: self.on, items }.arranged())
@@ -1805,6 +1943,7 @@ impl Links {
         if self.items.len() > LINKS_MAX {
             return Err(at.fail(format!("не больше {LINKS_MAX}")));
         }
+        let mut modules = BTreeSet::new();
         let items = self
             .items
             .into_iter()
@@ -1814,7 +1953,7 @@ impl Links {
                 if item.std.is_some() {
                     return Err(place.fail("здесь только свои ссылки"));
                 }
-                item.clean_own(&place, LABEL_MAX)
+                once(item.clean_own(&place, LABEL_MAX)?, &mut modules, &place)
             })
             .collect::<Checked<Vec<_>>>()?;
         Ok(Links { on: self.on, items })
@@ -1842,8 +1981,12 @@ mod tests {
         config.profile.iter().map(|b| b.kind().as_str()).collect()
     }
 
-    fn tabs(config: &MiniAppConfig) -> Vec<&'static str> {
-        config.tabs.iter().map(|t| t.std.as_str()).collect()
+    fn tabs(config: &MiniAppConfig) -> Vec<&str> {
+        config
+            .tabs
+            .iter()
+            .filter_map(|t| t.std.map(Section::as_str).or(t.to.as_deref()))
+            .collect()
     }
 
     fn rows(config: &MiniAppConfig) -> Vec<Item> {
@@ -2977,7 +3120,12 @@ mod tests {
         assert_eq!(list("ALWAYS_TABS"), sections(&Section::ALWAYS_TABS));
         assert_eq!(
             list("STANDARD_TABS"),
-            sections(&standard_tabs().iter().map(|t| t.std).collect::<Vec<_>>())
+            sections(
+                &standard_tabs()
+                    .iter()
+                    .filter_map(|t| t.std)
+                    .collect::<Vec<_>>()
+            )
         );
         assert_eq!(
             list("STANDARD_ACTIONS"),
@@ -3006,6 +3154,138 @@ mod tests {
         assert_eq!(keys, Section::ALL.map(Section::as_str));
         assert!(source.contains(&format!("export const TABS_MIN = {TABS_MIN};")));
         assert!(source.contains(&format!("export const TABS_MAX = {TABS_MAX};")));
+    }
+
+    #[test]
+    fn модуль_встаёт_в_разделы_под_подписку_в_профиль_меню_и_баннер() {
+        let raw = json!({
+            "home": [
+                { "kind": "banners", "items": [{ "title": { "ru": "Акция" }, "to": "module:bonus" }] },
+                { "kind": "actions", "items": [{ "std": "renew" }, { "to": " module:bonus " }] },
+                { "kind": "sections", "items": [
+                    { "to": "module:bonus", "on": false, "label": { "ru": "Награды" }, "icon": "gift", "for": ["active"] },
+                    { "std": "support" }
+                ] }
+            ],
+            "tabs": [
+                { "std": "home" }, { "std": "plans" },
+                { "to": "module:bonus", "label": { "ru": " Бонусы " }, "icon": "trophy" },
+                { "std": "profile" }
+            ],
+            "profile": [{ "kind": "links", "items": [{ "to": "module:bonus" }] }]
+        });
+        let config = parse(raw).unwrap();
+        assert_eq!(config.modules(), BTreeSet::from(["bonus"]));
+        assert!(config.has_module_tabs());
+        assert_eq!(tabs(&config), ["home", "plans", "module:bonus", "profile"]);
+        assert_eq!(config.tabs[2].label.ru.as_deref(), Some("Бонусы"));
+        assert_eq!(config.tabs[2].icon, Some(Glyph::Trophy));
+        assert_eq!(actions(&config)[1].module(), Some("bonus"));
+        assert!(actions(&config)[1].label.is_unset());
+        let placed = |config: &MiniAppConfig| {
+            rows(config)
+                .into_iter()
+                .find(|item| item.module() == Some("bonus"))
+                .unwrap()
+        };
+        assert_eq!(placed(&config).label.ru.as_deref(), Some("Награды"));
+
+        let stored = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            stored["tabs"][2],
+            json!({ "to": "module:bonus", "label": { "ru": "Бонусы" }, "icon": "trophy" })
+        );
+        assert_eq!(MiniAppConfig::stored(stored).unwrap(), config);
+
+        let shown = placed(&config.published());
+        assert!(
+            !shown.on,
+            "скрытый модуль клиенту известен, иначе он встанет последним"
+        );
+        assert!(shown.label.is_unset() && shown.icon.is_none() && shown.audience.is_empty());
+        assert!(!MiniAppConfig::standard().has_module_tabs());
+        assert!(MiniAppConfig::standard().modules().is_empty());
+    }
+
+    #[test]
+    fn модуль_в_одном_месте_стоит_один_раз_и_не_занимает_место_ссылок() {
+        let links: Vec<Value> = (0..LINKS_MAX)
+            .map(|n| json!({ "label": { "ru": format!("Ссылка {n}") }, "to": "https://example.com" }))
+            .collect();
+        let mut items = links.clone();
+        items.push(json!({ "to": "module:bonus" }));
+        let config = parse(json!({ "home": [{ "kind": "sections", "items": items }] })).unwrap();
+        assert_eq!(rows(&config).len(), LINKS_MAX + 1 + Section::ROWS.len());
+
+        let twice = json!([{ "to": "module:bonus" }, { "to": "module:bonus" }]);
+        for (raw, text) in [
+            (
+                json!({ "home": [{ "kind": "sections", "items": twice }] }),
+                "Главная, разделы, пункт 2: модуль «bonus» указан дважды",
+            ),
+            (
+                json!({ "home": [{ "kind": "actions", "items": twice }] }),
+                "Главная, кнопка 2: модуль «bonus» указан дважды",
+            ),
+            (
+                json!({ "profile": [{ "kind": "links", "items": twice }] }),
+                "Профиль, свои ссылки, ссылка 2: модуль «bonus» указан дважды",
+            ),
+            (
+                json!({ "tabs": [{ "to": "module:bonus" }, { "to": "module:bonus" }] }),
+                "Меню внизу, вкладка 2: модуль «bonus» уже есть в меню",
+            ),
+            (
+                json!({ "tabs": [{ "std": "home", "to": "module:bonus" }] }),
+                "Меню внизу, вкладка 1: вкладка ведёт либо в раздел, либо в модуль",
+            ),
+            (
+                json!({ "tabs": [{ "std": "home", "icon": "gift" }] }),
+                "Меню внизу, вкладка 1: у раздела не бывает своей ссылки и значка",
+            ),
+            (
+                json!({ "tabs": [{ "to": "https://example.com" }] }),
+                "Меню внизу, вкладка 1: раздела «» для вкладки нет",
+            ),
+            (
+                json!({ "profile": [{ "kind": "links", "items": [{ "label": { "ru": "Игра" }, "to": "module:Bad id" }] }] }),
+                "Профиль, свои ссылки, ссылка 1, ссылка: такого модуля быть не может",
+            ),
+        ] {
+            assert_eq!(message(parse(raw)), text);
+        }
+        let stored = MiniAppConfig::stored(json!({
+            "home": [{ "kind": "sections", "items": twice }],
+            "tabs": [
+                { "std": "home" }, { "to": "module:bonus" }, { "to": "module:bonus" },
+                { "to": "https://example.com" }, { "std": "plans" }, { "std": "profile" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(rows(&stored).len(), 1 + Section::ROWS.len());
+        assert_eq!(tabs(&stored), ["home", "module:bonus", "plans", "profile"]);
+    }
+
+    #[test]
+    fn номер_модуля_в_ссылке_только_разрешённый() {
+        assert_eq!(module_of("module:wolf-moons2"), Some("wolf-moons2"));
+        for bad in [
+            "module:",
+            "module:a",
+            "module:2game",
+            "module:Game",
+            "module:../x",
+            "module:a b",
+            "game",
+            "https://example.com",
+        ] {
+            assert_eq!(module_of(bad), None, "{bad}");
+        }
+        assert_eq!(module_of(&module_target(&"a".repeat(41))), None);
+        assert!(
+            target("module:bonus").is_err(),
+            "в «Актуальном» модулей нет"
+        );
     }
 
     #[test]

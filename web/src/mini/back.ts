@@ -6,7 +6,7 @@ export function backTarget(pathname: string, search = ''): string | null {
     return null;
   }
   if (path.startsWith('/app/m/')) {
-    return '/app';
+    return new URLSearchParams(search).get('from') === 'profile' ? '/app/profile' : '/app';
   }
   const earlier = path === '/app/plans' ? earlierSearch(search) : null;
   if (earlier !== null) {

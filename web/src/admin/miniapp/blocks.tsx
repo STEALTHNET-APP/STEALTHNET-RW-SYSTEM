@@ -1,24 +1,33 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Lang } from '../../lib/i18n';
+import { extIcon } from '../../lib/extModules';
 import { Icon } from '../../lib/icons';
-import { ACTION_KEYS, imageUrl, isSection, TAB_KEYS, type Banner, type Header, type HomeBlock, type Item, type MiniImage, type ProfileBlock, type SectionKey, type Tab } from '../../mini/config';
+import { ACTION_KEYS, imageUrl, isSection, moduleIn, moduleOf, moduleTarget, TAB_KEYS, tabKey, type Banner, type Header, type HomeBlock, type Item, type MiniImage, type ProfileBlock, type SectionKey, type Tab } from '../../mini/config';
 import { actionText, EMPTY_TEXTS, FRIENDS_TEXTS, rowText, tabText } from '../../mini/labels';
 import { Switch } from '../ui';
 import { AddSelect, AudienceField, Field, GlyphField, Grip, MoveButtons, PhraseField, sectionOff, sendImage, TargetField, useDragOrder, weight } from './fields';
 import {
   audienceText,
   bannerProblem,
+  chars,
+  editorRows,
+  freeModules,
   itemIcon,
   itemName,
   linkText,
+  moduleInfo,
   moved,
   ownItemProblem,
   SECTION_TITLES,
   TAB_NOTES,
   tabFixed,
+  tabName,
+  trimRows,
+  working,
   type ImageRules,
   type Limits,
+  type ModuleInfo,
   type SectionInfo,
 } from './model';
 import { PictureSlots } from './PictureSlots';
@@ -29,6 +38,9 @@ export type Kit = {
   limits: Limits;
   rules: ImageRules;
   sections: SectionInfo[];
+  modules: ModuleInfo[];
+  onHome: (module: string) => boolean;
+  hideOnHome: (module: string) => void;
   english: boolean;
   text: (ru: string) => string;
 };
@@ -77,20 +89,43 @@ function Row({ name, note, bad, icon, open, muted, onOpen, grip, end, drag, mark
 function sectionLabel(item: Item, to: string | null): Item['label'] {
   const own = item.label?.ru?.trim();
   const standard = !own || (isSection(item.to) && own === SECTION_TITLES[item.to]);
+  if (standard && moduleOf(to)) {
+    return undefined;
+  }
   return standard && isSection(to) ? { ...item.label, ru: SECTION_TITLES[to] } : item.label;
+}
+
+function moduleName(label: Item['label'], button: string, lang: Lang, max: number): { standard: string | null; placeholder: string; hint?: string } {
+  const standard = lang === 'en' ? label?.ru?.trim() || button : button;
+  return chars(standard) > max ? { standard: null, placeholder: standard, hint: `Название модуля длиннее ${max} символов и обрежется, задайте короткое` } : { standard, placeholder: standard };
+}
+
+function HideOnHome({ module, kit }: { module: string; kit: Kit }) {
+  if (!kit.onHome(module)) {
+    return null;
+  }
+  return (
+    <div className="mce-twice">
+      <span className="cap">Эта кнопка есть и на главной, в «Разделах»</span>
+      <button type="button" className="b36" onClick={() => kit.hideOnHome(module)}>
+        Скрыть на главной
+      </button>
+    </div>
+  );
 }
 
 function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }: { items: Item[]; onChange: (next: Item[]) => void; kit: Kit; standard: (key: SectionKey) => string; labelMax: number; removable: boolean; what: string }) {
   const last = items[items.length - 1];
-  const added = !!last && !last.std && !last.label?.ru;
+  const placed = !!last && moduleIn(last) !== null;
+  const added = !!last && !last.std && !placed && !last.label?.ru;
   const [open, setOpen] = useState<number | null>(added ? items.length - 1 : null);
   const size = useRef(items.length);
   useEffect(() => {
-    if (items.length > size.current && added) {
+    if (items.length > size.current && (added || placed)) {
       setOpen(items.length - 1);
     }
     size.current = items.length;
-  }, [items.length, added]);
+  }, [items.length, added, placed]);
   const move = (from: number, to: number) => {
     onChange(moved(items, from, to));
     setOpen((current) => (current === from ? to : null));
@@ -100,11 +135,14 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
   return (
     <div className="mce-items">
       {items.map((item, index) => {
-        const name = itemName(item, ruText);
+        const module = item.std ? null : moduleInfo(kit.modules, item.to);
+        const name = itemName(item, ruText, kit.modules);
+        const title = module ? moduleName(item.label, module.button, kit.lang, labelMax) : null;
         const bad = item.std ? null : ownItemProblem(item, labelMax, kit.limits);
-        const off = item.std ? sectionOff(kit.sections, item.std) : isSection(item.to) ? sectionOff(kit.sections, item.to) : null;
+        const off = item.std ? sectionOff(kit.sections, item.std) : module ? module.off : isSection(item.to) ? sectionOff(kit.sections, item.to) : null;
         const renamed = item.std && item.label?.ru?.trim() ? SECTION_TITLES[item.std] : null;
-        const note = off ?? renamed ?? (item.std === 'addons' ? 'Виден, когда подписка работает' : item.std ? null : `${linkText(item.to)} · ${audienceText(item.for)}`);
+        const own = module ? `Модуль${item.label?.ru?.trim() ? ` «${module.button}»` : ''}` : linkText(item.to);
+        const note = (module && off ? `${off}: клиенты не видят` : off) ?? renamed ?? (item.std === 'addons' ? 'Виден, когда подписка работает' : item.std ? null : `${own} · ${audienceText(item.for)}`);
         const hidden = item.on === false;
         const set = (next: Item) => onChange(replace(items, index, next));
         return (
@@ -114,7 +152,7 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
             note={note}
             bad={bad ? bad.charAt(0).toUpperCase() + bad.slice(1) : null}
             muted={hidden || !!off}
-            icon={<Icon name={itemIcon(item)} size={18} />}
+            icon={<Icon name={itemIcon(item, kit.modules)} size={18} />}
             grip={<Grip order={order} index={index} phone={kit.phone} name={name} />}
             drag={order.row(index)}
             mark={order.mark(index)}
@@ -130,25 +168,37 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
               )
             }
           >
+            {module && what !== 'section' ? <HideOnHome module={module.module} kit={kit} /> : null}
             <PhraseField
               label="Название"
               value={item.label}
               lang={kit.lang}
               max={labelMax}
-              standard={item.std ? kit.text(standard(item.std)) : null}
-              hint={what === 'section' && item.std === 'friends' ? 'Так же называются кнопка в профиле и раздел в кабинете на сайте' : undefined}
+              standard={item.std ? kit.text(standard(item.std)) : (title?.standard ?? null)}
+              placeholder={title?.placeholder}
+              hint={what === 'section' && item.std === 'friends' ? 'Так же называются кнопка в профиле и раздел в кабинете на сайте' : title?.hint}
               onChange={(label) => set({ ...item, label })}
             />
             {item.std ? null : (
               <>
-                <TargetField label="Куда ведёт" to={item.to} sections={kit.sections} max={kit.limits.url} onChange={(to) => set({ ...item, to: to ?? undefined, label: sectionLabel(item, to) })} />
-                <GlyphField value={item.icon} shown={itemIcon(item)} onChange={(icon) => set({ ...item, icon })} />
+                {module && what === 'section' ? null : (
+                  <TargetField
+                    label="Куда ведёт"
+                    to={item.to}
+                    sections={kit.sections}
+                    modules={kit.modules}
+                    offered={what === 'section' ? undefined : freeModules(kit.modules, items.filter((_, i) => i !== index))}
+                    max={kit.limits.url}
+                    onChange={(to) => set({ ...item, to: to ?? undefined, label: sectionLabel(item, to) })}
+                  />
+                )}
+                <GlyphField value={item.icon} standard={module ? extIcon(module.icon) : undefined} shown={itemIcon(item)} onChange={(icon) => set({ ...item, icon })} />
                 <AudienceField value={item.for} onChange={(next) => set({ ...item, for: next })} />
               </>
             )}
             <div className="mce-foot">
               <MoveButtons name={name} first={index === 0} last={index === items.length - 1} onUp={() => move(index, index - 1)} onDown={() => move(index, index + 1)} />
-              {!item.std && !removable ? (
+              {!item.std && !removable && (!module || module.gone || what !== 'section') ? (
                 <button
                   type="button"
                   className="mce-reset"
@@ -157,7 +207,7 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
                     setOpen(null);
                   }}
                 >
-                  Удалить ссылку
+                  {module ? 'Убрать отсюда' : 'Удалить ссылку'}
                 </button>
               ) : null}
             </div>
@@ -166,6 +216,10 @@ function ItemsList({ items, onChange, kit, standard, labelMax, removable, what }
       })}
     </div>
   );
+}
+
+function moduleOptions(modules: ModuleInfo[]): Array<{ key: string; name: string }> {
+  return modules.map((item) => ({ key: moduleTarget(item.module), name: `Модуль «${item.button}»` }));
 }
 
 function ownLink(): Item {
@@ -222,13 +276,13 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
             const bad = bannerProblem(banner, kit.limits);
             const name = banner.title?.ru?.trim() || `Баннер ${index + 1}`;
             const set = (next: Banner) => commit(replace(items, index, next));
-            const off = isSection(banner.to) ? sectionOff(kit.sections, banner.to) : null;
+            const off = isSection(banner.to) ? sectionOff(kit.sections, banner.to) : (moduleInfo(kit.modules, banner.to)?.off ?? null);
             const hidden = banner.on === false;
             return (
               <Row
                 key={index}
                 name={name}
-                note={off ?? `${banner.to ? linkText(banner.to) : 'Без ссылки'} · ${audienceText(banner.for)}`}
+                note={off ?? `${banner.to ? linkText(banner.to, kit.modules) : 'Без ссылки'} · ${audienceText(banner.for)}`}
                 bad={bad ? bad.charAt(0).toUpperCase() + bad.slice(1) : null}
                 muted={hidden || !!off}
                 grip={<Grip order={order} index={index} phone={kit.phone || items.length < 2} name={name} />}
@@ -253,7 +307,7 @@ function BannersBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
                 </Field>
                 <PhraseField label="Заголовок" value={banner.title} lang={kit.lang} max={kit.limits.banner_title} onChange={(title) => set({ ...banner, title })} />
                 <PhraseField label="Текст" value={banner.text} lang={kit.lang} max={kit.limits.banner_text} multiline rows={2} onChange={(text) => set({ ...banner, text })} />
-                <TargetField label="Куда ведёт" to={banner.to} none="Никуда" sections={kit.sections} max={kit.limits.url} onChange={(to) => set({ ...banner, to: to ?? undefined })} />
+                <TargetField label="Куда ведёт" to={banner.to} none="Никуда" sections={kit.sections} modules={kit.modules} offered={working(kit.modules)} max={kit.limits.url} onChange={(to) => set({ ...banner, to: to ?? undefined })} />
                 <AudienceField value={banner.for} onChange={(next) => set({ ...banner, for: next })} />
                 <div className="mce-foot">
                   {items.length > 1 ? (
@@ -358,8 +412,8 @@ function ActionsBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
       {items.length < kit.limits.actions ? (
         <AddSelect
           label="Добавить кнопку"
-          options={[...left, { key: 'own', name: 'Своя ссылка' }]}
-          onPick={(key) => change({ ...block, items: [...items, isSection(key) ? { std: key } : ownLink()] })}
+          options={[...left, ...moduleOptions(freeModules(kit.modules, items)), { key: 'own', name: 'Своя ссылка' }]}
+          onPick={(key) => change({ ...block, items: [...items, isSection(key) ? { std: key } : moduleOf(key) ? { to: key } : ownLink()] })}
         />
       ) : null}
       <span className="cap">До {kit.limits.actions} кнопок. «Продлить» и «Устройства» видны, когда подписка есть; у закончившейся вместо «Продлить» — «Подключить»</span>
@@ -368,13 +422,14 @@ function ActionsBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind
 }
 
 function SectionsBody({ block, change, kit }: BodyProps<Extract<HomeBlock, { kind: 'sections' }>>) {
-  const items = block.items ?? [];
-  const own = items.filter((item) => !item.std).length;
+  const items = editorRows(block.items ?? [], kit.modules);
+  const own = items.filter((item) => !item.std && !moduleIn(item)).length;
+  const commit = (next: Item[]) => change({ ...block, items: trimRows(next, kit.modules) });
   return (
     <>
-      <ItemsList items={items} kit={kit} standard={rowText} labelMax={kit.limits.label} removable={false} what="section" onChange={(next) => change({ ...block, items: next })} />
+      <ItemsList items={items} kit={kit} standard={rowText} labelMax={kit.limits.label} removable={false} what="section" onChange={commit} />
       {own < kit.limits.links ? (
-        <button type="button" className="mce-add" onClick={() => change({ ...block, items: [...items, ownLink()] })}>
+        <button type="button" className="mce-add" onClick={() => commit([...items, ownLink()])}>
           <Icon name="plus" size={16} />
           Добавить свою ссылку
         </button>
@@ -490,7 +545,7 @@ function LinksBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kin
       {items.length ? (
         <ItemsList items={items} kit={kit} standard={rowText} labelMax={kit.limits.label} removable={false} what="link" onChange={(next) => change({ ...block, items: next })} />
       ) : (
-        <span className="cap">Канал, сайт, страница статуса — всё, что должно быть под рукой у клиента</span>
+        <span className="cap">Канал, сайт, страница статуса, раздел модуля — всё, что должно быть под рукой у клиента</span>
       )}
       {items.length < kit.limits.links ? (
         <button type="button" className="mce-add" onClick={() => change({ ...block, items: [...items, ownLink()] })}>
@@ -498,6 +553,7 @@ function LinksBody({ block, change, kit }: BodyProps<Extract<ProfileBlock, { kin
           Добавить ссылку
         </button>
       ) : null}
+      {items.length < kit.limits.links ? <AddSelect label="Добавить модуль" options={moduleOptions(freeModules(kit.modules, items))} onPick={(key) => change({ ...block, items: [...items, { to: key }] })} /> : null}
     </>
   );
 }
@@ -544,29 +600,28 @@ export function TabsEditor({ tabs, onChange, kit }: { tabs: Tab[]; onChange: (ne
     <>
       <div className="card mce-list">
         {tabs.map((tab, index) => {
-          const fixed = tabFixed(tab.std);
-          const off = sectionOff(kit.sections, tab.std);
-          const standard = kit.text(tabText(tab.std));
+          const name = tabName(tab, kit.modules);
+          const fixed = !!tab.std && tabFixed(tab.std);
           return (
-            <div key={tab.std} className={`mce-tab${order.mark(index)}`} data-drag="" {...order.row(index)}>
-              <Grip order={order} index={index} phone={kit.phone} name={SECTION_TITLES[tab.std]} />
-              <TabFields tab={tab} standard={standard} off={off} kit={kit} onChange={(label) => onChange(replace(tabs, index, { ...tab, label }))} />
+            <div key={tabKey(tab)} className={`mce-tab${order.mark(index)}`} data-drag="" {...order.row(index)}>
+              <Grip order={order} index={index} phone={kit.phone} name={name} />
+              <TabFields tab={tab} kit={kit} onChange={(next) => onChange(replace(tabs, index, next))} />
               <span className="mce-tab-tools">
-                <button type="button" className="mce-icon hov" aria-label={`${SECTION_TITLES[tab.std]}: выше`} disabled={index === 0} onClick={() => move(index, index - 1)}>
+                <button type="button" className="mce-icon hov" aria-label={`${name}: выше`} disabled={index === 0} onClick={() => move(index, index - 1)}>
                   <Icon name="arrow-up" size={16} />
                 </button>
-                <button type="button" className="mce-icon hov" aria-label={`${SECTION_TITLES[tab.std]}: ниже`} disabled={index === tabs.length - 1} onClick={() => move(index, index + 1)}>
+                <button type="button" className="mce-icon hov" aria-label={`${name}: ниже`} disabled={index === tabs.length - 1} onClick={() => move(index, index + 1)}>
                   <Icon name="arrow-down" size={16} />
                 </button>
-                {fixed ? (
-                  <span className="mce-icon" title={`Убрать нельзя: ${TAB_NOTES[tab.std] ?? ''}`} role="img" aria-label={`Вкладку «${SECTION_TITLES[tab.std]}» убрать нельзя`}>
+                {fixed && tab.std ? (
+                  <span className="mce-icon" title={`Убрать нельзя: ${TAB_NOTES[tab.std] ?? ''}`} role="img" aria-label={`Вкладку «${name}» убрать нельзя`}>
                     <Icon name="lock" size={16} />
                   </span>
                 ) : (
                   <button
                     type="button"
                     className="mce-icon hov"
-                    aria-label={`Убрать вкладку «${SECTION_TITLES[tab.std]}»`}
+                    aria-label={`Убрать вкладку «${name}»`}
                     disabled={tabs.length <= kit.limits.tabs_min}
                     onClick={() => onChange(tabs.filter((_, i) => i !== index))}
                   >
@@ -578,7 +633,7 @@ export function TabsEditor({ tabs, onChange, kit }: { tabs: Tab[]; onChange: (ne
           );
         })}
       </div>
-      {tabs.length < kit.limits.tabs_max ? <AddSelect label="Добавить вкладку" options={left} onPick={(key) => isSection(key) && onChange([...tabs, { std: key }])} /> : null}
+      {tabs.length < kit.limits.tabs_max ? <AddSelect label="Добавить вкладку" options={[...left, ...moduleOptions(freeModules(kit.modules, tabs))]} onPick={(key) => onChange(isSection(key) ? [...tabs, { std: key }] : [...tabs.slice(0, -1), { to: key }, ...tabs.slice(-1)])} /> : null}
       <span className="cap">
         От {kit.limits.tabs_min} до {kit.limits.tabs_max} вкладок, сейчас {tabs.length}. «Главная», «Тарифы» и «Профиль» остаются всегда: без них клиент не увидит подписку, не оплатит её и не найдёт поддержку
       </span>
@@ -586,12 +641,39 @@ export function TabsEditor({ tabs, onChange, kit }: { tabs: Tab[]; onChange: (ne
   );
 }
 
-function TabFields({ tab, standard, off, kit, onChange }: { tab: Tab; standard: string; off: string | null; kit: Kit; onChange: (label: Tab['label']) => void }) {
-  const note = off ? `${off}: вкладки у клиента не будет` : undefined;
+function TabFields({ tab, kit, onChange }: { tab: Tab; kit: Kit; onChange: (next: Tab) => void }) {
+  const module = moduleInfo(kit.modules, tab.to);
+  if (module && !tab.std) {
+    const title = moduleName(tab.label, module.button, kit.lang, kit.limits.tab);
+    return (
+      <div className={module.off ? 'mce-tab-main muted' : 'mce-tab-main'}>
+        <Icon name={itemIcon({ to: tab.to, icon: tab.icon }, kit.modules)} size={20} />
+        <div className="mce-tab-own">
+          <PhraseField
+            label={`Модуль «${module.button}»`}
+            value={tab.label}
+            lang={kit.lang}
+            max={kit.limits.tab}
+            standard={title.standard}
+            placeholder={title.placeholder}
+            hint={module.off ? `${module.off}: вкладки у клиента не будет` : title.hint}
+            onChange={(label) => onChange({ ...tab, label })}
+          />
+          <span className="warn-line">Страница модуля открывается вместо мини-приложения, и этого меню на ней не видно. Назад ведёт кнопка в самом модуле</span>
+          <HideOnHome module={module.module} kit={kit} />
+          <GlyphField value={tab.icon} standard={extIcon(module.icon)} shown={module.icon} onChange={(icon) => onChange({ ...tab, icon })} />
+        </div>
+      </div>
+    );
+  }
+  if (!tab.std) {
+    return null;
+  }
+  const off = sectionOff(kit.sections, tab.std);
   return (
     <div className={off ? 'mce-tab-main muted' : 'mce-tab-main'}>
       <Icon name={itemIcon({ std: tab.std })} size={20} />
-      <PhraseField label={SECTION_TITLES[tab.std]} value={tab.label} lang={kit.lang} max={kit.limits.tab} standard={standard} hint={note} onChange={onChange} />
+      <PhraseField label={SECTION_TITLES[tab.std]} value={tab.label} lang={kit.lang} max={kit.limits.tab} standard={kit.text(tabText(tab.std))} hint={off ? `${off}: вкладки у клиента не будет` : undefined} onChange={(label) => onChange({ ...tab, label })} />
     </div>
   );
 }

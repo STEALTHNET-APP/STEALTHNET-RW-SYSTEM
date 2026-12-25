@@ -847,7 +847,8 @@ async fn кнопка_модуля_в_кабинете_выдаёт_личную
     assert_eq!(raw["module"], "game");
     assert_eq!(raw["data"]["client_id"], client.0);
     assert_eq!(raw["data"]["telegram_id"], 5_093_118_423_i64);
-    assert!(raw["data"]["place"].is_string());
+    assert_eq!(raw["data"]["place"], "cabinet");
+    assert_eq!(raw["data"]["back"], "/cabinet");
     let (status, body) = ask(Method::POST, open, "cross-site").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = ask(

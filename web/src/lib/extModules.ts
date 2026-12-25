@@ -8,9 +8,28 @@ export type ExtButton = { module: string; button: string; icon: string };
 export const EXT_MODULES = '/api/client/modules';
 
 const ICONS: IconName[] = ['blocks', 'gift', 'moon', 'star', 'trophy', 'wheel'];
+const NONE: ExtButton[] = [];
 const TELEGRAM_KEYS = ['tgWebAppVersion', 'tgWebAppPlatform'];
 
+export const PROFILE_FROM = '?from=profile';
+
 let known: ExtButton[] | null = null;
+let loading: Promise<ExtButton[]> | null = null;
+
+export function loadExtButtons(): Promise<ExtButton[]> {
+  if (known) {
+    return Promise.resolve(known);
+  }
+  loading ??= api<{ items: ExtButton[] }>(EXT_MODULES)
+    .then((body) => {
+      known = body.items;
+      return body.items;
+    })
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
 
 export function extIcon(name: string): IconName {
   return ICONS.find((icon) => icon === name) ?? 'blocks';
@@ -40,32 +59,31 @@ export function withTelegram(url: string, launch: Record<string, string>, fullsc
 export function useExtButtons(wanted = true): ExtButton[] {
   const [items, setItems] = useState<ExtButton[]>(known ?? []);
   useEffect(() => {
-    if (!wanted || known) {
+    if (!wanted) {
+      return;
+    }
+    if (known) {
+      setItems(known);
       return;
     }
     let live = true;
-    api<{ items: ExtButton[] }>(EXT_MODULES)
-      .then((body) => {
-        known = body.items;
-        if (live) {
-          setItems(body.items);
-        }
-      })
+    loadExtButtons()
+      .then((loaded) => live && setItems(loaded))
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [wanted]);
-  return wanted ? items : [];
+  return wanted ? items : NONE;
 }
 
-export function useExtOpen(module: string, go: (url: string) => void): { error: string | null; retry: () => void } {
+export function useExtOpen(module: string, go: (url: string) => void, from?: 'profile'): { error: string | null; retry: () => void } {
   const [error, setError] = useState<string | null>(null);
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     let live = true;
     setError(null);
-    api<{ url: string }>(`${EXT_MODULES}/${encodeURIComponent(module)}/open`, { method: 'POST', body: {} })
+    api<{ url: string }>(`${EXT_MODULES}/${encodeURIComponent(module)}/open`, { method: 'POST', body: from ? { from } : {} })
       .then(({ url }) => {
         if (live) {
           go(url);
@@ -79,7 +97,7 @@ export function useExtOpen(module: string, go: (url: string) => void): { error: 
     return () => {
       live = false;
     };
-  }, [module, turn, go]);
+  }, [module, turn, go, from]);
   const retry = useCallback(() => setTurn((n) => n + 1), []);
   return { error, retry };
 }

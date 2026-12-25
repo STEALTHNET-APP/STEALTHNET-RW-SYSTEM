@@ -1,11 +1,17 @@
 import { count } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
+import { extIcon, type ExtButton } from '../../lib/extModules';
 import type { FirstPayments, FriendBonus, FriendGift } from '../../lib/referral';
 import {
   ALWAYS_TABS,
   AUDIENCES,
+  hasModule,
+  homeBlock,
   isSection,
+  moduleIn,
+  moduleOf,
   normalizeConfig,
+  rowsWithModules,
   SECTION_ICONS,
   standardConfig,
   standardHome,
@@ -85,6 +91,8 @@ export const IMAGE_RULES: ImageRules = {
 
 export type SectionInfo = { key: SectionKey; title: string; off: string | null };
 
+export type ModuleInfo = ExtButton & { off: string | null };
+
 export type AdminView = {
   header?: unknown;
   home?: unknown;
@@ -92,6 +100,7 @@ export type AdminView = {
   profile?: unknown;
   css?: unknown;
   styles?: unknown;
+  modules?: ModuleInfo[];
   limits?: Partial<Limits>;
   image?: ImageRules;
   sections?: SectionInfo[];
@@ -313,7 +322,57 @@ function profileOut(block: ProfileBlock): ProfileBlock {
 }
 
 function tabOut(tab: Tab): Tab {
-  return compact({ std: tab.std, label: phraseOut(tab.label) });
+  return compact({ std: tab.std, to: tab.std ? undefined : tab.to, label: phraseOut(tab.label), icon: tab.std ? undefined : tab.icon });
+}
+
+export function moduleInfo(modules: ModuleInfo[], to: string | null | undefined): (ModuleInfo & { gone: boolean }) | null {
+  const module = moduleOf(to);
+  if (!module) {
+    return null;
+  }
+  const found = modules.find((item) => item.module === module);
+  return found ? { ...found, gone: false } : { module, button: module, icon: 'blocks', off: 'Модуль удалён', gone: true };
+}
+
+export function working(modules: ModuleInfo[]): ModuleInfo[] {
+  return modules.filter((item) => !item.off);
+}
+
+export function freeModules(modules: ModuleInfo[], items: Array<{ std?: SectionKey; to?: string | null }>): ModuleInfo[] {
+  return working(modules).filter((item) => !hasModule(items, item.module));
+}
+
+export function editorRows(items: Item[], modules: ModuleInfo[]): Item[] {
+  return rowsWithModules(
+    items,
+    working(modules).map((item) => item.module),
+  );
+}
+
+export function trimRows(items: Item[], modules: ModuleInfo[]): Item[] {
+  const plain = (item: Item) => moduleIn(item) !== null && Object.keys(itemOut(item, true)).length === 1;
+  const places = (list: Item[]) => list.map((item) => item.to).join();
+  for (let cut = 0; cut < items.length; cut += 1) {
+    const kept = items.slice(0, cut);
+    if (items.slice(cut).every(plain) && places(editorRows(kept, modules)) === places(items)) {
+      return kept;
+    }
+  }
+  return items;
+}
+
+export function onHome(config: MiniConfig, modules: ModuleInfo[], module: string): boolean {
+  const block = homeBlock(config, 'sections');
+  return block.on !== false && editorRows(block.items ?? [], modules).some((item) => moduleIn(item) === module && item.on !== false);
+}
+
+export function hideOnHome(config: MiniConfig, modules: ModuleInfo[], module: string): MiniConfig {
+  return {
+    ...config,
+    home: config.home.map((block) =>
+      block.kind === 'sections' ? { ...block, items: editorRows(block.items ?? [], modules).map((item) => (moduleIn(item) === module ? { ...item, on: false } : item)) } : block,
+    ),
+  };
 }
 
 export function headerSummary(header: Header): string {
@@ -330,10 +389,11 @@ export function canonical(config: MiniConfig): MiniConfig {
   };
 }
 
-export function sent(config: MiniConfig): MiniConfig {
+export function sent(config: MiniConfig): MiniConfig & { module_tabs: true } {
   const { home, profile, ...rest } = canonical(config);
   return {
     ...rest,
+    module_tabs: true,
     home: home.map((block) => (block.kind === 'subscription' ? { ...block, autorenew: block.autorenew === true } : block)),
     profile: profile.map((block) => (block.kind === 'friends' ? { ...block, qr: block.qr === true } : block)),
   };
@@ -402,7 +462,7 @@ export function urlProblem(raw: string, max: number): string | null {
 }
 
 export function targetProblem(to: string | null | undefined, max: number): string | null {
-  return isSection(to) ? null : urlProblem(to ?? '', max);
+  return isSection(to) || moduleOf(to) ? null : urlProblem(to ?? '', max);
 }
 
 export function lengthProblem(value: string | null | undefined, max: number): string | null {
@@ -430,7 +490,7 @@ function filled(phrase: Phrase | null | undefined): boolean {
 export type Problem = { part: Part; text: string };
 
 export function ownItemProblem(item: Item, labelMax: number, limits: Limits): string | null {
-  if (!filled(item.label)) {
+  if (!filled(item.label) && !moduleIn(item)) {
     return 'нужно название';
   }
   const label = phraseProblems(item.label, labelMax)[0];
@@ -457,7 +517,7 @@ export function bannerProblem(banner: Banner, limits: Limits): string | null {
   return link ? `ссылка: ${link}` : null;
 }
 
-export function problemsOf(config: MiniConfig, limits: Limits): Problem[] {
+export function problemsOf(config: MiniConfig, limits: Limits, modules: ModuleInfo[] = []): Problem[] {
   const out: Problem[] = [];
   const add = (part: Part, place: string, problem: string | null | undefined) => {
     if (problem) {
@@ -469,7 +529,7 @@ export function problemsOf(config: MiniConfig, limits: Limits): Problem[] {
       if (item.std) {
         add(part, `${place}, «${SECTION_TITLES[item.std]}»`, phraseProblems(item.label, labelMax)[0]);
       } else {
-        add(part, `${place}, ${item.label?.ru?.trim() ? `«${item.label.ru.trim()}»` : 'ссылка без названия'}`, ownItemProblem(item, labelMax, limits));
+        add(part, `${place}, ${item.label?.ru?.trim() || moduleIn(item) ? `«${itemName(item, () => '', modules)}»` : 'ссылка без названия'}`, ownItemProblem(item, labelMax, limits));
       }
     });
   };
@@ -499,7 +559,7 @@ export function problemsOf(config: MiniConfig, limits: Limits): Problem[] {
     }
   }
   for (const tab of config.tabs) {
-    add('tabs', `Меню внизу, «${SECTION_TITLES[tab.std]}»`, phraseProblems(tab.label, limits.tab)[0]);
+    add('tabs', `Меню внизу, «${tabName(tab, modules)}»`, phraseProblems(tab.label, limits.tab)[0]);
   }
   for (const block of config.profile) {
     if (block.kind === 'friends') {
@@ -516,22 +576,34 @@ export function tabFixed(key: SectionKey): boolean {
   return ALWAYS_TABS.includes(key);
 }
 
-export function itemIcon(item: Item): IconName {
+export function tabName(tab: Tab, modules: ModuleInfo[]): string {
+  return tab.std ? SECTION_TITLES[tab.std] : (moduleInfo(modules, tab.to)?.button ?? '');
+}
+
+export function itemIcon(item: Item, modules: ModuleInfo[] = []): IconName {
   if (item.std) {
     return SECTION_ICONS[item.std];
   }
   if (item.icon) {
     return item.icon;
   }
+  const module = moduleInfo(modules, item.to);
+  if (module) {
+    return extIcon(module.icon);
+  }
   return isSection(item.to) ? SECTION_ICONS[item.to] : /^https:\/\/t\.me\//i.test(item.to ?? '') ? 'send' : 'globe';
 }
 
-export function itemName(item: Item, standard: (key: SectionKey) => string): string {
+export function itemName(item: Item, standard: (key: SectionKey) => string, modules: ModuleInfo[] = []): string {
   const own = item.label?.ru?.trim();
-  return own || (item.std ? standard(item.std) : 'Без названия');
+  return own || (item.std ? standard(item.std) : (moduleInfo(modules, item.to)?.button ?? 'Без названия'));
 }
 
-export function linkText(to: string | null | undefined): string {
+export function linkText(to: string | null | undefined, modules: ModuleInfo[] = []): string {
+  const module = moduleInfo(modules, to);
+  if (module) {
+    return `Модуль «${module.button}»`;
+  }
   if (isSection(to)) {
     return `Раздел «${SECTION_TITLES[to]}»`;
   }
@@ -543,7 +615,7 @@ export function audienceText(list: Audience[] | null | undefined): string {
   return kept ? kept.map((key) => AUDIENCE_NAMES[key].toLowerCase()).join(', ') : 'всем';
 }
 
-export function homeSummary(block: HomeBlock, standard: (key: SectionKey) => string): string {
+export function homeSummary(block: HomeBlock, standard: (key: SectionKey) => string, modules: ModuleInfo[] = []): string {
   switch (block.kind) {
     case 'banners': {
       const items = block.items ?? [];
@@ -559,11 +631,11 @@ export function homeSummary(block: HomeBlock, standard: (key: SectionKey) => str
     case 'subscription':
       return `${block.look === 'compact' ? 'Компактно' : 'Круг с днями'}, трафик${block.autorenew === true ? ', автопродление' : ''} и главная кнопка`;
     case 'actions': {
-      const names = (block.items ?? []).map((item) => itemName(item, standard));
+      const names = (block.items ?? []).map((item) => itemName(item, standard, modules));
       return names.length ? names.join(', ') : 'Без кнопок';
     }
     case 'sections': {
-      const items = block.items ?? [];
+      const items = editorRows(block.items ?? [], modules);
       const hidden = items.filter((item) => item.on === false).length;
       const all = count(items.length, 'пункт', 'пункта', 'пунктов');
       return hidden ? `${all}, скрыто ${hidden}` : all;

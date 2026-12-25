@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type DragEvent, type ReactNode } from 'react';
 import { ApiError, upload } from '../../lib/api';
 import type { Lang } from '../../lib/i18n';
-import { Icon } from '../../lib/icons';
-import { AUDIENCES, GLYPHS, isSection, type Audience, type Glyph, type ImageKind, type MiniImage, type Phrase, type SectionKey } from '../../mini/config';
-import { AUDIENCE_NAMES, chars, dropIndex, normalizeUrl, SECTION_TITLES, setPhrase, targetKeys, urlProblem, type ImageRules, type SectionInfo } from './model';
+import { Icon, type IconName } from '../../lib/icons';
+import { AUDIENCES, GLYPHS, isSection, moduleTarget, type Audience, type Glyph, type ImageKind, type MiniImage, type Phrase, type SectionKey } from '../../mini/config';
+import { AUDIENCE_NAMES, chars, dropIndex, moduleInfo, normalizeUrl, SECTION_TITLES, setPhrase, targetKeys, urlProblem, type ImageRules, type ModuleInfo, type SectionInfo } from './model';
 
 type Uploaded = { tag: string; kind: ImageKind; width: number; height: number; size: number; url: string };
 
@@ -103,20 +103,26 @@ type TargetProps = {
   sections: SectionInfo[];
   max: number;
   none?: string;
+  modules?: ModuleInfo[];
+  offered?: ModuleInfo[];
 };
 
-export function TargetField({ label, to, onChange, sections, max, none }: TargetProps) {
+const NO_MODULES: ModuleInfo[] = [];
+
+export function TargetField({ label, to, onChange, sections, max, none, modules = NO_MODULES, offered = NO_MODULES }: TargetProps) {
   const id = useId();
-  const outer = typeof to === 'string' && !isSection(to) ? to : null;
+  const module = moduleInfo(modules, to);
+  const listed = module && !offered.some((item) => item.module === module.module) ? [...offered, module] : offered;
+  const outer = typeof to === 'string' && !isSection(to) && !module ? to : null;
   const [raw, setRaw] = useState(outer ?? '');
   useEffect(() => {
     if (outer !== null) {
       setRaw((current) => (normalizeUrl(current) === outer ? current : outer));
     }
   }, [outer]);
-  const choice = isSection(to) ? to : outer !== null ? 'url' : 'none';
+  const choice = isSection(to) ? to : module ? moduleTarget(module.module) : outer !== null ? 'url' : 'none';
   const problem = outer !== null ? urlProblem(raw, max) : choice === 'none' && !none ? 'укажите, куда ведёт' : null;
-  const off = isSection(to) ? (sections.find((section) => section.key === to)?.off ?? null) : null;
+  const off = isSection(to) ? (sections.find((section) => section.key === to)?.off ?? null) : (module?.off ?? null);
   const pick = (value: string) => {
     if (value === 'url') {
       onChange(normalizeUrl(raw));
@@ -131,6 +137,11 @@ export function TargetField({ label, to, onChange, sections, max, none }: Target
         {targetKeys(sections, to).map((key) => (
           <option key={key} value={key}>
             Раздел «{SECTION_TITLES[key]}»
+          </option>
+        ))}
+        {listed.map((item) => (
+          <option key={item.module} value={moduleTarget(item.module)}>
+            Модуль «{item.button}»
           </option>
         ))}
         <option value="url">Своя ссылка</option>
@@ -177,13 +188,18 @@ export function AudienceField({ value, onChange }: { value: Audience[] | undefin
   );
 }
 
-export function GlyphField({ value, shown, onChange }: { value: Glyph | undefined; shown: string; onChange: (next: Glyph) => void }) {
+export function GlyphField({ value, shown, standard, onChange }: { value: Glyph | undefined; shown: string; standard?: IconName; onChange: (next: Glyph | undefined) => void }) {
   return (
     <div className="mce-field">
       <span className="mce-label">Значок</span>
       <span className="mce-chips" role="radiogroup" aria-label="Значок">
+        {standard ? (
+          <button type="button" role="radio" className="mce-chip icon" aria-checked={value === undefined} aria-label="Как в модуле" title="Как в модуле" onClick={() => onChange(undefined)}>
+            <Icon name={standard} size={18} />
+          </button>
+        ) : null}
         {GLYPHS.map((name) => (
-          <button key={name} type="button" role="radio" className="mce-chip icon" aria-checked={(value ?? shown) === name} aria-label={GLYPH_NAMES[name]} title={GLYPH_NAMES[name]} onClick={() => onChange(name)}>
+          <button key={name} type="button" role="radio" className="mce-chip icon" aria-checked={(standard ? value : (value ?? shown)) === name} aria-label={GLYPH_NAMES[name]} title={GLYPH_NAMES[name]} onClick={() => onChange(name)}>
             <Icon name={name} size={18} />
           </button>
         ))}

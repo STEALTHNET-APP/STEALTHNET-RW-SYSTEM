@@ -21,7 +21,7 @@ use sn_services::checkout::{
 };
 use sn_services::device_links::{ActiveLinks, DeviceLink, LinkSource};
 use sn_services::ext_modules::bot::{ScreenFailure, describe};
-use sn_services::ext_modules::cabinet::Place;
+use sn_services::ext_modules::cabinet::{OpenedFrom, Place};
 use sn_services::login::TelegramLoginStatus;
 use sn_services::purchase_steps::PurchaseStep;
 use sn_services::signup::{Arrival, Registration, SignupStart};
@@ -1406,12 +1406,20 @@ async fn module_buttons(
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
+#[derive(Deserialize)]
+struct OpenModule {
+    #[serde(default)]
+    from: OpenedFrom,
+}
+
 async fn open_module(
     client: CurrentClient,
     State(state): State<AppState>,
     Path(module): Path<String>,
+    body: Option<ApiJson<OpenModule>>,
 ) -> ApiResult<Json<serde_json::Value>> {
     client.require_full()?;
+    let from = body.map(|ApiJson(body)| body.from).unwrap_or_default();
     let id = client.0.client_id;
     let card = state.services.clients().card(id).await?;
     let place = match client.channel() {
@@ -1422,7 +1430,7 @@ async fn open_module(
     match state
         .services
         .ext_modules()
-        .cabinet_open(&module, id, locale, place)
+        .cabinet_open(&module, id, locale, place, from)
         .await
     {
         Ok(url) => Ok(Json(serde_json::json!({ "url": url }))),

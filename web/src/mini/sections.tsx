@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { api } from '../lib/api';
 import { openEntry, useCarryover } from '../lib/carryover';
+import { extIcon, extPath, PROFILE_FROM, type ExtButton } from '../lib/extModules';
 import { count, plural } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon, type IconName } from '../lib/icons';
@@ -12,7 +13,7 @@ import type { Referral } from '../cabinet/model';
 import { listStamp } from '../cabinet/subs';
 import { lastTrialName, loadTrial, NO_TRIAL, type TrialOffer } from '../cabinet/trial';
 import { leadsTo as highlightsLeadTo } from '../highlights/model';
-import { friendsPath, isSection, leadsTo, linkIcon, linkUrl, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
+import { friendsPath, isSection, leadsTo, linkIcon, linkUrl, moduleOf, pick, say, SECTION_ICONS, sectionPath, shownTo, type Audience, type Item, type SectionKey } from './config';
 import { actionText, rowText, tabText } from './labels';
 import { useMini } from './MiniApp';
 import { openExternal } from './telegram';
@@ -154,11 +155,43 @@ export function useTargets(extras: Extras): (key: SectionKey) => Target | null {
   };
 }
 
+export function useModules(): { find: (to: string | null | undefined) => ExtButton | null; open: (button: ExtButton) => Target } {
+  const { modules } = useMini();
+  const { pathname } = useLocation();
+  const from = pathname.startsWith(sectionPath('profile')) ? PROFILE_FROM : '';
+  return {
+    find: (to) => {
+      const module = moduleOf(to);
+      return module ? (modules.find((button) => button.module === module) ?? null) : null;
+    },
+    open: (button) => ({ to: `${extPath('/app', button.module)}${from}` }),
+  };
+}
+
+export type Own = { label: string; icon: IconName; target: Target };
+
+export function useOwn(extras: Extras): (item: Item, state: Audience) => Own | null {
+  const { lang } = useMini();
+  const { find } = useModules();
+  const link = useLinkTarget(extras);
+  return (item, state) => {
+    const target = item.on !== false && shownTo(item.for, state) ? link(item.to) : null;
+    const button = find(item.to);
+    const label = say(item.label, lang) || button?.button;
+    return target && label ? { label, icon: button && !item.icon ? extIcon(button.icon) : linkIcon(item), target } : null;
+  };
+}
+
 export function useLinkTarget(extras: Extras): (to: string | null | undefined) => Target | null {
   const target = useTargets(extras);
+  const { find, open } = useModules();
   return (to) => {
     if (isSection(to)) {
       return target(to);
+    }
+    const button = find(to);
+    if (button) {
+      return open(button);
     }
     const url = linkUrl(to);
     return url ? { url } : null;
@@ -174,7 +207,7 @@ export type RowView = { key: string; label: string; icon: IconName; value?: stri
 export function useRows(extras: Extras, state: Audience): (items: Item[]) => RowView[] {
   const { me, lang, unread } = useMini();
   const target = useTargets(extras);
-  const link = useLinkTarget(extras);
+  const ownItem = useOwn(extras);
   return (items) =>
     items.flatMap((item, index): RowView[] => {
       if (item.on === false) {
@@ -189,9 +222,8 @@ export function useRows(extras: Extras, state: Audience): (items: Item[]) => Row
         const value = fresh ? unreadText(unread) : rowValue(item.std, extras, me.payments_count ?? 0);
         return [{ key: item.std, label: pick(item.label, lang, (item.std === 'trial' && trialText(extras)) || rowLabel(item.std)), icon: SECTION_ICONS[item.std], value, fresh, target: at, away: false }];
       }
-      const at = shownTo(item.for, state) ? link(item.to) : null;
-      const label = say(item.label, lang);
-      return at && label ? [{ key: `own-${index}`, label, icon: linkIcon(item), target: at, away: !!at.url && !isSection(item.to) }] : [];
+      const own = ownItem(item, state);
+      return own ? [{ key: `own-${index}`, ...own, away: !!own.target.url && !isSection(item.to) }] : [];
     });
 }
 
