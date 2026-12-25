@@ -159,6 +159,27 @@ async fn с_галочкой_подписки_становятся_как_в_к�
 }
 
 #[tokio::test]
+async fn свой_объём_держится_пока_тариф_тот_же() {
+    let Some((env, admin)) = ready().await else {
+        return;
+    };
+    let mut old = plain();
+    old.subs = vec![sub(1, "t1", "-|f"), sub(2, "t1", "-|f")];
+    import(&env, &old.bytes(), Some(admin)).await;
+    forget(&env).await;
+    run(&env, "UPDATE subscriptions SET own_traffic = true").await;
+    old.subs = vec![sub(1, "t1", "-|t"), sub(2, "t2", "-|f")];
+    ticked(&env, &old, admin).await;
+    assert_eq!(seen(&env, "u1").await, state("Стандарт", true, 30, 0));
+    assert_eq!(seen(&env, "u2").await.tariff, "Премиум");
+    for (sub, own) in [("u1", 1), ("u2", 0)] {
+        let id = new_id(&env, "subscription", sub).await;
+        let sql = format!("SELECT count(*) FROM subscriptions WHERE id = {id} AND own_traffic");
+        assert_eq!(scalar(&env.services, &sql).await, own, "{sub}");
+    }
+}
+
+#[tokio::test]
 async fn ручное_изменение_заменяется_и_названо() {
     let Some((env, admin)) = ready().await else {
         return;

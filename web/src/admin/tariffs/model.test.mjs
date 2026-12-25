@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, otherExample, removalPath, renewalExample, saleBody, saleNote, saleOf, SALES, sortPeriodsByDays, textsOf } = await import('./model.ts');
+const { appliedText, blankDraft, botDescription, categoryTitle, draftOf, dropPlace, hasBotTexts, hasText, inputOf, moveItem, nextSort, notesOf, otherExample, removalPath, renewalExample, saleBody, saleNote, saleOf, SALES, sortPeriodsByDays, textsOf } = await import('./model.ts');
 
 test('moveItem переставляет элементы и не меняет исходный список', () => {
   const source = ['a', 'b', 'c', 'd'];
@@ -224,4 +224,23 @@ test('три состояния продажи читаются и отправ�
   assert.equal(saleNote('sale'), null);
   assert.match(saleNote('renew'), /нынешние продлевают сами/);
   assert.match(saleNote('off'), /автопродление работает/);
+});
+
+test('после сохранения видно, сколько подписок изменилось и у скольких остался свой объём', () => {
+  const nbsp = '\u00a0';
+  const applied = { users: 12, failed: 0, squads: false, traffic: true, devices: false, own_traffic: 0 };
+  assert.equal(appliedText(null), 'Сохранено.');
+  assert.equal(appliedText({ ...applied, traffic: false }), 'Сохранено.');
+  assert.equal(appliedText(applied), `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: 12${nbsp}подписок`);
+  assert.equal(appliedText({ ...applied, own_traffic: undefined }), appliedText(applied));
+  assert.equal(appliedText({ ...applied, users: 0 }), 'Сохранено. Текущих подписчиков на тарифе нет');
+  assert.equal(
+    appliedText({ ...applied, users: 1, own_traffic: 3 }),
+    `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: 1${nbsp}подписка. Свой объём трафика не изменился: 3${nbsp}подписки`,
+  );
+  assert.equal(appliedText({ ...applied, users: 0, own_traffic: 1 }), `Сохранено. Свой объём трафика не изменился: 1${nbsp}подписка`);
+  assert.equal(
+    appliedText({ ...applied, failed: 2, own_traffic: 5 }),
+    `Сохранено, но у 2 из 12 подписок Remnawave не принял изменения. Повторите сохранение позже. Свой объём трафика не изменился: 5${nbsp}подписок`,
+  );
 });

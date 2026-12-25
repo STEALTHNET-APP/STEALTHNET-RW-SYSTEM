@@ -430,6 +430,7 @@ pub struct ApplyReport {
     pub traffic: bool,
     pub devices: bool,
     pub external: bool,
+    pub own_traffic: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -912,6 +913,7 @@ impl<'a> TariffAdmin<'a> {
             traffic,
             devices,
             external,
+            own_traffic: 0,
         };
         if !(squads || traffic || devices || external) {
             return Ok(report);
@@ -945,7 +947,7 @@ impl<'a> TariffAdmin<'a> {
             let own: HashSet<RemnaUserId> = cut.values().flatten().copied().collect();
             let movable: Vec<RemnaUserId> = users
                 .iter()
-                .map(|(id, ..)| *id)
+                .map(|user| user.user_id)
                 .filter(|id| !held.contains(id) && !own.contains(id))
                 .collect();
             for (squads, ids) in std::iter::once((target, movable)).chain(cut) {
@@ -964,15 +966,20 @@ impl<'a> TariffAdmin<'a> {
         }
         if traffic || devices || external {
             let mut groups: BTreeMap<(u32, Option<u64>), Vec<RemnaUserId>> = BTreeMap::new();
-            for (user, extra, manual, period) in &users {
-                let total = manual.unwrap_or_else(|| after.devices.included.saturating_add(*extra));
-                let now = after.traffic_for(*period);
-                let limit = (traffic && before.traffic_for(*period) != now)
-                    .then(|| now.remna_limit_bytes());
+            for user in &users {
+                let total = user
+                    .device_limit
+                    .unwrap_or_else(|| after.devices.included.saturating_add(user.extra_devices));
+                let now = after.traffic_for(user.period_id);
+                let changed = traffic && before.traffic_for(user.period_id) != now;
+                let kept = changed && user.own_traffic;
+                let limit = (changed && !kept).then(|| now.remna_limit_bytes());
+                report.own_traffic += usize::from(kept);
                 if limit.is_none() && !devices && !external {
+                    report.users -= usize::from(kept && !squads);
                     continue;
                 }
-                groups.entry((total, limit)).or_default().push(*user);
+                groups.entry((total, limit)).or_default().push(user.user_id);
             }
             for ((total, limit), ids) in groups {
                 for chunk in ids.chunks(APPLY_BATCH) {

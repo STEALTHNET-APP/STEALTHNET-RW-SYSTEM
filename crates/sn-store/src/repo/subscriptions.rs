@@ -31,6 +31,15 @@ pub struct PurchaseApplied {
     pub period_days: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TariffUser {
+    pub user_id: RemnaUserId,
+    pub extra_devices: u32,
+    pub device_limit: Option<u32>,
+    pub period_id: Option<PeriodId>,
+    pub own_traffic: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DashboardStats {
     pub active_paid: i64,
@@ -385,12 +394,11 @@ impl<'c> SubscriptionsRepo<'c> {
         rows.into_iter().map(TryInto::try_into).collect()
     }
 
-    pub async fn linked_for_tariff(
-        &mut self,
-        tariff_id: TariffId,
-    ) -> StoreResult<Vec<(RemnaUserId, u32, Option<u32>, Option<PeriodId>)>> {
-        let rows: Vec<(i64, i32, Option<i32>, Option<i64>)> = sqlx::query_as(
-            "SELECT remna_user_id, extra_devices, device_limit, autorenew_period_id FROM subscriptions WHERE tariff_id = $1 \
+    pub async fn linked_for_tariff(&mut self, tariff_id: TariffId) -> StoreResult<Vec<TariffUser>> {
+        type Row = (i64, i32, Option<i32>, Option<i64>, bool);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT remna_user_id, extra_devices, device_limit, autorenew_period_id, own_traffic \
+             FROM subscriptions WHERE tariff_id = $1 \
              AND ended_at IS NULL AND remna_user_id IS NOT NULL AND remna_missing_at IS NULL \
              AND kind <> 'trial' ORDER BY id",
         )
@@ -399,13 +407,12 @@ impl<'c> SubscriptionsRepo<'c> {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(user, extra, manual, period)| {
-                (
-                    RemnaUserId(user),
-                    u32::try_from(extra).unwrap_or(0),
-                    manual.and_then(|v| u32::try_from(v).ok()),
-                    period.map(PeriodId),
-                )
+            .map(|(user, extra, manual, period, own_traffic)| TariffUser {
+                user_id: RemnaUserId(user),
+                extra_devices: u32::try_from(extra).unwrap_or(0),
+                device_limit: manual.and_then(|v| u32::try_from(v).ok()),
+                period_id: period.map(PeriodId),
+                own_traffic,
             })
             .collect())
     }
@@ -630,6 +637,15 @@ impl<'c> SubscriptionsRepo<'c> {
         sqlx::query("UPDATE subscriptions SET device_limit = $2 WHERE id = $1")
             .bind(id.0)
             .bind(limit.map(|v| to_i32(v, "device_limit")).transpose()?)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_own_traffic(&mut self, id: SubscriptionId, own: bool) -> StoreResult<()> {
+        sqlx::query("UPDATE subscriptions SET own_traffic = $2 WHERE id = $1")
+            .bind(id.0)
+            .bind(own)
             .execute(&mut *self.conn)
             .await?;
         Ok(())

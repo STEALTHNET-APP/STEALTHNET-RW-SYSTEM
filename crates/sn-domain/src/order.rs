@@ -192,6 +192,8 @@ pub enum PurchaseIntent {
         period_id: Option<PeriodId>,
         days: u32,
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        own_traffic: bool,
     },
     Imported {
         source: String,
@@ -224,6 +226,16 @@ impl PurchaseIntent {
             self,
             PurchaseIntent::ModuleGrant {
                 tariff_id: None,
+                ..
+            }
+        )
+    }
+
+    pub const fn own_traffic(&self) -> bool {
+        matches!(
+            self,
+            PurchaseIntent::AdminGrant {
+                own_traffic: true,
                 ..
             }
         )
@@ -329,5 +341,21 @@ mod tests {
             );
         }
         assert!(OrderChannel::parse("site").is_err());
+    }
+
+    #[test]
+    fn отметка_своего_объёма_есть_только_у_выдачи_с_ним() {
+        let before = serde_json::json!({
+            "type": "admin_grant", "tariff_id": 1, "period_id": null, "days": 7, "note": null,
+        });
+        let intent: PurchaseIntent = serde_json::from_value(before.clone()).unwrap();
+        assert!(!intent.own_traffic());
+        assert_eq!(serde_json::to_value(&intent).unwrap(), before);
+        let mut own = before;
+        own["own_traffic"] = serde_json::json!(true);
+        let intent: PurchaseIntent = serde_json::from_value(own.clone()).unwrap();
+        assert!(intent.own_traffic());
+        assert_eq!(serde_json::to_value(&intent).unwrap(), own);
+        assert!(!PurchaseIntent::Trial.own_traffic());
     }
 }

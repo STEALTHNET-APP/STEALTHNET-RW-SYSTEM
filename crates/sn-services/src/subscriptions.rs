@@ -2396,17 +2396,26 @@ impl<'a> SubscriptionOps<'a> {
             Some(None) => Some(0),
             None => None,
         };
-        let policy = match subscription.tariff_id {
+        let tariff = match subscription.tariff_id {
             Some(tariff_id) => {
                 let mut conn = self.services.store().conn().await?;
                 match conn.tariffs().get(tariff_id).await {
-                    Ok(tariff) => Some(tariff.devices),
+                    Ok(tariff) => Some(tariff),
                     Err(err) if err.is_not_found() => None,
                     Err(err) => return Err(err.into()),
                 }
             }
             None => None,
         };
+        let usual_traffic = tariff.as_ref().map(|t| {
+            t.traffic_for(subscription.autorenew.period_id)
+                .limit_bytes
+                .unwrap_or(0)
+        });
+        let own_traffic = change
+            .traffic_limit_bytes
+            .map(|limit| usual_traffic != Some(limit.unwrap_or(0)));
+        let policy = tariff.map(|t| t.devices);
         let included = policy.as_ref().map(|p| p.included);
         let priced = crate::device_price::applies(
             &subscription,
@@ -2501,9 +2510,10 @@ impl<'a> SubscriptionOps<'a> {
                 }
                 conn.subscriptions().set_device_limit(id, manual).await?;
             }
-            if traffic_limit.is_some() {
+            if let Some(own) = own_traffic {
                 let mut conn = self.services.store().conn().await?;
                 conn.subscriptions().clear_extra_traffic(id).await?;
+                conn.subscriptions().set_own_traffic(id, own).await?;
             }
             self.record(Change {
                 subscription: &subscription,

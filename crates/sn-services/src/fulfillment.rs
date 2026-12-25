@@ -52,6 +52,8 @@ mod device_tests;
 #[cfg(test)]
 pub(crate) mod naming_tests;
 #[cfg(test)]
+mod own_traffic_tests;
+#[cfg(test)]
 mod recreate_tests;
 #[cfg(test)]
 mod review_tests;
@@ -1317,6 +1319,9 @@ impl<'a> Fulfillment<'a> {
                     period_days,
                 },
             )
+            .await?;
+        tx.subscriptions()
+            .set_own_traffic(subscription.id, order.intent.own_traffic())
             .await?;
         if let PurchaseIntent::Subscription { period_id, .. } = &order.intent {
             let current = tx.subscriptions().lock(subscription.id).await?;
@@ -2725,6 +2730,9 @@ impl<'a> Fulfillment<'a> {
             .await?;
         tx.subscriptions()
             .set_device_limit(subscription.id, manual)
+            .await?;
+        tx.subscriptions()
+            .set_own_traffic(subscription.id, order.intent.own_traffic())
             .await?;
         match plan.device_hold {
             Some(hold) => {

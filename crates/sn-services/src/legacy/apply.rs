@@ -1179,7 +1179,8 @@ impl<'a> Applier<'a> {
                  autorenew_period_id = CASE WHEN $5 THEN $6 ELSE autorenew_period_id END, extra_devices = $7, \
                  device_limit = $8, device_price_minor = $9, \
                  device_price_currency = CASE WHEN $9 IS NULL THEN NULL \
-                     WHEN device_price_minor = $9 THEN COALESCE(device_price_currency, $10) ELSE $10 END \
+                     WHEN device_price_minor = $9 THEN COALESCE(device_price_currency, $10) ELSE $10 END, \
+                 own_traffic = own_traffic AND tariff_id IS NOT DISTINCT FROM $2 \
                  WHERE id = $1",
             )
             .bind(at.id)

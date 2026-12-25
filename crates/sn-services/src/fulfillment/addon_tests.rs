@@ -386,6 +386,78 @@ async fn после_сброса_панели_докупленное_сгора�
     kit.db.cleanup().await;
 }
 
+async fn retraffic(kit: &Kit, tariff: Tariff, gb: u64) -> Tariff {
+    let after = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query("UPDATE tariffs SET traffic_limit_bytes = $2 WHERE id = $1")
+            .bind(tariff.id.0)
+            .bind((gb * GIB) as i64)
+            .execute(conn.conn())
+            .await
+            .unwrap();
+        conn.tariffs().get(tariff.id).await.unwrap()
+    };
+    let report = kit
+        .services
+        .tariffs()
+        .apply_to_subscribers(&tariff, &after)
+        .await
+        .unwrap();
+    assert!(report.traffic && report.failed == 0, "{report:?}");
+    after
+}
+
+#[tokio::test]
+async fn свой_объём_переживает_докупку_сброс_и_правки_тарифа() {
+    let Some(kit) = options_kit().await else {
+        return;
+    };
+    let client_id = client(&kit.services, 807).await;
+    let tariff = limited(&kit, TrafficReset::Month, TrafficLeftover::Burn).await;
+    let subscription = provision(&kit, client_id, &tariff, 30).await;
+    let ops = kit.services.subscriptions();
+    ops.change_limits(
+        subscription.id,
+        &crate::subscriptions::LimitsChange {
+            traffic_limit_bytes: Some(Some(250 * GIB)),
+            ..Default::default()
+        },
+        crate::Actor::Admin(sn_domain::ids::AdminId(1)),
+    )
+    .await
+    .unwrap();
+    let subscription = set_user(&kit, &subscription, |user| {
+        user.user_traffic.used_traffic_bytes = (100 * GIB) as i64;
+        user.user_traffic.lifetime_used_traffic_bytes = (100 * GIB) as i64;
+        user.last_traffic_reset_at = Some(Utc::now() - Days::days(10) + Days::nanoseconds(789));
+    })
+    .await;
+    buy_item(&kit, client_id, traffic_item(&subscription, 10)).await;
+    let ends = bought(&kit, &subscription)
+        .await
+        .unwrap()
+        .window_ends_at
+        .unwrap();
+    let limit = async || remna_user(&kit, &subscription).await.traffic_limit_bytes;
+    assert_eq!(limit().await, (260 * GIB) as i64);
+
+    let tariff = retraffic(&kit, tariff, 200).await;
+    assert_eq!(limit().await, (260 * GIB) as i64);
+
+    reset_by_panel(&kit, &subscription).await;
+    assert_eq!(
+        ops.settle_extra_traffic(ends + Days::minutes(2))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(limit().await, (250 * GIB) as i64);
+
+    retraffic(&kit, tariff, 300).await;
+    assert_eq!(limit().await, (250 * GIB) as i64);
+    kit.db.cleanup().await;
+}
+
 #[tokio::test]
 async fn после_сброса_панели_остаток_переносится_в_новый_период() {
     let Some(kit) = options_kit().await else {

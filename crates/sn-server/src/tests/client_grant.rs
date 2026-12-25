@@ -358,3 +358,65 @@ async fn свой_объём_действует_только_на_эту_выд�
     );
     h.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn сохранение_тарифа_не_сбрасывает_свой_объём() {
+    let Some(h) = http().await else { return };
+    let admin = h.owner().await;
+    main_squad(&h);
+    let (tariff, first, _) = packages(&h).await;
+    let mut held = Vec::new();
+    for (number, mut body) in [
+        (5_250, json!({"period_id": first.0})),
+        (
+            5_251,
+            json!({"days": 11, "custom_traffic": {"gigabytes": 37}}),
+        ),
+        (5_252, json!({"period_id": first.0})),
+    ] {
+        let client = h.client(number).await;
+        body["tariff_id"] = json!(tariff.id.0);
+        let (status, result) = grant(&h, &admin, client, body).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        held.push(deliver(&h, &result).await.1);
+    }
+    let (status, result) = h
+        .write(
+            Method::POST,
+            &format!("/api/admin/subscriptions/{}/actions/limits", held[2].0),
+            &admin,
+            json!({"limits": {"traffic_limit_bytes": null}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+
+    let mut body = serde_json::to_value(&tariff).unwrap();
+    body["traffic"] = json!({"limit_bytes": 80 * GIB, "reset": "month"});
+    let (status, saved) = h
+        .write(
+            Method::PUT,
+            &format!("/api/admin/tariffs/{}?apply=true", tariff.id.0),
+            &admin,
+            body,
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["applied"],
+        json!({
+            "users": 1, "failed": 0, "squads": false, "traffic": true, "devices": false,
+            "external": false, "own_traffic": 2,
+        })
+    );
+    for (subscription, gb, reset) in [
+        (held[0], 80, TrafficReset::Month),
+        (held[1], 37, TrafficReset::NoReset),
+        (held[2], 0, TrafficReset::NoReset),
+    ] {
+        let user = panel(&h, subscription).await;
+        assert_eq!(user.traffic_limit_bytes, (gb * GIB) as i64);
+        assert_eq!(user.traffic_limit_strategy, reset.strategy());
+    }
+    h.db.cleanup().await;
+}

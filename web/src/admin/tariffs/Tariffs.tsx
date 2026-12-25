@@ -14,6 +14,7 @@ import { PromotionsDialog, promotionsSummary, type PromotionsView } from './Prom
 import { useSession } from '../session';
 import { Switch } from '../ui';
 import {
+  appliedText,
   blankDraft,
   categoryTitle,
   devicesText,
@@ -410,16 +411,7 @@ export function Tariffs() {
       if (c.bot !== before.bot || c.cabinet !== before.cabinet || c.miniapp !== before.miniapp) {
         await api(`/api/admin/tariffs/${id}/channels`, { method: 'PUT', body: c });
       }
-      let text = 'Сохранено.';
-      if (applied && (applied.squads || applied.traffic || applied.devices || applied.external)) {
-        if (applied.users === 0) {
-          text = 'Сохранено. Текущих подписчиков на тарифе нет';
-        } else if (applied.failed > 0) {
-          text = `Сохранено, но у ${groupDigits(applied.failed)} из ${groupDigits(applied.users)} подписок Remnawave не принял изменения. Повторите сохранение позже`;
-        } else {
-          text = `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: ${count(applied.users, 'подписка', 'подписки', 'подписок')}`;
-        }
-      }
+      let text = appliedText(applied);
       const moved = draft.id !== null && draft.category_id !== category;
       if (moved) {
         const home = categories.find((c) => c.id === draft.category_id);
@@ -1445,7 +1437,7 @@ function TariffForm({ draft, categories, home, currency, squads, external, hwidO
               <span>Применить к текущим подписчикам тарифа</span>
             </label>
             <span id={`${ids}-apply`} className="cap" style={{ paddingLeft: 25 }}>
-              Без галочки изменения коснутся только новых покупок
+              Без галочки изменения коснутся только новых покупок. Свой объём трафика и ручной лимит устройств у подписок не меняются
             </span>
           </div>
         ) : null}

@@ -358,6 +358,22 @@ impl GrantRequest {
         snapshot.max_extra_devices = 0;
         Ok(snapshot)
     }
+
+    fn own_traffic(
+        &self,
+        tariff: &Tariff,
+        granted: TrafficPolicy,
+        remembered: Option<PeriodId>,
+    ) -> bool {
+        if self.period_id.is_some() {
+            return false;
+        }
+        match self.custom_traffic {
+            Some(GrantTraffic::Gigabytes(_)) => true,
+            Some(GrantTraffic::PeriodId(_)) if !granted.is_limited() => true,
+            _ => granted != tariff.traffic_for(remembered),
+        }
+    }
 }
 
 fn payment_brief(payment: Payment) -> PaymentBrief {
@@ -937,6 +953,11 @@ impl<'a> ClientOps<'a> {
             }),
         );
         let traffic_limit_bytes = snapshot.traffic.limit_bytes;
+        let own_traffic = request.own_traffic(
+            &tariff,
+            snapshot.traffic,
+            current.as_ref().and_then(|(s, _)| s.autorenew.period_id),
+        );
         let currency = self.services.settings().currency;
         let order = tx
             .orders()
@@ -949,6 +970,7 @@ impl<'a> ClientOps<'a> {
                     period_id: request.period_id,
                     days,
                     note: note.clone(),
+                    own_traffic,
                 },
                 quote: Quote {
                     currency,
