@@ -140,7 +140,7 @@ impl ClientOps<'_> {
                 ));
                 continue;
             }
-            match self.delete_one(id, actor, true).await {
+            match self.delete_patiently(id, actor, true).await {
                 Ok(()) => outcome.deleted.push(id),
                 Err(err) => {
                     if paused.is_none() && remna_down(&err) {

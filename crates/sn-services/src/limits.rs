@@ -224,6 +224,11 @@ pub mod rules {
         limit: 30,
         window_seconds: 600,
     };
+    pub const APP_DELETE_CLIENT: RateRule = RateRule {
+        scope: "app_delete_client",
+        limit: 10,
+        window_seconds: 900,
+    };
     pub const APP_TOKEN_CLIENT: RateRule = RateRule {
         scope: "app_token_client",
         limit: 30,

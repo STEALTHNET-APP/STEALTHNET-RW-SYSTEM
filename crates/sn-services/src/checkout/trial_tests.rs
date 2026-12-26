@@ -201,6 +201,91 @@ async fn два_одновременных_запроса_дают_один_пр
     kit.db.cleanup().await;
 }
 
+async fn delete_own(kit: &Kit, client_id: ClientId) {
+    kit.services.clients().delete_own(client_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn после_удаления_аккаунта_пробный_период_второй_раз_не_дают() {
+    let Some(kit) = kit().await else { return };
+    save(&kit, |trial| trial.each_variant = false).await;
+    let id = client(&kit.services, 951).await;
+    add_email(&kit, id, "gone@example.com").await;
+    let trial = take(&kit, id, 1).await;
+    finish(&kit, &trial).await;
+    delete_own(&kit, id).await;
+    assert_eq!(rows(&kit, "trial_claims").await, 0);
+    let by_telegram = client(&kit.services, 951).await;
+    assert_ne!(by_telegram, id);
+    assert!(left(&kit, by_telegram).await.is_empty());
+    assert_eq!(refusal(&kit, by_telegram, Some(1)).await, "trial.used");
+    let by_email = client(&kit.services, 952).await;
+    assert_eq!(left(&kit, by_email).await, [1, 2]);
+    add_email(&kit, by_email, "gone@example.com").await;
+    assert!(left(&kit, by_email).await.is_empty());
+    assert_eq!(refusal(&kit, by_email, Some(2)).await, "trial.used");
+
+    delete_own(&kit, by_telegram).await;
+    let third = client(&kit.services, 951).await;
+    assert!(left(&kit, third).await.is_empty(), "отметка остаётся");
+    kit.services
+        .clients()
+        .delete(third, crate::Actor::Admin(AdminId(1)))
+        .await
+        .unwrap();
+    let fourth = client(&kit.services, 951).await;
+    assert_eq!(
+        left(&kit, fourth).await,
+        [1, 2],
+        "администратор снял отметку"
+    );
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn после_удаления_аккаунта_помнится_каждый_взятый_вариант() {
+    let Some(kit) = kit().await else { return };
+    save(&kit, |_| {}).await;
+    let id = client(&kit.services, 961).await;
+    let trial = take(&kit, id, 1).await;
+    finish(&kit, &trial).await;
+    delete_own(&kit, id).await;
+    assert_eq!(rows(&kit, "trial_variant_claims").await, 0);
+    let back = client(&kit.services, 961).await;
+    assert_eq!(left(&kit, back).await, [2]);
+    assert_eq!(refusal(&kit, back, Some(1)).await, "trial.variant_used");
+    let second = take(&kit, back, 2).await;
+    finish(&kit, &second).await;
+    delete_own(&kit, back).await;
+    let third = client(&kit.services, 961).await;
+    assert!(left(&kit, third).await.is_empty());
+    save(&kit, |trial| trial.each_variant = false).await;
+    assert_eq!(refusal(&kit, third, Some(2)).await, "trial.used");
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn удаление_без_пробного_периода_его_не_отнимает() {
+    let Some(kit) = kit().await else { return };
+    save(&kit, |trial| trial.each_variant = false).await;
+    let empty = client(&kit.services, 971).await;
+    delete_own(&kit, empty).await;
+    let back = client(&kit.services, 971).await;
+    assert_eq!(left(&kit, back).await, [1, 2]);
+
+    let tariff = standard(&kit.services).await;
+    let buyer = client(&kit.services, 972).await;
+    provision(&kit, buyer, &tariff, 30).await;
+    assert!(left(&kit, buyer).await.is_empty());
+    delete_own(&kit, buyer).await;
+    let back = client(&kit.services, 972).await;
+    assert!(
+        left(&kit, back).await.is_empty(),
+        "пробный период только до первой подписки"
+    );
+    kit.db.cleanup().await;
+}
+
 async fn old_trial(kit: &Kit, telegram_id: i64, variant: u32) -> ClientId {
     save(kit, |trial| trial.each_variant = false).await;
     let id = client(&kit.services, telegram_id).await;

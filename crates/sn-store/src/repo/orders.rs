@@ -545,6 +545,25 @@ impl<'c> OrdersRepo<'c> {
         .await?)
     }
 
+    pub async fn unsettled_since(
+        &mut self,
+        client_id: ClientId,
+        charge_method: &str,
+        since: DateTime<Utc>,
+    ) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND status = 'paid' \
+                 AND kind <> 'trial' AND paid_at > $3) \
+             OR EXISTS (SELECT 1 FROM payments WHERE client_id = $1 AND status = 'pending' \
+                 AND method = $2 AND created_at > $3)",
+        )
+        .bind(client_id.0)
+        .bind(charge_method)
+        .bind(since)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn trial_underway(&mut self, client_id: ClientId) -> StoreResult<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM orders WHERE client_id = $1 AND kind = 'trial' \

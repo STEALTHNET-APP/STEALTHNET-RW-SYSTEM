@@ -1,4 +1,4 @@
-use super::mini_account::{letter_code, local_smtp, mini_http};
+use super::mini_account::{Letters, letter_code, local_smtp, mini_http};
 use super::*;
 use sn_domain::SubscriptionId;
 use sn_domain::module::ModuleId;
@@ -152,6 +152,8 @@ async fn выключенный_модуль_не_открывает_метод�
         (Method::POST, "/payments/create"),
         (Method::GET, "/payment-return"),
         (Method::POST, "/account/login"),
+        (Method::GET, "/account/delete"),
+        (Method::POST, "/account/delete"),
         (Method::DELETE, "/account/devices/abc"),
         (Method::POST, "/token/refresh"),
     ] {
@@ -617,6 +619,8 @@ async fn вход_по_ключу_открывает_статус_и_оплат�
         (Method::DELETE, device.as_str()),
         (Method::POST, "/account/register"),
         (Method::POST, "/account/confirm"),
+        (Method::GET, "/account/delete"),
+        (Method::POST, "/account/delete"),
     ] {
         let reply = call(method.clone(), path)
             .token(&token)
@@ -624,7 +628,8 @@ async fn вход_по_ключу_открывает_статус_и_оплат�
                 "device_id": "another-device-1",
                 "email": "thief@example.com",
                 "password": PASSWORD,
-                "code": "123456"
+                "code": "123456",
+                "confirm": true
             }))
             .send(&h)
             .await;
@@ -698,9 +703,7 @@ async fn бесплатный_доступ_отдаёт_остаток_и_дат
     h.db.cleanup().await;
 }
 
-#[tokio::test]
-async fn гость_создаёт_кабинет_и_входит_по_почте() {
-    let Some(h) = mini_http().await else { return };
+async fn mailing(h: &Http, login: &str) -> Letters {
     let (port, letters) = local_smtp().await;
     let admin = h
         .services()
@@ -715,7 +718,7 @@ async fn гость_создаёт_кабинет_и_входит_по_почт�
         "smtp_port": port,
         "security": "none",
         "from_email": "robot@example.com",
-        "login": "password",
+        "login": login,
     });
     let ops = h.services().settings_ops();
     ops.update_module_config(
@@ -731,6 +734,149 @@ async fn гость_создаёт_кабинет_и_входит_по_почт�
     ops.toggle_module(ModuleId::Mail, true, admin)
         .await
         .unwrap();
+    letters
+}
+
+#[tokio::test]
+async fn аккаунт_удаляется_одним_подтверждением_и_токен_больше_не_действует() {
+    let Some(h) = http().await else { return };
+    open(&h).await;
+    let (token, body) = guest(&h).await;
+    let path = "/account/delete";
+    let reply = call(Method::GET, path).send(&h).await;
+    assert_eq!(reply.error(), (401, "unauthorized".into()));
+    let reply = call(Method::GET, path).token(&token).send(&h).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(
+        reply.json(),
+        json!({
+            "success": true,
+            "confirm_by": "confirm",
+            "email": null,
+            "telegram_linked": false,
+            "subscription_expires_at": body["subscription"]["expires_at"],
+            "autorenew": false,
+            "balance": 0,
+            "currency": h.services().settings().currency.code(),
+        })
+    );
+    for wrong in [
+        json!({}),
+        json!({ "confirm": false }),
+        json!({ "confirm": null }),
+        json!({ "password": PASSWORD, "code": 123456 }),
+    ] {
+        let reply = call(Method::POST, path)
+            .token(&token)
+            .body(wrong)
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (400, "invalid_request".into()));
+        assert_eq!(reply.json()["fields"], json!(["confirm"]));
+    }
+    for wrong in ["", "{", r#"{"confirm":"да"}"#] {
+        let reply = call(Method::POST, path)
+            .token(&token)
+            .raw(wrong)
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (400, "invalid_request".into()), "{wrong}");
+    }
+    assert_eq!(h.remna.users().len(), 1);
+    let sure = json!({ "confirm": true });
+    let reply = call(Method::POST, path)
+        .token(&token)
+        .body(sure.clone())
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(
+        reply.json(),
+        json!({ "success": true, "status": "deleted" })
+    );
+    assert!(h.remna.users().is_empty());
+    for (method, path) in [
+        (Method::POST, path),
+        (Method::GET, path),
+        (Method::GET, "/status"),
+    ] {
+        let reply = call(method, path)
+            .token(&token)
+            .body(sure.clone())
+            .send(&h)
+            .await;
+        assert_eq!(reply.error(), (401, "token_expired".into()), "{path}");
+    }
+    let (_, next) = guest(&h).await;
+    assert_ne!(next["user_id"], body["user_id"]);
+    assert_eq!(next["subscription"]["status"], "expired");
+    assert_ne!(next["subscription"]["trial_denied_reason"], Value::Null);
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn кабинет_без_пароля_удаляется_кодом_из_письма() {
+    let Some(h) = mini_http().await else { return };
+    let letters = mailing(&h, "code").await;
+    open(&h).await;
+    let (token, _) = guest(&h).await;
+    let reply = call(Method::POST, "/account/register")
+        .token(&token)
+        .body(json!({ "email": "user@example.com" }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.text);
+    let code = letter_code(letters.lock().unwrap().last().unwrap());
+    let reply = call(Method::POST, "/account/confirm")
+        .token(&token)
+        .body(json!({ "code": code }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+
+    let path = "/account/delete";
+    let reply = call(Method::GET, path).token(&token).send(&h).await;
+    let terms = reply.json();
+    assert_eq!(terms["confirm_by"], "email_code", "{}", reply.text);
+    assert_eq!(terms["email"], "user@example.com");
+    let before = letters.lock().unwrap().len();
+    let reply = call(Method::POST, path)
+        .token(&token)
+        .body(json!({}))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.text);
+    let sent = reply.json();
+    assert_eq!(
+        (sent["success"].clone(), sent["status"].clone()),
+        (json!(true), json!("code_sent"))
+    );
+    assert_eq!(sent["email"], "user@example.com");
+    assert!(sent["expires_at"].as_str().unwrap().ends_with('Z'));
+    assert!(
+        sent["message"]
+            .as_str()
+            .unwrap()
+            .contains("удалить аккаунт")
+    );
+    assert_eq!(letters.lock().unwrap().len(), before + 1);
+    let code = letter_code(letters.lock().unwrap().last().unwrap());
+    let reply = call(Method::POST, path)
+        .token(&token)
+        .body(json!({ "code": code }))
+        .send(&h)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.json()["status"], "deleted");
+    assert_eq!(rows(&h, "client_identities").await, 0);
+    assert!(h.remna.users().is_empty());
+    h.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn гость_создаёт_кабинет_и_входит_по_почте() {
+    let Some(h) = mini_http().await else { return };
+    let letters = mailing(&h, "password").await;
     open(&h).await;
     let (token, body) = guest(&h).await;
     let reply = call(Method::POST, "/account/register")

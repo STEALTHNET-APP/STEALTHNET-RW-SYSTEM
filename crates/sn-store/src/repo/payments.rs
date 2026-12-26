@@ -372,7 +372,8 @@ const CHAIN_WATCHED: &str = "provider_txid IS NOT NULL AND (status = 'pending' \
      OR failure_reason = 'счёт заменён новым счётом с тем же промокодом' \
      OR failure_reason = 'счёт заменён новым счётом с той же личной скидкой' \
      OR failure_reason = 'счёт отменён вручную в админке' \
-     OR failure_reason = 'счёт отменён клиентом') AND expires_at > $2))";
+     OR failure_reason = 'счёт отменён клиентом' \
+     OR failure_reason = 'клиент удалён') AND expires_at > $2))";
 
 const AMOUNT_REST_DAYS: i32 = 30;
 
@@ -1449,5 +1450,6 @@ mod tests {
         assert!(CHAIN_WATCHED.contains(sn_domain::payment::REPLACED_DISCOUNT_REASON));
         assert!(CHAIN_WATCHED.contains(sn_domain::payment::ADMIN_CANCELED_REASON));
         assert!(CHAIN_WATCHED.contains(sn_domain::payment::CLIENT_CANCELED_REASON));
+        assert!(CHAIN_WATCHED.contains(sn_domain::payment::CLIENT_DELETED_REASON));
     }
 }

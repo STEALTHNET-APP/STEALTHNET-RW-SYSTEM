@@ -621,6 +621,13 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
+        let forgotten_networks = step(
+            "forget_left_networks",
+            clients
+                .forget_left_networks()
+                .await
+                .map(serde_json::Value::from),
+        );
         let (devices, returned, traffic, deleted_remna, app_free) = if self.services.remna().is_ok()
         {
             let subscriptions = self.services.subscriptions();
@@ -684,6 +691,7 @@ impl Worker {
             "settled_traffic": traffic,
             "purged_clients": deleted_clients,
             "forgotten_guests": forgotten_guests,
+            "forgotten_networks": forgotten_networks,
             "deleted_remna_users": deleted_remna,
             "app_free": app_free,
         }))

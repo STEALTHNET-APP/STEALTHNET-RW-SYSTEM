@@ -28,7 +28,19 @@ async fn обслуживание_обновляет_бесплатный_тра
         .await
         .unwrap();
     let worker = Worker::new(services.clone(), WorkerConfig::default());
+    {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query(
+            "INSERT INTO app_device_marks (device_hash, network_hash, trial_at, left_at) \
+             VALUES ('\\x01', '\\x0a', now() - interval '25 hours', now()), \
+                 ('\\x02', '\\x0a', now() - interval '23 hours', now())",
+        )
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
     let quiet = worker.housekeeping().await.unwrap();
+    assert_eq!(quiet["forgotten_networks"], 1, "{quiet}");
     assert_eq!(
         quiet["app_free"],
         serde_json::json!({ "settled": 0, "stopped": 0, "failed": 0 })
@@ -54,6 +66,7 @@ async fn обслуживание_обновляет_бесплатный_тра
     drop(conn);
     let report = worker.housekeeping().await.unwrap();
     assert_eq!(report["app_free"]["settled"], 1, "{report}");
+    assert_eq!(report["forgotten_networks"], 0, "{report}");
     let fresh = setup.remna.user(user.id).unwrap();
     assert_eq!(fresh.status, UserStatus::Active);
     assert_eq!(fresh.user_traffic.used_traffic_bytes, 0);

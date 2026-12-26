@@ -485,6 +485,15 @@ impl<'c> ClientsRepo<'c> {
         )
     }
 
+    pub async fn is_deleted(&mut self, id: ClientId) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM clients WHERE id = $1 AND deleted_at IS NOT NULL)",
+        )
+        .bind(id.0)
+        .fetch_one(&mut *self.conn)
+        .await?)
+    }
+
     pub async fn soft_delete(&mut self, id: ClientId) -> StoreResult<()> {
         sqlx::query("UPDATE clients SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL")
             .bind(id.0)

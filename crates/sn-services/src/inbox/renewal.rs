@@ -335,7 +335,8 @@ impl PaymentInbox<'_> {
         .await?;
         if let Some(next) = next {
             sqlx::query(
-                "UPDATE provider_subscriptions SET next_charge_at = $2, check_at = $3, updated_at = now() \
+                "UPDATE provider_subscriptions SET next_charge_at = $2, \
+                 check_at = CASE WHEN status = 'cancelling' THEN check_at ELSE $3 END, updated_at = now() \
                  WHERE id = $1 AND status IN ('active', 'cancelling')",
             )
             .bind(link.id)
@@ -517,24 +518,27 @@ impl PaymentInbox<'_> {
                 result
             }
             None => {
+                let gone = tx.clients().is_deleted(ClientId(link.client_id)).await?;
                 let order = buyer::topup_order(ClientId(link.client_id), amount)?;
                 let result = self
                     .record_renewal(
                         &mut tx, shop, &link, order, amount, renewal, charged_at, found,
                     )
                     .await?;
-                renewals::notice(
-                    &mut tx,
-                    &link,
-                    format!("renewal_balance:{}", renewal.txid),
-                    NoticeKind::ManualCredit,
-                    Some(amount.into()),
-                    format!(
-                        "{title} списала {shown} за продление, но подписки в панели уже нет или у неё другой тариф. \
-                         Деньги зачислены на баланс клиента, автопродление в {title} отменяется"
-                    ),
-                )
-                .await?;
+                if !gone {
+                    renewals::notice(
+                        &mut tx,
+                        &link,
+                        format!("renewal_balance:{}", renewal.txid),
+                        NoticeKind::ManualCredit,
+                        Some(amount.into()),
+                        format!(
+                            "{title} списала {shown} за продление, но подписки в панели уже нет или у неё другой тариф. \
+                             Деньги зачислены на баланс клиента, автопродление в {title} отменяется"
+                        ),
+                    )
+                    .await?;
+                }
                 renewals::request_cancel(&mut tx, &link, CancelSource::Gone, Actor::System, now)
                     .await?;
                 result

@@ -382,3 +382,50 @@ async fn перевод_по_заменённому_счёту_находитс�
     drop(conn);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn перевод_по_счёту_удалённого_клиента_находится_и_ждёт_возврата() {
+    let Some(Setup {
+        db,
+        services,
+        chain,
+        client_id,
+        tariff,
+    }) = setup(Some(PUBLIC_URL)).await
+    else {
+        return;
+    };
+    let invoice = gram_payment(&services, client_id, &tariff).await;
+    services
+        .clients()
+        .delete(client_id, crate::Actor::System)
+        .await
+        .unwrap();
+    let comment = GramInvoice::parse(invoice.provider_txid.as_deref().unwrap())
+        .unwrap()
+        .comment;
+    Mock::given(method("GET"))
+        .and(path("/getTransactions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "result": [{
+                "transaction_id": {"lt": "7", "hash": "dHg3"},
+                "in_msg": {"source": "EQSender", "value": "1400000000", "message": comment}
+            }]
+        })))
+        .mount(&chain)
+        .await;
+    let status = async || {
+        let mut conn = db.store.conn().await.unwrap();
+        conn.payments().get(invoice.id).await.unwrap().status
+    };
+    assert_eq!(status().await, PaymentStatus::Canceled);
+    let report = services.inbox().watch_chain(services.now()).await.unwrap();
+    assert_eq!((report.checked, report.settled), (1, 1));
+    assert_eq!(status().await, PaymentStatus::Paid);
+    let mut conn = db.store.conn().await.unwrap();
+    let order = conn.orders().get(invoice.order_id).await.unwrap();
+    assert_eq!(order.status, sn_domain::order::OrderStatus::Review);
+    drop(conn);
+    db.cleanup().await;
+}

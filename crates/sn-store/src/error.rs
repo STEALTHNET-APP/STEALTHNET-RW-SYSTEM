@@ -46,6 +46,10 @@ impl StoreError {
     pub const fn is_conflict(&self) -> bool {
         matches!(self, StoreError::Conflict { .. })
     }
+
+    pub fn is_deadlock(&self) -> bool {
+        matches!(self, StoreError::Db(sqlx::Error::Database(err)) if err.code().as_deref() == Some("40P01"))
+    }
 }
 
 impl From<sqlx::Error> for StoreError {

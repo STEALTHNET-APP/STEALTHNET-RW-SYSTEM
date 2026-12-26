@@ -109,6 +109,14 @@ impl FreeState {
             .is_none_or(|period| period.started_at != self.period.started_at)
     }
 
+    fn spent(&self) -> u64 {
+        if self.refreshed() {
+            0
+        } else {
+            self.row.spent_bytes
+        }
+    }
+
     fn settled(&self, terms: &FreeTerms) -> bool {
         self.row.status == AppFreeStatus::Active
             && self.row.period == Some(self.period)
@@ -122,8 +130,11 @@ fn bytes(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-fn traffic_limit(terms: &FreeTerms) -> i64 {
-    i64::try_from(terms.traffic_bytes()).unwrap_or(i64::MAX)
+fn traffic_limit(terms: &FreeTerms, spent: u64) -> i64 {
+    match terms.traffic_bytes() {
+        0 => 0,
+        limit => i64::try_from(limit.saturating_sub(spent).max(1)).unwrap_or(i64::MAX),
+    }
 }
 
 fn link_of(user: &RemnaUser) -> RemnaLink {
@@ -312,12 +323,17 @@ impl AppApi<'_> {
                 )
                 .await?;
         }
-        Ok(Some(self.free_view(&user, state.period)))
+        Ok(Some(self.free_view(&user, state, terms)))
     }
 
-    fn free_view(&self, user: &RemnaUser, period: FreePeriod) -> FreeView {
-        let limit = bytes(user.traffic_limit_bytes);
-        let used = bytes(user.user_traffic.used_traffic_bytes);
+    fn free_view(&self, user: &RemnaUser, state: &FreeState, terms: &FreeTerms) -> FreeView {
+        let period = state.period;
+        let spent = state.spent();
+        let used = bytes(user.user_traffic.used_traffic_bytes).saturating_add(spent);
+        let limit = match spent {
+            0 => bytes(user.traffic_limit_bytes),
+            _ => terms.traffic_bytes(),
+        };
         FreeView {
             user_id: user.id,
             url: self
@@ -449,6 +465,7 @@ impl AppApi<'_> {
                         device_limit: state.devices,
                         traffic_limit_bytes: terms.traffic_bytes(),
                         traffic_used_bytes: bytes(user.user_traffic.used_traffic_bytes),
+                        spent_bytes: state.spent(),
                         period: state.period,
                         online_at: user.user_traffic.online_at,
                         at: self.services.now(),
@@ -459,7 +476,7 @@ impl AppApi<'_> {
         if let Some(previous) = state.previous.filter(|_| issued || resumed) {
             carry_devices(remna, previous, user.id, state.devices).await;
         }
-        Ok(Some(self.free_view(&user, state.period)))
+        Ok(Some(self.free_view(&user, &state, terms)))
     }
 
     async fn renew(
@@ -474,7 +491,7 @@ impl AppApi<'_> {
         let shared = &self.services.settings().shared_remna;
         let mut request = UpdateUserRequest::new(user.id);
         request.expire_at = Some(state.period.refresh_at + EXPIRY_MARGIN);
-        request.traffic_limit_bytes = Some(traffic_limit(terms));
+        request.traffic_limit_bytes = Some(traffic_limit(terms, state.spent()));
         request.traffic_limit_strategy = Some(TrafficStrategy::NoReset);
         request.description = Some(Some(remna_free_description(state.client.public_id)));
         request.tag = Some(Some(FREE_TAG.to_string()));
@@ -508,7 +525,7 @@ impl AppApi<'_> {
                 .create_user(&CreateUserRequest {
                     username: username.clone(),
                     expire_at: state.period.refresh_at + EXPIRY_MARGIN,
-                    traffic_limit_bytes: traffic_limit(terms),
+                    traffic_limit_bytes: traffic_limit(terms, state.spent()),
                     traffic_limit_strategy: TrafficStrategy::NoReset,
                     description: Some(remna_free_description(owner)),
                     tag: Some(FREE_TAG.to_string()),

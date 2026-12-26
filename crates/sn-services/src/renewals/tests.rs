@@ -253,7 +253,19 @@ struct Subscribed {
     subscription: Subscription,
 }
 
-async fn subscribe(kit: &Kit, server: &MockServer) -> Subscribed {
+async fn first_paid(kit: &Kit) -> u16 {
+    deliver(
+        kit,
+        json!({
+            "eventType": "payment.success", "product": {"id": SUB_PRODUCT, "title": "VPN Стандарт"},
+            "buyer": {"email": EMAIL}, "contractId": PARENT, "amount": 2.99, "currency": "USD",
+            "timestamp": Utc::now().to_rfc3339(), "status": "subscription-active"
+        }),
+    )
+    .await
+}
+
+async fn start_renewal(kit: &Kit, server: &MockServer) -> (ClientId, Tariff, Uuid) {
     let tariff = standard(&kit.services).await;
     configure(kit, true, json!([plan(&tariff, 30, 299, "MONTHLY")])).await;
     let client = with_email(kit, 5_093_118_422).await;
@@ -300,18 +312,12 @@ async fn subscribe(kit: &Kit, server: &MockServer) -> Subscribed {
     assert_eq!(pending.status(), LinkStatus::Pending);
     assert_eq!(pending.email, EMAIL);
     assert_eq!(pending.days, 30);
-    assert_eq!(
-        deliver(
-            kit,
-            json!({
-                "eventType": "payment.success", "product": {"id": SUB_PRODUCT, "title": "VPN Стандарт"},
-                "buyer": {"email": EMAIL}, "contractId": PARENT, "amount": 2.99, "currency": "USD",
-                "timestamp": Utc::now().to_rfc3339(), "status": "subscription-active"
-            })
-        )
-        .await,
-        200
-    );
+    (client, tariff, order_id)
+}
+
+async fn subscribe(kit: &Kit, server: &MockServer) -> Subscribed {
+    let (client, tariff, order_id) = start_renewal(kit, server).await;
+    assert_eq!(first_paid(kit).await, 200);
     let order = order_by_public_id(&kit.services, order_id).await;
     let outcome = kit.services.fulfillment().run(order.id).await.unwrap();
     assert!(
@@ -2627,6 +2633,297 @@ async fn клиент_удаляет_подписку_и_автопродлен�
             .iter()
             .any(|t| t == CANCELLED_TEMPLATE)
     );
+}
+
+#[tokio::test]
+async fn удаление_аккаунта_в_приложении_отключает_автопродление_в_кассе() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    mount_cancel(&server, EMAIL).await;
+    let owner = subscribed.subscription.client_id;
+    let me = sn_domain::access::ClientPrincipal {
+        client_id: owner,
+        channel: sn_domain::access::ClientChannel::Cabinet,
+        full_access: true,
+        session_id: None,
+    };
+    let app = kit.services.app_api();
+    assert!(app.deletion_terms(&me).await.unwrap().autorenew);
+    let request = crate::app_api::DeletionRequest {
+        confirm: true,
+        ..Default::default()
+    };
+    let who = crate::auth::RequestMeta::default();
+    let link = link_of(&kit).await;
+    let provider = async |name: &str| {
+        sqlx::query("UPDATE provider_subscriptions SET provider = $1 WHERE id = $2")
+            .bind(name)
+            .bind(link.id)
+            .execute(kit.services.store().pool())
+            .await
+            .unwrap();
+    };
+    provider("ушедшая-касса").await;
+    let refusal = app
+        .delete_account(&me, &request, &who)
+        .await
+        .unwrap_err()
+        .refusal();
+    assert_eq!(
+        (refusal.status, refusal.code.as_ref()),
+        (409, "renewal_active")
+    );
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Active);
+    assert_eq!(kit.remna.users().len(), 1);
+    provider(&link.provider).await;
+
+    let done = app.delete_account(&me, &request, &who).await.unwrap();
+    assert_eq!(done, crate::app_api::Deletion::Deleted);
+    assert!(kit.remna.users().is_empty());
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("client"));
+    assert_eq!(link.email, "");
+    assert_eq!(kept_emails(&kit).await, 0);
+}
+
+const ADMIN: Actor = Actor::Admin(sn_domain::ids::AdminId(1));
+const MIGRATION: &str = include_str!("../../../sn-store/migrations/1868_account_marks.sql");
+
+async fn kept_emails(kit: &Kit) -> i64 {
+    count(
+        kit,
+        "SELECT (SELECT count(*) FROM payments WHERE provider_payload::text LIKE '%@%') \
+             + (SELECT count(*) FROM provider_subscriptions WHERE email LIKE '%@%')",
+    )
+    .await
+}
+
+async fn delete_the_old_way(kit: &Kit, client: ClientId) {
+    let mut conn = kit.services.store().conn().await.unwrap();
+    sqlx::query("UPDATE subscriptions SET ended_at = now() WHERE client_id = $1")
+        .bind(client.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE clients SET deleted_at = now() WHERE id = $1")
+        .bind(client.0)
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    drop(conn);
+    templates(kit).await;
+}
+
+async fn sweep_in(kit: &Kit, days: i64) -> SweepReport {
+    kit.services
+        .renewals()
+        .sweep(Utc::now() + Duration::days(days))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn первый_платёж_после_удаления_клиента_не_включает_автопродление() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let (client, _, order_id) = start_renewal(&kit, &server).await;
+    mount_cancel(&server, EMAIL).await;
+    assert_eq!(kept_emails(&kit).await, 2);
+    kit.services.clients().delete(client, ADMIN).await.unwrap();
+    templates(&kit).await;
+    let waiting = link_of(&kit).await;
+    assert_eq!(waiting.status(), LinkStatus::Pending);
+    assert_eq!(
+        waiting.email, EMAIL,
+        "без почты Lava.top договор не отменит"
+    );
+    assert_eq!(kept_emails(&kit).await, 1);
+
+    assert_eq!(first_paid(&kit).await, 200);
+    let placed = order_by_public_id(&kit.services, order_id).await;
+    assert_eq!(placed.status, sn_domain::order::OrderStatus::Review);
+    let reason = {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        conn.orders().review_reason(placed.id).await.unwrap()
+    };
+    let reason = reason.unwrap();
+    assert!(
+        reason.contains("клиент уже удалён") && reason.contains("Автопродление панель отменит"),
+        "{reason}"
+    );
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelling);
+    assert_eq!(link.subscription_id, None);
+    assert_eq!(sweep_in(&kit, 0).await.cancelled, 1);
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("gone"));
+    assert_eq!(kept_emails(&kit).await, 0);
+    assert!(templates(&kit).await.is_empty());
+    assert!(notices(&kit).await.is_empty(), "заказ уже ждёт решения");
+}
+
+#[tokio::test]
+async fn неоплаченное_автопродление_удалённого_клиента_закрывается_через_месяц() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let (client, _, _) = start_renewal(&kit, &server).await;
+    kit.services.clients().delete(client, ADMIN).await.unwrap();
+    templates(&kit).await;
+    sweep_in(&kit, 29).await;
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Pending);
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query(
+            "UPDATE provider_subscriptions SET created_at = created_at - interval '31 days', \
+             check_at = check_at - interval '31 days'",
+        )
+        .execute(conn.conn())
+        .await
+        .unwrap();
+    }
+    sweep_in(&kit, 0).await;
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Failed);
+    assert_eq!(kept_emails(&kit).await, 0);
+    assert!(templates(&kit).await.is_empty());
+    assert!(notices(&kit).await.is_empty());
+}
+
+#[tokio::test]
+async fn списание_по_договору_удалённого_клиента_видно_оператору_и_договор_отменяется() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    mount_cancel(&server, EMAIL).await;
+    delete_the_old_way(&kit, subscribed.client).await;
+    let charge = renewal_id(1);
+    mount_renewal(&server, &charge, 30, 2.99).await;
+    for _ in 0..2 {
+        assert_eq!(deliver(&kit, renewal_event(&charge)).await, 200);
+    }
+    assert_eq!(balance(&kit.services, subscribed.client).await, 299);
+    let keys = notices(&kit).await;
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert!(keys[0].contains("client_gone:topup:"), "{keys:?}");
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Cancelling);
+    assert_eq!(sweep_in(&kit, 0).await.cancelled, 1);
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("gone"));
+    assert_eq!(link.email, "");
+    assert!(templates(&kit).await.is_empty());
+}
+
+#[tokio::test]
+async fn договор_ранее_удалённого_клиента_отменяется_при_сверке_без_списания() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    mount_contract(
+        &server,
+        PARENT,
+        contract_json(PARENT, "ACTIVE", Some(EMAIL), json!([])),
+    )
+    .await;
+    mount_cancel(&server, EMAIL).await;
+    delete_the_old_way(&kit, subscribed.client).await;
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query("UPDATE provider_subscriptions SET email = '', subscription_id = NULL")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    sweep_in(&kit, 40).await;
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelled);
+    assert_eq!(link.cancel_source.as_deref(), Some("gone"));
+    assert_eq!(link.email, "", "почту узнали у кассы только для отмены");
+    assert!(templates(&kit).await.is_empty());
+    assert!(notices(&kit).await.is_empty());
+}
+
+#[tokio::test]
+async fn обновление_стирает_почту_ранее_удалённых_клиентов() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    let run = async |script: &str| {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::raw_sql(script).execute(conn.conn()).await.unwrap();
+    };
+    let update = async || run(&MIGRATION[MIGRATION.find("UPDATE payments").unwrap()..]).await;
+    update().await;
+    assert_eq!(kept_emails(&kit).await, 2, "живых клиентов не трогает");
+    run("UPDATE clients SET deleted_at = now(), purged_at = now()").await;
+    update().await;
+    assert_eq!(kept_emails(&kit).await, 1);
+    assert_eq!(link_of(&kit).await.email, EMAIL, "нужна для отмены");
+    run("UPDATE provider_subscriptions SET status = 'pending', check_at = NULL").await;
+    update().await;
+    assert_eq!(link_of(&kit).await.email, EMAIL);
+    let planned = count(
+        &kit,
+        "SELECT count(*) FROM provider_subscriptions \
+         WHERE check_at BETWEEN now() + interval '29 days' AND now() + interval '30 days'",
+    )
+    .await;
+    assert_eq!(planned, 1);
+    run("UPDATE provider_subscriptions SET status = 'failed'").await;
+    update().await;
+    assert_eq!(kept_emails(&kit).await, 0);
+    assert_eq!(balance(&kit.services, subscribed.client).await, 0);
+}
+
+#[tokio::test]
+async fn договор_без_подписки_отменяется_вместе_с_клиентом() {
+    let server = MockServer::start().await;
+    let Some(kit) = lava_kit(&server).await else {
+        return;
+    };
+    let subscribed = subscribe(&kit, &server).await;
+    {
+        let mut conn = kit.services.store().conn().await.unwrap();
+        sqlx::query("UPDATE provider_subscriptions SET subscription_id = NULL")
+            .execute(conn.conn())
+            .await
+            .unwrap();
+    }
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_cancel(&server, EMAIL).await;
+    templates(&kit).await;
+    kit.services
+        .clients()
+        .delete(subscribed.client, ADMIN)
+        .await
+        .unwrap();
+    let link = link_of(&kit).await;
+    assert_eq!(link.status(), LinkStatus::Cancelling);
+    assert_eq!(link.cancel_source.as_deref(), Some("operator"));
+    assert_eq!(link.email, EMAIL, "нужна, чтобы повторить отмену");
+    assert_eq!(sweep_in(&kit, 1).await.cancelled, 1);
+    assert_eq!(link_of(&kit).await.status(), LinkStatus::Cancelled);
+    assert_eq!(kept_emails(&kit).await, 0);
+    assert!(templates(&kit).await.is_empty());
 }
 
 #[tokio::test]

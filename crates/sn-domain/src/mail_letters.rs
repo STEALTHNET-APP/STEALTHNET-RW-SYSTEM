@@ -68,6 +68,7 @@ pub enum LetterId {
     LoginCode,
     ResetCode,
     EmailCode,
+    AccountDeleteCode,
     SignupCode,
     SignupTaken,
     GuestKey,
@@ -408,7 +409,7 @@ const NEW_EMAIL: Var = var(
     Sample::Text("n***@example.com", "n***@example.com"),
 );
 
-pub const CATALOG: [Spec; 51] = [
+pub const CATALOG: [Spec; 52] = [
     Spec {
         id: LetterId::LoginCode,
         group: Group::Login,
@@ -474,6 +475,29 @@ pub const CATALOG: [Spec; 51] = [
             subject: &["Your {brand} email change code: {code}"],
             text: &[
                 "Your code to change the email on {brand}:\n{code}\n\nIt works for {minutes}. If you didn't ask for this, just ignore it and this address won't be added to the account.",
+            ],
+            button: "",
+        },
+    },
+    Spec {
+        id: LetterId::AccountDeleteCode,
+        group: Group::Login,
+        title: "Код для удаления аккаунта",
+        when: "Клиент удаляет свой аккаунт в приложении и подтверждает это кодом из письма",
+        vars: &[CODE, MINUTES],
+        required: &["code"],
+        path: &[],
+        ru: Texts {
+            subject: &["Код для удаления аккаунта в {brand}: {code}"],
+            text: &[
+                "Код для удаления аккаунта в {brand}:\n{code}\n\nКод действует {minutes}. Как только вы введёте его в приложении, аккаунт удалится вместе с подпиской и балансом, вернуть их нельзя. Если аккаунт удаляете не вы, никому не сообщайте код: без него ничего не удалится.",
+            ],
+            button: "",
+        },
+        en: Texts {
+            subject: &["Your {brand} account deletion code: {code}"],
+            text: &[
+                "Your code to delete your {brand} account:\n{code}\n\nIt works for {minutes}. Once you enter it in the app, the account is deleted along with the subscription and the balance, and this can't be undone. If this wasn't you, don't share the code: nothing is deleted without it.",
             ],
             button: "",
         },
@@ -1570,6 +1594,7 @@ impl LetterId {
             LetterId::LoginCode => "login_code",
             LetterId::ResetCode => "reset_code",
             LetterId::EmailCode => "email_code",
+            LetterId::AccountDeleteCode => "account_delete_code",
             LetterId::SignupCode => "signup_code",
             LetterId::SignupTaken => "signup_taken",
             LetterId::GuestKey => "guest_key",

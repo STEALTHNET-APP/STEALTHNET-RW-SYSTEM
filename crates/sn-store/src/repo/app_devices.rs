@@ -150,7 +150,8 @@ impl<'c> AppDevicesRepo<'c> {
         since: DateTime<Utc>,
     ) -> StoreResult<i64> {
         Ok(sqlx::query_scalar(
-            "SELECT count(*) FROM app_devices WHERE network_hash = $1 AND trial_started_at > $2",
+            "SELECT (SELECT count(*) FROM app_devices WHERE network_hash = $1 AND trial_started_at > $2) \
+                 + (SELECT count(*) FROM app_device_marks WHERE network_hash = $1 AND trial_at > $2)",
         )
         .bind(network_hash)
         .bind(since)

@@ -1268,12 +1268,27 @@ impl<'a> SubscriptionOps<'a> {
     }
 
     pub async fn end_by_admin(&self, id: SubscriptionId, actor: Actor) -> ServiceResult<()> {
+        staff_only(actor)?;
         self.end_one(id, actor, false).await
     }
 
+    pub(crate) async fn end_with_account(
+        &self,
+        id: SubscriptionId,
+        client: ClientId,
+    ) -> ServiceResult<()> {
+        match self.end_one(id, Actor::Client(client), false).await {
+            Err(err) if err.code() == bulk_delete::ENDED => Ok(()),
+            ended => ended,
+        }
+    }
+
     async fn end_one(&self, id: SubscriptionId, actor: Actor, bulk: bool) -> ServiceResult<()> {
+        let source = match actor {
+            Actor::Client(_) => crate::renewals::CancelSource::Client,
+            Actor::Admin(_) | Actor::System => crate::renewals::CancelSource::Operator,
+        };
         let subscription = self.owned(id, actor).await?;
-        staff_only(actor)?;
         ensure_live(&subscription)?;
         self.services.renewals().ensure_cancellable(id).await?;
         if let Some(link) = &subscription.remna {
@@ -1299,14 +1314,7 @@ impl<'a> SubscriptionOps<'a> {
             details["bulk"] = serde_json::Value::Bool(true);
         }
         let mut tx = self.services.store().begin().await?;
-        let renewal = crate::renewals::release(
-            &mut tx,
-            id,
-            crate::renewals::CancelSource::Operator,
-            actor,
-            now,
-        )
-        .await?;
+        let renewal = crate::renewals::release(&mut tx, id, source, actor, now).await?;
         if !tx
             .subscriptions()
             .end_live(id, now, SubscriptionEndReason::Deleted)
@@ -1331,7 +1339,7 @@ impl<'a> SubscriptionOps<'a> {
             && let Err(err) = self
                 .services
                 .renewals()
-                .cancel_link(link, crate::renewals::CancelSource::Operator, actor)
+                .cancel_link(link, source, actor)
                 .await
         {
             tracing::warn!(subscription = %id, error = %err, "подписка удалена, автопродление в платёжной системе отменим при сверке");

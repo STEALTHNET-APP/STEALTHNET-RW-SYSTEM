@@ -13,6 +13,7 @@ use sn_store::StoreError;
 use std::borrow::Cow;
 
 mod account;
+mod deletion;
 mod devices;
 mod extras;
 mod free;
@@ -26,6 +27,8 @@ mod tests;
 mod turns;
 
 pub use account::{AccountLogin, CodeSent, LoginRequest, SignIn};
+pub(crate) use deletion::DeleteGate;
+pub use deletion::{ConfirmBy, Deletion, DeletionRequest, DeletionTerms};
 pub use devices::{AppDeviceView, DeviceId, DeviceList, Registered, Registration};
 pub(crate) use extras::PageGate;
 pub use extras::{

@@ -25,6 +25,7 @@ use sn_store::{AppDeviceInfo, Db, NewClient, NewPeriod, NewTariff};
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod deletion;
 mod devices;
 mod extras;
 mod free;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_api::{FREE_BATCH, FREE_BUDGET, FreeRun};
+use crate::app_api::{Deletion, DeletionRequest, FREE_BATCH, FREE_BUDGET, FreeRun};
 use crate::fulfillment::name_base;
 use futures_util::future::join_all;
 use sn_domain::ClientId;
@@ -675,6 +675,123 @@ async fn удалённый_клиент_не_оставляет_бесплат�
         .await
         .unwrap();
     assert_eq!(count(&kit, "app_free_access").await, 0);
+    kit.db.cleanup().await;
+}
+
+async fn delete_own(kit: &Kit, client_id: ClientId) {
+    let me = ClientPrincipal {
+        client_id,
+        channel: sn_domain::access::ClientChannel::Cabinet,
+        full_access: true,
+        session_id: None,
+    };
+    let tapped = DeletionRequest {
+        confirm: true,
+        ..DeletionRequest::default()
+    };
+    let done = kit
+        .services
+        .app_api()
+        .delete_account(&me, &tapped, &meta(IP))
+        .await
+        .unwrap();
+    assert_eq!(done, Deletion::Deleted);
+}
+
+#[tokio::test]
+async fn после_удаления_аккаунта_остаток_бесплатного_трафика_прежний() {
+    let Some(kit) = free_kit().await else { return };
+    let ended = panel_time(Utc::now() - Duration::hours(2));
+    let client = guest_on_free(&kit, ended).await;
+    spend(&kit, 3 * GIB);
+    delete_own(&kit, client).await;
+    assert!(kit.remna.users().is_empty(), "{:?}", kit.remna.users());
+    assert_eq!(count(&kit, "app_free_access").await, 0);
+
+    let again = enter(&kit, DEVICE, IP).await;
+    assert!(again.created);
+    let client = again.login.principal.client_id;
+    let shown = &again.status.subscription;
+    assert_eq!(shown.status, "free");
+    assert_eq!(shown.trial_denied_reason.as_deref(), Some(DENIED_DEVICE));
+    let free = shown.free.clone().unwrap();
+    assert_eq!(
+        (
+            free.traffic_limit_bytes,
+            free.traffic_used_bytes,
+            free.traffic_left_bytes
+        ),
+        (LIMIT, 3 * GIB, LIMIT - 3 * GIB)
+    );
+    assert_eq!(free.period_started_at, ended);
+    assert_eq!(free.refresh_at, ended + Duration::days(30));
+    let user = free_user(&kit);
+    assert_eq!(
+        user.traffic_limit_bytes,
+        i64::try_from(LIMIT - 3 * GIB).unwrap()
+    );
+    let updates = kit.remna.calls_of("update_user").len();
+    status(&kit, client).await;
+    assert_eq!(kit.remna.calls_of("update_user").len(), updates);
+
+    spend(&kit, 2 * GIB);
+    age_measure(&kit, client).await;
+    let free = status(&kit, client).await.subscription.free.unwrap();
+    assert_eq!(free.traffic_used_bytes, 5 * GIB);
+    let card = kit.services.clients().card(client).await.unwrap();
+    assert_eq!(card.free.unwrap().traffic_used_bytes, 5 * GIB);
+
+    delete_own(&kit, client).await;
+    let third = enter(&kit, DEVICE, IP).await;
+    let client = third.login.principal.client_id;
+    let free = third.status.subscription.free.clone().unwrap();
+    assert_eq!(free.traffic_used_bytes, 5 * GIB, "расход складывается");
+    let mut user = free_user(&kit);
+    user.user_traffic.used_traffic_bytes = user.traffic_limit_bytes;
+    user.status = UserStatus::Limited;
+    kit.remna.insert_user(user);
+    let state = status(&kit, client).await;
+    assert_eq!(state.vpn_profile.status, "limited");
+    assert_eq!(state.subscription.free.unwrap().traffic_left_bytes, 0);
+
+    age(&kit, client, Duration::days(30)).await;
+    let free = status(&kit, client).await.subscription.free.unwrap();
+    assert_eq!(
+        (free.traffic_limit_bytes, free.traffic_used_bytes),
+        (LIMIT, 0),
+        "новый период начинается заново"
+    );
+    let user = free_user(&kit);
+    assert_eq!(user.traffic_limit_bytes, i64::try_from(LIMIT).unwrap());
+    assert_eq!(row(&kit, client).await.spent_bytes, 0);
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn чужой_телефон_с_тем_же_отпечатком_не_теряет_бесплатный_трафик() {
+    let Some(kit) = free_kit().await else { return };
+    let app = kit.services.app_api();
+    let phone = |device: &str| GuestRequest {
+        fingerprint: Some("одинаковая-модель".into()),
+        ..request(device)
+    };
+    let first = app.guest_login(&phone(DEVICE), &meta(IP)).await.unwrap();
+    let client = first.login.principal.client_id;
+    gift_over(&kit, client, Utc::now() - Duration::hours(1)).await;
+    status(&kit, client).await;
+    spend(&kit, LIMIT);
+    delete_own(&kit, client).await;
+    let other = app
+        .guest_login(&phone("b1b2c3d4e5f60718"), &meta(IP))
+        .await
+        .unwrap();
+    let shown = &other.status.subscription;
+    assert_eq!(shown.trial_denied_reason.as_deref(), Some(DENIED_DEVICE));
+    let free = shown.free.clone().unwrap();
+    assert_eq!(
+        (free.traffic_limit_bytes, free.traffic_used_bytes),
+        (LIMIT, 0)
+    );
     kit.db.cleanup().await;
 }
 

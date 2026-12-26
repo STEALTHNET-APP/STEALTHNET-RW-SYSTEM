@@ -1,10 +1,12 @@
 use crate::Actor;
 use crate::autorenew::AUTORENEW_METHOD;
+use crate::checkout::cancel_at_providers;
 use crate::error::{ServiceError, ServiceResult};
 use crate::multi_bots::CardBots;
+use crate::renewals::{CancelSource, release_client};
 use crate::services::Services;
 use crate::site_signup;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::client::{
     Client, ClientStatus, Identity, IdentityKind, Locale, NewIdentity, RegistrationSource,
@@ -20,7 +22,7 @@ use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Currency, Money, Stars};
 use sn_domain::order::{NewOrder, Order, OrderChannel, OrderKind, OrderStatus, PurchaseIntent};
 use sn_domain::paging::{Page, PageRequest};
-use sn_domain::payment::{Payment, PaymentStatus, ProviderId};
+use sn_domain::payment::{CLIENT_DELETED_REASON, Payment, PaymentStatus, ProviderId};
 use sn_domain::plan::{CurrentTariff, PlanKind, classify};
 use sn_domain::pricing::{AdjustmentSource, Quote, QuoteLine, QuoteLineKind};
 use sn_domain::subscription::Subscription;
@@ -35,6 +37,7 @@ use sn_store::{
     LockSpace, NewClient, StoreError, Tx,
 };
 use std::collections::HashMap;
+use tracing::Instrument;
 use uuid::Uuid;
 
 mod bulk_balance;
@@ -63,10 +66,14 @@ pub use payments::{ClientBonus, ClientPayment, ClientPayments, Purchase};
 pub use purge::{PURGE_BATCH, PURGE_BUDGET, PurgeRun, REMNA_BATCH, RemnaCleanup};
 
 pub const SUBSCRIPTION_APPEARED: &str = "client.subscription_appeared";
+pub const DELIVERY_UNDERWAY: &str = "client.delivery_underway";
 pub const MAX_BLOCK_REASON: usize = 500;
 pub const RECEIPT_EMAIL_INVALID: &str = "receipt.email_invalid";
 pub const MAX_MESSAGE: usize = 3_500;
 const MESSAGE_TEMPLATE: &str = "text";
+const DELETE_ATTEMPTS: usize = 3;
+const DELIVERY_WAIT: Duration = Duration::hours(1);
+const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OrderBrief {
@@ -505,7 +512,7 @@ impl CardFree {
             .then_some(row.period.zip(row.traffic_limit_bytes))
             .flatten()
             .map(|(period, limit)| CardFree {
-                traffic_used_bytes: row.traffic_used_bytes,
+                traffic_used_bytes: row.traffic_used_bytes.saturating_add(row.spent_bytes),
                 traffic_limit_bytes: limit,
                 refresh_at: period.refresh_at,
             })
@@ -514,13 +521,50 @@ impl CardFree {
 
 const BLOCKED_REASON: &str = "клиент заблокирован";
 
+pub(crate) async fn payment_underway(
+    db: &mut impl Db,
+    id: ClientId,
+    now: DateTime<Utc>,
+) -> ServiceResult<bool> {
+    Ok(db
+        .orders()
+        .unsettled_since(id, AUTORENEW_METHOD, now - DELIVERY_WAIT)
+        .await?)
+}
+
+async fn ensure_may_leave(
+    db: &mut impl Db,
+    client: &Client,
+    now: DateTime<Utc>,
+) -> ServiceResult<()> {
+    if client.is_blocked() {
+        return Err(ServiceError::Forbidden);
+    }
+    if payment_underway(db, client.id, now).await? {
+        return Err(ServiceError::rejected(
+            DELIVERY_UNDERWAY,
+            "Оплата ещё обрабатывается. Удалите аккаунт через минуту",
+        ));
+    }
+    Ok(())
+}
+
+fn worth_repeating(err: &ServiceError, own: bool) -> bool {
+    (own && err.code() == SUBSCRIPTION_APPEARED)
+        || matches!(err, ServiceError::Store(err) if err.is_deadlock())
+}
+
 struct CanceledInvoices {
     payments: Vec<PaymentId>,
     orders: Vec<OrderId>,
     kept: Vec<PaymentId>,
 }
 
-async fn cancel_open_invoices(tx: &mut Tx, client_id: ClientId) -> ServiceResult<CanceledInvoices> {
+async fn cancel_open_invoices(
+    tx: &mut Tx,
+    client_id: ClientId,
+    reason: &str,
+) -> ServiceResult<CanceledInvoices> {
     let pending: Vec<(i64, bool)> = sqlx::query_as(
         "SELECT id, method IS NOT DISTINCT FROM $2 FROM payments \
          WHERE client_id = $1 AND status = 'pending' ORDER BY id",
@@ -539,7 +583,7 @@ async fn cancel_open_invoices(tx: &mut Tx, client_id: ClientId) -> ServiceResult
         }
         match tx
             .payments()
-            .transition(id, PaymentStatus::Canceled, None, Some(BLOCKED_REASON))
+            .transition(id, PaymentStatus::Canceled, None, Some(reason))
             .await
         {
             Ok(change) if change.applied() => payments.push(id),
@@ -1028,13 +1072,54 @@ impl<'a> ClientOps<'a> {
     }
 
     pub async fn delete(&self, id: ClientId, actor: Actor) -> ServiceResult<()> {
-        self.delete_one(id, actor, false).await
+        self.delete_patiently(id, actor, false).await
+    }
+
+    pub(crate) async fn delete_own(&self, id: ClientId) -> ServiceResult<()> {
+        let services = self.services.clone();
+        let work = async move {
+            services
+                .clients()
+                .delete_patiently(id, Actor::Client(id), false)
+                .await
+        };
+        match tokio::spawn(work.in_current_span()).await {
+            Ok(outcome) => outcome,
+            Err(err) => match err.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(err) => Err(ServiceError::Internal(format!(
+                    "удаление аккаунта прервано: {err}"
+                ))),
+            },
+        }
+    }
+
+    async fn delete_patiently(&self, id: ClientId, actor: Actor, bulk: bool) -> ServiceResult<()> {
+        let own = matches!(actor, Actor::Client(_));
+        for _ in 1..DELETE_ATTEMPTS {
+            match Box::pin(self.delete_one(id, actor, bulk)).await {
+                Err(err) if worth_repeating(&err, own) => {
+                    tracing::info!(client = %id, error = %err, "удаление клиента повторяется");
+                }
+                outcome => return outcome,
+            }
+        }
+        Box::pin(self.delete_one(id, actor, bulk)).await
     }
 
     async fn delete_one(&self, id: ClientId, actor: Actor, bulk: bool) -> ServiceResult<()> {
+        let own = matches!(actor, Actor::Client(_));
+        let source = if own {
+            CancelSource::Client
+        } else {
+            CancelSource::Operator
+        };
         let live: Vec<SubscriptionId> = {
             let mut conn = self.services.store().conn().await?;
-            conn.clients().get(id).await?;
+            let client = conn.clients().get(id).await?;
+            if own {
+                ensure_may_leave(&mut conn, &client, self.services.now()).await?;
+            }
             conn.subscriptions()
                 .by_client(id)
                 .await?
@@ -1044,13 +1129,15 @@ impl<'a> ClientOps<'a> {
                 .collect()
         };
         for subscription in &live {
-            self.services
-                .subscriptions()
-                .end_by_admin(*subscription, actor)
-                .await?;
+            let subscriptions = self.services.subscriptions();
+            if own {
+                subscriptions.end_with_account(*subscription, id).await?;
+            } else {
+                subscriptions.end_by_admin(*subscription, actor).await?;
+            }
         }
         let mut tx = self.services.store().begin().await?;
-        tx.clients().lock(id).await?;
+        let client = tx.clients().lock(id).await?;
         if tx.clients().live_subscriptions(id).await? > 0 {
             return Err(ServiceError::rejected(
                 SUBSCRIPTION_APPEARED,
@@ -1058,7 +1145,7 @@ impl<'a> ClientOps<'a> {
             ));
         }
         tx.sessions().revoke_all_client(id).await?;
-        let invoices = cancel_open_invoices(&mut tx, id).await?;
+        let invoices = cancel_open_invoices(&mut tx, id, CLIENT_DELETED_REASON).await?;
         let ctx = self.services.module_context();
         for order_id in &invoices.orders {
             let order = tx.orders().get(*order_id).await?;
@@ -1067,6 +1154,15 @@ impl<'a> ClientOps<'a> {
                 .order_canceled(&ctx, &mut tx, &order)
                 .await?;
         }
+        let now = self.services.now();
+        if own {
+            ensure_may_leave(&mut tx, &client, now).await?;
+            let any_subscription = !self.services.settings().trial.each_variant;
+            tx.account_marks().leave(id, any_subscription, now).await?;
+        } else {
+            tx.account_marks().forget(id).await?;
+        }
+        let renewals = release_client(&mut tx, id, source, actor, now).await?;
         tx.clients().soft_delete(id).await?;
         let purged = tx.clients().purge(&[id]).await?;
         let mut details = serde_json::json!({
@@ -1083,6 +1179,24 @@ impl<'a> ClientOps<'a> {
             .await?;
         tx.commit().await?;
         self.forget_in_remna(id).await;
+        let closing = async {
+            for link in renewals {
+                if let Err(err) = self
+                    .services
+                    .renewals()
+                    .cancel_link(link, source, actor)
+                    .await
+                {
+                    tracing::warn!(client = %id, link, error = %err, "клиент удалён, автопродление в платёжной системе отменим при сверке");
+                }
+            }
+            if own {
+                cancel_at_providers(self.services, &invoices.payments).await;
+            }
+        };
+        if tokio::time::timeout(PROVIDERS_WAIT, closing).await.is_err() {
+            tracing::warn!(client = %id, "клиент удалён, но не все счета и автопродления закрыты у платёжных систем");
+        }
         Ok(())
     }
 
@@ -1294,7 +1408,7 @@ impl<'a> ClientOps<'a> {
             .set_status(id, ClientStatus::Blocked, reason)
             .await?;
         tx.sessions().revoke_all_client(id).await?;
-        let invoices = cancel_open_invoices(&mut tx, id).await?;
+        let invoices = cancel_open_invoices(&mut tx, id, BLOCKED_REASON).await?;
         let ctx = self.services.module_context();
         for order_id in &invoices.orders {
             let order = tx.orders().get(*order_id).await?;
@@ -1329,7 +1443,7 @@ impl<'a> ClientOps<'a> {
         if let Err(err) = self
             .services
             .renewals()
-            .cancel_client(id, crate::renewals::CancelSource::Block, actor)
+            .cancel_client(id, CancelSource::Block, actor)
             .await
         {
             tracing::warn!(client = %id, error = %err, "автопродление заблокированного клиента не отменено, повторит сверка");

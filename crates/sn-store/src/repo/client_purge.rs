@@ -140,7 +140,7 @@ const BY_CLIENT: [&str; 74] = [
     "DELETE FROM app_free_access f WHERE f.client_id = ANY($1) AND f.remna_user_id IS NULL",
 ];
 
-const SCRUB: [&str; 8] = [
+const SCRUB: [&str; 11] = [
     "DELETE FROM promo_codes p WHERE p.owner_client_id = ANY($1) \
      AND NOT EXISTS (SELECT 1 FROM promo_redemptions r WHERE r.promo_id = p.id)",
     "UPDATE promo_codes SET active = false, disabled_at = COALESCE(disabled_at, now()) \
@@ -158,6 +158,12 @@ const SCRUB: [&str; 8] = [
      WHERE client_id = ANY($1) AND kind = 'client_blocked' AND payload ->> 'reason' IS NOT NULL",
     "UPDATE referral_withdrawals SET bank = NULL, recipient = NULL \
      WHERE client_id = ANY($1) AND decided_at IS NOT NULL AND (bank IS NOT NULL OR recipient IS NOT NULL)",
+    "UPDATE payments SET provider_payload = provider_payload #- '{recurring,email}' \
+     WHERE client_id = ANY($1) AND provider_payload #> '{recurring,email}' IS NOT NULL",
+    "UPDATE provider_subscriptions SET email = '' \
+     WHERE client_id = ANY($1) AND status IN ('cancelled', 'failed') AND email <> ''",
+    "UPDATE provider_subscriptions SET check_at = now() + interval '30 days' \
+     WHERE client_id = ANY($1) AND status = 'pending' AND check_at IS NULL",
     "UPDATE clients SET note = NULL, block_reason = NULL, receipt_email = NULL, purged_at = now() \
      WHERE id = ANY($1)",
 ];

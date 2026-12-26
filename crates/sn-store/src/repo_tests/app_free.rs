@@ -24,6 +24,7 @@ fn granted(user: i64, started_at: DateTime<Utc>, at: DateTime<Utc>) -> AppFreeGr
         device_limit: Some(1),
         traffic_limit_bytes: LIMIT,
         traffic_used_bytes: 5,
+        spent_bytes: 0,
         period: FreePeriod {
             started_at,
             refresh_at: started_at + Duration::days(30),

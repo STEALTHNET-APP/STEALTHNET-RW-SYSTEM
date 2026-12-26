@@ -1,3 +1,4 @@
+use super::account_marks::mark_hash;
 use crate::error::StoreResult;
 use sn_domain::client::IdentityKind;
 use sn_domain::ids::{ClientId, SubscriptionId};
@@ -32,7 +33,8 @@ impl<'c> TrialsRepo<'c> {
         identities: &[(IdentityKind, String)],
     ) -> StoreResult<bool> {
         let (kinds, values) = split(identities);
-        Ok(sqlx::query_scalar(
+        let hash = mark_hash("i.kind", "i.value");
+        Ok(sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM trial_claims t JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
                  ON t.kind = i.kind AND t.value = i.value) \
                  OR EXISTS (SELECT 1 FROM trial_claims t WHERE t.client_id = $3) \
@@ -40,8 +42,10 @@ impl<'c> TrialsRepo<'c> {
                  OR EXISTS (SELECT 1 FROM trial_variant_claims v JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
                      ON v.kind = i.kind AND v.value = i.value) \
                  OR EXISTS (SELECT 1 FROM trial_variant_claims v WHERE v.client_id = $3) \
-                 OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.client_id = $3 AND s.deleted_by_client_at IS NOT NULL)",
-        )
+                 OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.client_id = $3 AND s.deleted_by_client_at IS NOT NULL) \
+                 OR EXISTS (SELECT 1 FROM account_marks m JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
+                     ON m.kind = 'trial' AND m.hash = {hash})"
+        ))
         .bind(&kinds)
         .bind(&values)
         .bind(client_id.0)
@@ -58,7 +62,8 @@ impl<'c> TrialsRepo<'c> {
             return Ok(false);
         }
         let (kinds, values) = split(identities);
-        let done = sqlx::query(
+        let hash = mark_hash("o.kind", "o.value");
+        let done = sqlx::query(&format!(
             "INSERT INTO trial_claims (kind, value, client_id) \
              SELECT kind, value, $3 FROM unnest($1::text[], $2::text[]) AS i(kind, value) \
              WHERE NOT EXISTS (SELECT 1 FROM trial_claims t WHERE t.client_id = $3) \
@@ -66,8 +71,10 @@ impl<'c> TrialsRepo<'c> {
              AND NOT EXISTS (SELECT 1 FROM trial_variant_claims v WHERE v.client_id = $3) \
              AND NOT EXISTS (SELECT 1 FROM trial_variant_claims v JOIN unnest($1::text[], $2::text[]) AS o(kind, value) \
                  ON v.kind = o.kind AND v.value = o.value) \
-             ON CONFLICT (kind, value) DO NOTHING",
-        )
+             AND NOT EXISTS (SELECT 1 FROM account_marks m JOIN unnest($1::text[], $2::text[]) AS o(kind, value) \
+                 ON m.kind = 'trial' AND m.hash = {hash}) \
+             ON CONFLICT (kind, value) DO NOTHING"
+        ))
         .bind(&kinds)
         .bind(&values)
         .bind(client_id.0)
@@ -82,20 +89,25 @@ impl<'c> TrialsRepo<'c> {
         identities: &[(IdentityKind, String)],
     ) -> StoreResult<TrialRecords> {
         let (kinds, values) = split(identities);
-        let (all, variants, earlier): (bool, Vec<i32>, Vec<Option<String>>) = sqlx::query_as(
+        let hash = mark_hash("i.kind", "i.value");
+        let (all, variants, earlier): (bool, Vec<i32>, Vec<Option<String>>) = sqlx::query_as(&format!(
             "SELECT EXISTS (SELECT 1 FROM app_devices d WHERE d.client_id = $3 \
-                     AND d.trial_started_at IS NOT NULL AND d.trial_variant IS NULL), \
+                     AND d.trial_started_at IS NOT NULL AND d.trial_variant IS NULL) \
+                 OR EXISTS (SELECT 1 FROM account_marks m JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
+                     ON m.kind = 'trial' AND m.hash = {hash} WHERE m.variant < 0), \
              ARRAY(SELECT v.variant FROM trial_variant_claims v JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
                      ON v.kind = i.kind AND v.value = i.value \
                  UNION SELECT v.variant FROM trial_variant_claims v WHERE v.client_id = $3 \
                  UNION SELECT d.trial_variant FROM app_devices d WHERE d.client_id = $3 \
-                     AND d.trial_started_at IS NOT NULL AND d.trial_variant IS NOT NULL), \
+                     AND d.trial_started_at IS NOT NULL AND d.trial_variant IS NOT NULL \
+                 UNION SELECT m.variant FROM account_marks m JOIN unnest($1::text[], $2::text[]) AS i(kind, value) \
+                     ON m.kind = 'trial' AND m.hash = {hash} WHERE m.variant >= 0), \
              ARRAY(SELECT CASE WHEN t.client_id = $3 THEN (SELECT o.snapshot ->> 'name' FROM orders o \
                          WHERE o.client_id = $3 AND o.kind = 'trial' AND o.created_at = t.claimed_at \
                          ORDER BY o.id LIMIT 1) END \
                  FROM trial_claims t WHERE t.client_id = $3 \
-                     OR (t.kind, t.value) IN (SELECT i.kind, i.value FROM unnest($1::text[], $2::text[]) AS i(kind, value)))",
-        )
+                     OR (t.kind, t.value) IN (SELECT i.kind, i.value FROM unnest($1::text[], $2::text[]) AS i(kind, value)))"
+        ))
         .bind(&kinds)
         .bind(&values)
         .bind(client_id.0)

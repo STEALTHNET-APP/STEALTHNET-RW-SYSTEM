@@ -280,6 +280,13 @@ impl AppApi<'_> {
         {
             tx.lock(LockSpace::AppDevice, lock_key(hash)).await?;
         }
+        if tx
+            .account_marks()
+            .device_had_trial(newcomer.hash, newcomer.fingerprint.as_deref())
+            .await?
+        {
+            return Ok(Some(DENIED_DEVICE));
+        }
         if let Some(fingerprint) = &newcomer.fingerprint
             && tx.app_devices().fingerprint_had_trial(fingerprint).await?
         {

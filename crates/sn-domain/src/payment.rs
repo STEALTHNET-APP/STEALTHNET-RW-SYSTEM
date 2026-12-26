@@ -14,6 +14,7 @@ pub const REPLACED_REASON: &str = "счёт заменён новым счёто
 pub const REPLACED_DISCOUNT_REASON: &str = "счёт заменён новым счётом с той же личной скидкой";
 pub const ADMIN_CANCELED_REASON: &str = "счёт отменён вручную в админке";
 pub const CLIENT_CANCELED_REASON: &str = "счёт отменён клиентом";
+pub const CLIENT_DELETED_REASON: &str = "клиент удалён";
 
 pub mod providers {
     pub const BALANCE: &str = "balance";

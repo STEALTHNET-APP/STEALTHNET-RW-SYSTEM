@@ -8,8 +8,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 const COLUMNS: &str = "client_id, entered_at, seen_at, status, remna_user_id, remna_username, short_uuid, \
-     squad, device_limit, traffic_limit_bytes, traffic_used_bytes, period_started_at, refresh_at, \
-     bound_at, synced_at";
+     squad, device_limit, traffic_limit_bytes, traffic_used_bytes, spent_bytes, period_started_at, \
+     refresh_at, bound_at, synced_at";
 
 const READY: &str = "(f.retry_at IS NULL OR f.retry_at <= $1)";
 
@@ -60,6 +60,7 @@ pub struct AppFree {
     pub device_limit: Option<u32>,
     pub traffic_limit_bytes: Option<u64>,
     pub traffic_used_bytes: u64,
+    pub spent_bytes: u64,
     pub period: Option<FreePeriod>,
     pub bound_at: Option<DateTime<Utc>>,
     pub synced_at: Option<DateTime<Utc>>,
@@ -72,6 +73,7 @@ pub struct AppFreeGrant {
     pub device_limit: Option<u32>,
     pub traffic_limit_bytes: u64,
     pub traffic_used_bytes: u64,
+    pub spent_bytes: u64,
     pub period: FreePeriod,
     pub online_at: Option<DateTime<Utc>>,
     pub at: DateTime<Utc>,
@@ -97,6 +99,7 @@ struct AppFreeRow {
     device_limit: Option<i32>,
     traffic_limit_bytes: Option<i64>,
     traffic_used_bytes: i64,
+    spent_bytes: i64,
     period_started_at: Option<DateTime<Utc>>,
     refresh_at: Option<DateTime<Utc>>,
     bound_at: Option<DateTime<Utc>>,
@@ -127,6 +130,7 @@ impl TryFrom<AppFreeRow> for AppFree {
                 .map(|bytes| non_negative_u64(bytes, "traffic_limit_bytes"))
                 .transpose()?,
             traffic_used_bytes: non_negative_u64(row.traffic_used_bytes, "traffic_used_bytes")?,
+            spent_bytes: non_negative_u64(row.spent_bytes, "spent_bytes")?,
             period: row
                 .period_started_at
                 .zip(row.refresh_at)
@@ -161,7 +165,11 @@ impl<'c> AppFreeRepo<'c> {
 
     pub async fn enter(&mut self, client_id: ClientId, at: DateTime<Utc>) -> StoreResult<AppFree> {
         let row: AppFreeRow = sqlx::query_as(&format!(
-            "INSERT INTO app_free_access AS f (client_id, entered_at, seen_at) VALUES ($1, $2, $2) \
+            "INSERT INTO app_free_access AS f (client_id, entered_at, seen_at, period_started_at, refresh_at, \
+                 spent_bytes) \
+             SELECT c.id, $2, $2, m.free_started_at, m.free_refresh_at, COALESCE(m.free_used_bytes, 0) \
+             FROM (SELECT $1::bigint AS id) c LEFT JOIN app_devices d ON d.client_id = c.id \
+             LEFT JOIN app_device_marks m ON m.device_hash = d.device_hash AND m.free_refresh_at > $2 \
              ON CONFLICT (client_id) DO UPDATE SET seen_at = GREATEST(f.seen_at, excluded.seen_at) \
              RETURNING {COLUMNS}"
         ))
@@ -182,7 +190,7 @@ impl<'c> AppFreeRepo<'c> {
                  bound_at = CASE WHEN remna_user_id IS NOT DISTINCT FROM $2 THEN bound_at END, \
                  remna_user_id = $2, remna_username = $3, short_uuid = $4, squad = $5, device_limit = $6, \
                  traffic_limit_bytes = $7, traffic_used_bytes = $8, period_started_at = $9, \
-                 refresh_at = $10, synced_at = $11, retry_at = NULL, \
+                 refresh_at = $10, synced_at = $11, spent_bytes = $13, retry_at = NULL, \
                  seen_at = GREATEST(seen_at, CASE WHEN $12::timestamptz <= $11 THEN $12 END) \
              WHERE client_id = $1 RETURNING {COLUMNS}"
         ))
@@ -203,6 +211,7 @@ impl<'c> AppFreeRepo<'c> {
         .bind(grant.period.refresh_at)
         .bind(grant.at)
         .bind(grant.online_at)
+        .bind(to_i64(grant.spent_bytes, "spent_bytes")?)
         .fetch_optional(&mut *self.conn)
         .await?
         .ok_or(StoreError::NotFound("бесплатный доступ"))?;

@@ -86,6 +86,7 @@ fn отказ_из_за_данных_клиента_сбоем_не_считае
         "Счёт не выставлен: amount is too small",
         "expired",
         "счёт отменён клиентом",
+        "клиент удалён",
     ] {
         assert_eq!(outcome("failed", false, Some(text)), Outcome::Skipped);
     }

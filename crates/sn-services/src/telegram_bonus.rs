@@ -10,7 +10,7 @@ use sn_domain::ids::ClientId;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Currency, Money};
 use sn_domain::settings::TELEGRAM_REMINDER_PAUSE_DAYS;
-use sn_store::{Db, Tx};
+use sn_store::{BonusMark, Db, Tx};
 
 pub const AUDIT: &str = "client.telegram_bonus";
 pub const COMMENT: &str = "Бонус за привязку Telegram";
@@ -98,6 +98,13 @@ pub(crate) async fn grant(
         return Ok(None);
     };
     if client.is_blocked() || !site_client(identities) {
+        return Ok(None);
+    }
+    if tx
+        .account_marks()
+        .bonus_taken(BonusMark::Telegram, telegram_id)
+        .await?
+    {
         return Ok(None);
     }
     let client_id = client.id;

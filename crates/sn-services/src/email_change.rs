@@ -67,6 +67,28 @@ pub struct EmailProofInput<'r> {
     pub code: Option<&'r str>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProofFor {
+    EmailChange,
+    AccountDelete,
+}
+
+impl ProofFor {
+    const fn prefix(self) -> &'static str {
+        match self {
+            ProofFor::EmailChange => "email_proof",
+            ProofFor::AccountDelete => "account_delete",
+        }
+    }
+
+    const fn letter(self) -> LetterId {
+        match self {
+            ProofFor::EmailChange => LetterId::EmailCode,
+            ProofFor::AccountDelete => LetterId::AccountDeleteCode,
+        }
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct OldEmail {
     value: String,
@@ -118,11 +140,18 @@ fn change_hash(client_id: ClientId, email: &str, code: &str) -> Vec<u8> {
     token_hash(&format!("email_change:{}:{email}:{code}", client_id.0))
 }
 
-fn proof_hash(client_id: ClientId, email: &str, code: &str) -> Vec<u8> {
-    token_hash(&format!("email_proof:{}:{email}:{code}", client_id.0))
+fn proof_hash(purpose: ProofFor, client_id: ClientId, email: &str, code: &str) -> Vec<u8> {
+    token_hash(&format!(
+        "{}:{}:{email}:{code}",
+        purpose.prefix(),
+        client_id.0
+    ))
 }
 
-async fn confirmed_email(db: &mut impl Db, client_id: ClientId) -> ServiceResult<Option<String>> {
+pub(crate) async fn confirmed_email(
+    db: &mut impl Db,
+    client_id: ClientId,
+) -> ServiceResult<Option<String>> {
     Ok(db
         .clients()
         .identities(client_id)
@@ -256,6 +285,16 @@ impl<'a> Auth<'a> {
         principal: &ClientPrincipal,
         meta: &RequestMeta,
     ) -> ServiceResult<EmailPending> {
+        self.email_proof_start_for(ProofFor::EmailChange, principal, meta)
+            .await
+    }
+
+    pub(crate) async fn email_proof_start_for(
+        &self,
+        purpose: ProofFor,
+        principal: &ClientPrincipal,
+        meta: &RequestMeta,
+    ) -> ServiceResult<EmailPending> {
         let client_id = principal.client_id;
         if !self.services.mail().available() {
             return Err(change_off());
@@ -305,7 +344,7 @@ impl<'a> Auth<'a> {
             "INSERT INTO client_login_requests (method, code_hash, email, client_id, ip, user_agent, created_at, expires_at) \
              VALUES ('email_proof', $1, $2, $3, $4, $5, $6, $7)",
         )
-        .bind(proof_hash(client_id, &current, &code))
+        .bind(proof_hash(purpose, client_id, &current, &code))
         .bind(&current)
         .bind(client_id.0)
         .bind(&meta.ip)
@@ -317,11 +356,7 @@ impl<'a> Auth<'a> {
         tx.commit().await?;
         self.services
             .letters()
-            .send(
-                LetterId::EmailCode,
-                &current,
-                crate::login::code_values(code),
-            )
+            .send(purpose.letter(), &current, crate::login::code_values(code))
             .await?;
         Ok(EmailPending {
             email: current,
@@ -331,6 +366,7 @@ impl<'a> Auth<'a> {
 
     async fn check_current_code(
         &self,
+        purpose: ProofFor,
         client_id: ClientId,
         current: &str,
         code: Option<&str>,
@@ -369,7 +405,10 @@ impl<'a> Auth<'a> {
                 "Слишком много неверных попыток, запросите новый код",
             ));
         }
-        if !same(&row.code_hash, &proof_hash(client_id, current, &code)) {
+        if !same(
+            &row.code_hash,
+            &proof_hash(purpose, client_id, current, &code),
+        ) {
             sqlx::query("UPDATE client_login_requests SET attempts = attempts + 1 WHERE id = $1")
                 .bind(row.id)
                 .execute(tx.conn())
@@ -394,6 +433,16 @@ impl<'a> Auth<'a> {
         principal: &ClientPrincipal,
         input: EmailProofInput<'_>,
     ) -> ServiceResult<()> {
+        self.check_proof_for(ProofFor::EmailChange, principal, input)
+            .await
+    }
+
+    pub(crate) async fn check_proof_for(
+        &self,
+        purpose: ProofFor,
+        principal: &ClientPrincipal,
+        input: EmailProofInput<'_>,
+    ) -> ServiceResult<()> {
         let client_id = principal.client_id;
         match self.email_proof(client_id).await? {
             None if principal.channel == ClientChannel::Bot => Ok(()),
@@ -404,7 +453,7 @@ impl<'a> Auth<'a> {
                 };
                 match current {
                     Some(current) => {
-                        self.check_current_code(client_id, &current, input.code)
+                        self.check_current_code(purpose, client_id, &current, input.code)
                             .await
                     }
                     None => Ok(()),

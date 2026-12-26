@@ -88,6 +88,14 @@ impl ClientOps<'_> {
         }
     }
 
+    pub async fn forget_left_networks(&self) -> ServiceResult<u64> {
+        let mut conn = self.services.store().conn().await?;
+        Ok(conn
+            .account_marks()
+            .forget_networks(self.services.now())
+            .await?)
+    }
+
     pub async fn drop_remna_leftovers(
         &self,
         client: Option<ClientId>,

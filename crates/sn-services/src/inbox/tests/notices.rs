@@ -889,6 +889,26 @@ async fn check_cloudpayments_сверяется_с_платежом_в_базе(
     let refund = check_form(open.public_id, account, "100.00")
         .replace("OperationType=Payment", "OperationType=Refund");
     assert_eq!(check_code(&kit, refund).await, 0);
+    let unpaid = pending(
+        &kit,
+        client_id,
+        &tariff,
+        providers::CLOUDPAYMENTS,
+        rub(49_900),
+        None,
+    )
+    .await;
+    let admin = Actor::Admin(admin(&kit).await);
+    kit.services
+        .clients()
+        .delete(client_id, admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        check_code(&kit, check_form(unpaid.public_id, account, "499.00")).await,
+        13,
+        "счёт удалённого клиента касса не проводит"
+    );
     let keys: Vec<String> = inbox_rows(&kit)
         .await
         .into_iter()

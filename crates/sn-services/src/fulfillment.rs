@@ -2,7 +2,7 @@ use crate::Actor;
 use crate::autorenew::{AUTORENEW_METHOD, CHARGED_AFTER_OFF_TEMPLATE};
 use crate::checkout::{category_full, single_subscription};
 use crate::error::{ServiceError, ServiceResult};
-use crate::inbox::{BLOCKED_REFUND_REASON, BlockedRefund};
+use crate::inbox::{BLOCKED_REFUND_REASON, BlockedRefund, CLIENT_GONE_REASON, gone_reason};
 use crate::remna_transfer::snapshot;
 use crate::services::Services;
 use crate::subscriptions::{
@@ -665,13 +665,14 @@ impl<'a> Fulfillment<'a> {
     }
 
     pub async fn run(&self, order_id: OrderId) -> ServiceResult<FulfillmentOutcome> {
-        let (order, waits_refund, unpaid) = {
+        let (order, waits_refund, unpaid, gone) = {
             let mut conn = self.services.store().conn().await?;
             let order = conn.orders().get(order_id).await?;
             let waits_refund = conn.orders().refund_pending(order_id).await?;
             let unpaid = order.status == OrderStatus::Review
                 && conn.payments().awaiting_payment(order_id).await?;
-            (order, waits_refund, unpaid)
+            let gone = conn.clients().is_deleted(order.client_id).await?;
+            (order, waits_refund, unpaid, gone)
         };
         if unpaid {
             return Ok(FulfillmentOutcome::Review {
@@ -697,6 +698,9 @@ impl<'a> Fulfillment<'a> {
                 REFUND_WAIT,
                 REFUND_PENDING_REASON,
             ));
+        }
+        if gone && !matches!(order.intent, PurchaseIntent::TopUp { .. }) {
+            return self.leave_undelivered(&order).await;
         }
         let result = match &order.intent {
             PurchaseIntent::TopUp { .. } => self.topup(&order).await,
@@ -736,6 +740,41 @@ impl<'a> Fulfillment<'a> {
             Err(err) => return Err(err.into()),
         }
         Ok(FulfillmentOutcome::Review { reason })
+    }
+
+    async fn leave_undelivered(&self, order: &Order) -> ServiceResult<FulfillmentOutcome> {
+        let mut tx = self.services.store().begin().await?;
+        let paid = tx
+            .payments()
+            .for_order(order.id)
+            .await?
+            .into_iter()
+            .find(|payment| payment.status.is_paid_like() && payment.amount.minor > 0);
+        let reason = match &paid {
+            Some(payment) => gone_reason(&mut tx, payment).await?,
+            None => CLIENT_GONE_REASON.to_string(),
+        };
+        let held = match tx.orders().mark_review(order.id, &reason).await {
+            Ok(()) => true,
+            Err(StoreError::Invalid(_)) => false,
+            Err(err) => return Err(err.into()),
+        };
+        if held && paid.is_none() {
+            tx.orders()
+                .transition(order.id, OrderStatus::Canceled)
+                .await?;
+        }
+        if held {
+            tx.commit().await?;
+        }
+        if paid.is_some() || !held {
+            tracing::warn!(order = %order.id, "клиент удалён до выдачи: оплаченный заказ ждёт возврата");
+            return Ok(FulfillmentOutcome::Review { reason });
+        }
+        tracing::info!(order = %order.id, "клиент удалён до выдачи: заказ без оплаты отменён");
+        Ok(FulfillmentOutcome::Done {
+            subscription_id: None,
+        })
     }
 
     async fn hold_blocked(

@@ -14,8 +14,8 @@ use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Amount, Money};
 use sn_domain::order::{Order, OrderKind, OrderStatus};
 use sn_domain::payment::{
-    AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus, RefundMethod,
-    RefundSubscriptionAction, check_paid_amount, providers,
+    AUTORENEW_METHOD, AmountCheck, NewPayment, NoticeKind, Payment, PaymentStatus,
+    RECURRING_METHOD, RefundMethod, RefundSubscriptionAction, check_paid_amount, providers,
 };
 use sn_domain::till::{Shop, Till};
 use sn_modules::catalog::limits::quotas::store as quota_store;
@@ -76,6 +76,9 @@ pub const MAX_WEBHOOK_BODY: usize = 64 * 1024;
 pub const WEBHOOK_RETENTION_DAYS: i64 = 30;
 pub const REJECTED_WEBHOOK_RETENTION_DAYS: i64 = 3;
 pub const REPEAT_METHOD: &str = "repeat";
+const CLIENT_GONE_BALANCE: &str = "Клиент удалён: балансом уже не воспользоваться";
+pub(crate) const CLIENT_GONE_REASON: &str =
+    "клиент уже удалён, выдавать заказ некому: верните оплату";
 pub const REPEAT_CREDITED_TEMPLATE: &str = "payment.repeat_credited";
 pub const REPEAT_REVIEW_TEMPLATE: &str = "payment.repeat_review";
 pub const REPEAT_UNCONFIRMED: &str = "payment.repeat_unconfirmed";
@@ -141,6 +144,104 @@ impl Received {
             Received::Overpaid => "overpaid",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    TopUp,
+    Repeat,
+    RepeatHeld,
+    Part(Received),
+}
+
+impl Left {
+    const fn key(self) -> &'static str {
+        match self {
+            Left::TopUp => "topup",
+            Left::Repeat | Left::RepeatHeld => "repeat",
+            Left::Part(received) => received.key(),
+        }
+    }
+
+    const fn place(self) -> &'static str {
+        match self {
+            Left::RepeatHeld => {
+                "На баланс они не зачислены: это повторная оплата не в валюте магазина"
+            }
+            Left::TopUp | Left::Repeat | Left::Part(_) => "Они лежат на балансе удалённого клиента",
+        }
+    }
+
+    const fn way_back(self) -> &'static str {
+        match self {
+            Left::Part(_) => "в кабинете платёжной системы",
+            Left::TopUp | Left::Repeat | Left::RepeatHeld => {
+                "кнопкой «Вернуть» у этого платежа в «Деньгах»"
+            }
+        }
+    }
+}
+
+enum Earlier {
+    Credited(Amount),
+    Reversed,
+}
+
+impl Earlier {
+    fn hold_reason(&self) -> String {
+        match self {
+            Earlier::Credited(amount) => format!(
+                "оплата пришла полностью после недоплаты, а полученные раньше {} уже зачислены клиенту на баланс. \
+                 Спишите их с баланса и выдайте заказ или верните оплату",
+                amount_text(*amount)
+            ),
+            Earlier::Reversed => "платёжная система раньше сообщала о возврате по этому платежу. \
+                 Сверьте платёж в её кабинете, прежде чем выдавать заказ"
+                .to_string(),
+        }
+    }
+
+    fn gone_note(&self) -> String {
+        match self {
+            Earlier::Credited(amount) => format!(
+                "В эту сумму входят {}, которые пришли раньше: если их уже вернули, верните только остаток",
+                amount_text(*amount)
+            ),
+            Earlier::Reversed => "Платёжная система раньше сообщала о возврате по этому платежу: \
+                 сначала сверьте его в её кабинете"
+                .to_string(),
+        }
+    }
+}
+
+async fn earlier_money(tx: &mut Tx, paid: &Payment) -> ServiceResult<Option<Earlier>> {
+    let underpaid = format!("{}:payment:{}", Received::Underpaid.key(), paid.id);
+    if let Some(credited) = tx.ledger().credited_by_key(&underpaid).await? {
+        return Ok(Some(Earlier::Credited(credited.into())));
+    }
+    let reversed = tx
+        .payment_notices()
+        .for_payment(paid.id)
+        .await?
+        .iter()
+        .any(|notice| {
+            matches!(
+                notice.kind,
+                NoticeKind::RefundReported | NoticeKind::Chargeback
+            )
+        });
+    Ok(reversed.then_some(Earlier::Reversed))
+}
+
+pub(crate) async fn gone_reason(tx: &mut Tx, paid: &Payment) -> ServiceResult<String> {
+    let mut reason = CLIENT_GONE_REASON.to_string();
+    if let Some(earlier) = earlier_money(tx, paid).await? {
+        reason = format!("{reason}. {}", earlier.gone_note());
+    }
+    if paid.pay_method.as_deref() == Some(RECURRING_METHOD) {
+        reason.push_str(". Автопродление панель отменит сама");
+    }
+    Ok(reason)
 }
 
 fn rejection_outcome(code: &str) -> InboxOutcome {
@@ -460,6 +561,9 @@ pub(crate) async fn credit_topup(
                 delta: amount,
             })
             .await?;
+        if left_behind(tx, paid, paid.amount, Left::TopUp).await? {
+            return Ok(true);
+        }
         let bonus = bonus::credit(tx, order, paid, amount).await?;
         if !tx.clients().get(paid.client_id).await?.is_blocked() {
             let mut params = serde_json::json!({
@@ -484,6 +588,82 @@ pub(crate) async fn credit_topup(
         }
     }
     Ok(!appended.duplicate)
+}
+
+async fn left_behind(
+    tx: &mut Tx,
+    paid: &Payment,
+    amount: Amount,
+    what: Left,
+) -> ServiceResult<bool> {
+    if !tx.clients().is_deleted(paid.client_id).await? {
+        return Ok(false);
+    }
+    tx.payment_notices()
+        .record(&NewPaymentNotice {
+            provider: paid.provider.as_str().to_string(),
+            event_key: paid
+                .shop()
+                .event_key(&format!("client_gone:{}:{}", what.key(), paid.id)),
+            kind: NoticeKind::ManualCredit,
+            payment_id: Some(paid.id),
+            client_id: Some(paid.client_id),
+            amount: Some(amount),
+            text: format!(
+                "Клиент уже удалён, а от него пришли деньги: {}. {}. Верните их {}",
+                amount_text(amount),
+                what.place(),
+                what.way_back()
+            ),
+        })
+        .await?;
+    tracing::warn!(payment = %paid.id, client = %paid.client_id, "оплата пришла после удаления клиента");
+    Ok(true)
+}
+
+async fn settle_topup(tx: &mut Tx, order: &Order, paid: &Payment) -> ServiceResult<Order> {
+    credit_topup(tx, order, paid).await?;
+    let (fulfilled, changed) = tx
+        .orders()
+        .transition(order.id, OrderStatus::Fulfilled)
+        .await?;
+    if changed {
+        tx.events()
+            .push(&DomainEvent::order_fulfilled(&fulfilled, None))
+            .await?;
+    }
+    Ok(fulfilled)
+}
+
+async fn keep_for_review(
+    tx: &mut Tx,
+    order: &Order,
+    paid: &Payment,
+    reason: &str,
+) -> ServiceResult<()> {
+    tracing::warn!(order = %order.id, payment = %paid.id, %reason, "оплаченный заказ ждёт ручной проверки");
+    tx.orders().mark_review(order.id, reason).await?;
+    tx.audit()
+        .record(&AuditEntry {
+            actor_kind: ActorKind::System,
+            actor_id: None,
+            action: "order.review".into(),
+            entity_kind: Some(audit_entity::ORDER.into()),
+            entity_id: Some(order.id.0),
+            details: serde_json::json!({
+                "payment_id": paid.id,
+                "amount": paid.amount,
+                "reason": reason,
+            }),
+            ip: None,
+        })
+        .await?;
+    Ok(())
+}
+
+async fn hold_gone(tx: &mut Tx, order: &Order, paid: &Payment) -> ServiceResult<()> {
+    let reason = gone_reason(tx, paid).await?;
+    keep_for_review(tx, order, paid, &reason).await
 }
 
 fn same_refund(stored: &str, event_key: &str) -> bool {
@@ -1261,7 +1441,11 @@ impl<'a> PaymentInbox<'a> {
                 },
             );
         };
-        let client = conn.clients().get(payment.client_id).await?;
+        let client = match conn.clients().get(payment.client_id).await {
+            Ok(client) => client,
+            Err(StoreError::NotFound(_)) => return Ok(PrecheckVerdict::Rejected),
+            Err(err) => return Err(err.into()),
+        };
         if account.is_some_and(|account| Uuid::parse_str(account).ok() != Some(client.public_id)) {
             return Ok(PrecheckVerdict::WrongAccount);
         }
@@ -1445,6 +1629,9 @@ impl<'a> PaymentInbox<'a> {
         payment: &Payment,
         order: &Order,
     ) -> ServiceResult<()> {
+        if tx.clients().is_deleted(client).await? {
+            return Ok(());
+        }
         tx.jobs()
             .enqueue(
                 &JobPayload::Notify {
@@ -1602,6 +1789,9 @@ impl<'a> PaymentInbox<'a> {
                         ip: None,
                     })
                     .await?;
+                if left_behind(tx, payment, amount, Left::Part(why)).await? {
+                    return Ok(());
+                }
                 let text = match why {
                     Received::Underpaid => (
                         format!(
@@ -1962,6 +2152,7 @@ impl<'a> PaymentInbox<'a> {
         };
         let StatusChange::Applied(paid) = change else {
             if let Some(method) = saved.filter(|m| !m.token.trim().is_empty())
+                && !tx.clients().is_deleted(payment.client_id).await?
                 && keeps_card(tx, &payment).await?
                 && !tx
                     .saved_methods()
@@ -1978,7 +2169,9 @@ impl<'a> PaymentInbox<'a> {
                 payment_id: payment.id,
             });
         };
+        let gone = tx.clients().is_deleted(paid.client_id).await?;
         if let Some(method) = saved
+            && !gone
             && keeps_card(tx, &paid).await?
         {
             self.save_method(tx, &paid, method).await?;
@@ -1987,45 +2180,41 @@ impl<'a> PaymentInbox<'a> {
         crate::renewals::activate(self.services, tx, &paid, &order, self.services.now()).await?;
         let resumes =
             order.status == OrderStatus::Review && !paid_elsewhere(tx, order.id, paid.id).await?;
-        let order =
-            if matches!(order.status, OrderStatus::Pending | OrderStatus::Canceled) || resumes {
-                let (order, _) = tx.orders().transition(order.id, OrderStatus::Paid).await?;
-                crate::guest_buy::paid(tx, &order, self.services.now()).await?;
-                if let Some(reason) = self.modules_reject(tx, &order, &paid).await? {
-                    self.hold_for_review(tx, &order, &paid, &reason).await?;
-                    order
-                } else if let Some(reason) = self.paid_hold(tx, &paid).await? {
-                    self.review_paid(tx, &order, &paid, &reason).await?;
-                    order
-                } else if order.kind == OrderKind::TopUp {
-                    credit_topup(tx, &order, &paid).await?;
-                    let (fulfilled, changed) = tx
-                        .orders()
-                        .transition(order.id, OrderStatus::Fulfilled)
-                        .await?;
-                    if changed {
-                        tx.events()
-                            .push(&DomainEvent::order_fulfilled(&fulfilled, None))
-                            .await?;
-                    }
-                    fulfilled
-                } else {
-                    tx.jobs()
-                        .enqueue(&JobPayload::FulfillOrder { order_id: order.id }, None)
-                        .await?;
-                    order
-                }
-            } else {
-                let original = tx
-                    .payments()
-                    .for_order(order.id)
-                    .await?
-                    .into_iter()
-                    .find(|p| p.id != paid.id && p.status.is_paid_like())
-                    .map(|p| p.id);
-                self.repeat_payment(tx, &order, &paid, original).await?;
+        let order = if matches!(order.status, OrderStatus::Pending | OrderStatus::Canceled)
+            || resumes
+        {
+            let (order, _) = tx.orders().transition(order.id, OrderStatus::Paid).await?;
+            crate::guest_buy::paid(tx, &order, self.services.now()).await?;
+            if gone && (order.kind != OrderKind::TopUp || earlier_money(tx, &paid).await?.is_some())
+            {
+                hold_gone(tx, &order, &paid).await?;
                 order
-            };
+            } else if !gone && let Some(reason) = self.modules_reject(tx, &order, &paid).await? {
+                self.hold_for_review(tx, &order, &paid, &reason).await?;
+                order
+            } else if let Some(earlier) = earlier_money(tx, &paid).await? {
+                self.review_paid(tx, &order, &paid, &earlier.hold_reason())
+                    .await?;
+                order
+            } else if order.kind == OrderKind::TopUp {
+                settle_topup(tx, &order, &paid).await?
+            } else {
+                tx.jobs()
+                    .enqueue(&JobPayload::FulfillOrder { order_id: order.id }, None)
+                    .await?;
+                order
+            }
+        } else {
+            let original = tx
+                .payments()
+                .for_order(order.id)
+                .await?
+                .into_iter()
+                .find(|p| p.id != paid.id && p.status.is_paid_like())
+                .map(|p| p.id);
+            self.repeat_payment(tx, &order, &paid, original).await?;
+            order
+        };
         tx.events()
             .push(&DomainEvent::payment_paid(&order, &paid))
             .await?;
@@ -2054,33 +2243,6 @@ impl<'a> PaymentInbox<'a> {
         }
     }
 
-    async fn paid_hold(&self, tx: &mut Tx, paid: &Payment) -> ServiceResult<Option<String>> {
-        let underpaid = format!("{}:payment:{}", Received::Underpaid.key(), paid.id);
-        if let Some(credited) = tx.ledger().credited_by_key(&underpaid).await? {
-            return Ok(Some(format!(
-                "оплата пришла полностью после недоплаты, а полученные раньше {} уже зачислены клиенту на баланс. \
-                 Спишите их с баланса и выдайте заказ или верните оплату",
-                amount_text(credited.into())
-            )));
-        }
-        let reversed = tx
-            .payment_notices()
-            .for_payment(paid.id)
-            .await?
-            .iter()
-            .any(|notice| {
-                matches!(
-                    notice.kind,
-                    NoticeKind::RefundReported | NoticeKind::Chargeback
-                )
-            });
-        Ok(reversed.then(|| {
-            "платёжная система раньше сообщала о возврате по этому платежу. \
-             Сверьте платёж в её кабинете, прежде чем выдавать заказ"
-                .to_string()
-        }))
-    }
-
     async fn review_paid(
         &self,
         tx: &mut Tx,
@@ -2088,23 +2250,7 @@ impl<'a> PaymentInbox<'a> {
         paid: &Payment,
         reason: &str,
     ) -> ServiceResult<()> {
-        tracing::warn!(order = %order.id, payment = %paid.id, %reason, "оплаченный заказ ждёт ручной проверки");
-        tx.orders().mark_review(order.id, reason).await?;
-        tx.audit()
-            .record(&AuditEntry {
-                actor_kind: ActorKind::System,
-                actor_id: None,
-                action: "order.review".into(),
-                entity_kind: Some(audit_entity::ORDER.into()),
-                entity_id: Some(order.id.0),
-                details: serde_json::json!({
-                    "payment_id": paid.id,
-                    "amount": paid.amount,
-                    "reason": reason,
-                }),
-                ip: None,
-            })
-            .await?;
+        keep_for_review(tx, order, paid, reason).await?;
         self.notify(
             tx,
             paid.client_id,
@@ -2133,24 +2279,7 @@ impl<'a> PaymentInbox<'a> {
         reason: &str,
     ) -> ServiceResult<()> {
         let reason = format!("оплата получена, но модуль не подтвердил заказ: {reason}");
-        tracing::warn!(order = %order.id, payment = %paid.id, %reason, "оплаченный заказ ждёт ручной проверки");
-        tx.orders().mark_review(order.id, &reason).await?;
-        tx.audit()
-            .record(&AuditEntry {
-                actor_kind: ActorKind::System,
-                actor_id: None,
-                action: "order.review".into(),
-                entity_kind: Some(audit_entity::ORDER.into()),
-                entity_id: Some(order.id.0),
-                details: serde_json::json!({
-                    "payment_id": paid.id,
-                    "amount": paid.amount,
-                    "reason": reason,
-                }),
-                ip: None,
-            })
-            .await?;
-        Ok(())
+        keep_for_review(tx, order, paid, &reason).await
     }
 
     async fn repeat_payment(
@@ -2250,6 +2379,13 @@ impl<'a> PaymentInbox<'a> {
                 ip: None,
             })
             .await?;
+        let left = match action {
+            RepeatAction::Balance => Left::Repeat,
+            RepeatAction::Review => Left::RepeatHeld,
+        };
+        if left_behind(tx, paid, paid.amount, left).await? {
+            return Ok(());
+        }
         tx.jobs()
             .enqueue(
                 &JobPayload::Notify {
@@ -3256,6 +3392,14 @@ impl<'a> PaymentInbox<'a> {
                         "Пополнение возвращается только через платёжную систему",
                     ));
                 }
+                if payment.provider.as_str() != providers::BALANCE
+                    && tx.clients().is_deleted(payment.client_id).await?
+                {
+                    return Err(ServiceError::rejected(
+                        "refund.client_deleted",
+                        CLIENT_GONE_BALANCE,
+                    ));
+                }
                 if tx.guest_purchases().is_open(payment.client_id).await? {
                     return Err(ServiceError::rejected(
                         "refund.guest_balance",
@@ -3460,6 +3604,10 @@ impl<'a> PaymentInbox<'a> {
             .is_none_or(|m| m.currency != currency)
         {
             RefundWay::closed("На баланс возвращаются только суммы в валюте магазина")
+        } else if payment.provider.as_str() != providers::BALANCE
+            && conn.clients().is_deleted(payment.client_id).await?
+        {
+            RefundWay::closed(CLIENT_GONE_BALANCE)
         } else if conn.guest_purchases().is_open(payment.client_id).await? {
             RefundWay::closed(
                 "Клиент купил без регистрации и ещё не входил в кабинет: балансом не воспользоваться",

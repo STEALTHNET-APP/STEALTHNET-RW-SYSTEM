@@ -13,7 +13,7 @@ use sn_domain::ids::ClientId;
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::money::{Currency, Money};
-use sn_store::Db;
+use sn_store::{BonusMark, Db};
 
 pub const TEMPLATE: &str = "channel_bonus";
 pub const AUDIT: &str = "client.channel_bonus";
@@ -51,13 +51,18 @@ pub fn telegram_of(identities: &[Identity]) -> Option<i64> {
 }
 
 async fn received(db: &mut impl Db, client_id: ClientId, telegram_id: i64) -> ServiceResult<bool> {
-    Ok(sqlx::query_scalar(
+    let given: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM channel_bonuses WHERE client_id = $1 OR telegram_id = $2)",
     )
     .bind(client_id.0)
     .bind(telegram_id)
     .fetch_one(db.conn())
-    .await?)
+    .await?;
+    Ok(given
+        || db
+            .account_marks()
+            .bonus_taken(BonusMark::Channel, telegram_id)
+            .await?)
 }
 
 pub struct ChannelBonusOps<'a> {
@@ -103,16 +108,14 @@ impl<'a> ChannelBonusOps<'a> {
             return Ok(None);
         };
         let mut conn = self.services.store().conn().await?;
-        let closed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM channel_bonuses WHERE client_id = $1 OR telegram_id = $2) \
-             OR EXISTS (SELECT 1 FROM channel_bonus_hidden WHERE client_id = $1 AND hidden_until > $3)",
+        let hidden: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM channel_bonus_hidden WHERE client_id = $1 AND hidden_until > $2)",
         )
         .bind(client.id.0)
-        .bind(telegram_id)
         .bind(self.services.now())
         .fetch_one(conn.conn())
         .await?;
-        if closed {
+        if hidden || received(&mut conn, client.id, telegram_id).await? {
             return Ok(None);
         }
         let member = conn
@@ -268,6 +271,13 @@ impl<'a> ChannelBonusOps<'a> {
         let client = tx.clients().lock(client_id).await?;
         if client.status == ClientStatus::Blocked {
             return Ok(Claim::Unavailable);
+        }
+        if tx
+            .account_marks()
+            .bonus_taken(BonusMark::Channel, telegram_id)
+            .await?
+        {
+            return Ok(Claim::Received);
         }
         let taken: Option<i64> = sqlx::query_scalar(
             "INSERT INTO channel_bonuses (client_id, telegram_id, chat_id, amount_minor, currency, created_at) \

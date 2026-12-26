@@ -17,8 +17,9 @@ use sn_domain::access::ClientPrincipal;
 use sn_domain::client::Locale;
 use sn_domain::lang;
 use sn_services::app_api::{
-    AccountLogin, AppError, AppSession, CodeSent, DeviceId, GuestRequest, KeyRequest, LoginRequest,
-    PaymentRequest, Refusal, Registered, Registration, SignIn, moment,
+    AccountLogin, AppError, AppSession, CodeSent, Deletion, DeletionRequest, DeviceId,
+    GuestRequest, KeyRequest, LoginRequest, PaymentRequest, Refusal, Registered, Registration,
+    SignIn, moment,
 };
 use sn_services::auth::ClientLogin;
 use sn_store::AppDeviceInfo;
@@ -58,6 +59,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .route("/account/2fa", post(second_step))
         .route("/account/password/reset", post(reset_password))
         .route("/account/password/confirm", post(confirm_password))
+        .route("/account/delete", get(deletion_terms).post(delete_account))
         .route("/account/devices", get(devices).post(add_device))
         .route("/account/devices/{hwid}", delete(remove_device))
         .route("/token/refresh", post(refresh))
@@ -837,6 +839,50 @@ async fn confirm_password(
         .confirm_password(&body.login(), &meta)
         .await?;
     Ok(signed_in(&entered))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DeleteBody {
+    confirm: Option<bool>,
+    #[serde(deserialize_with = "text")]
+    password: Option<String>,
+    #[serde(deserialize_with = "text")]
+    code: Option<String>,
+}
+
+async fn deletion_terms(State(state): State<AppState>, client: Holder) -> Answer {
+    let terms = state.services.app_api().deletion_terms(&client.0).await?;
+    Ok(answer(StatusCode::OK, fields(&terms)))
+}
+
+async fn delete_account(
+    State(state): State<AppState>,
+    client: Holder,
+    Meta(meta): Meta,
+    AppBody(body): AppBody<DeleteBody>,
+) -> Answer {
+    let request = DeletionRequest {
+        confirm: body.confirm == Some(true),
+        password: body.password,
+        code: given(body.code),
+    };
+    let done = state
+        .services
+        .app_api()
+        .delete_account(&client.0, &request, &meta)
+        .await?;
+    Ok(match done {
+        Deletion::Deleted => answer(StatusCode::OK, fields(json!({ "status": "deleted" }))),
+        Deletion::CodeSent(sent) => code_sent(
+            &sent,
+            "code_sent",
+            lang::pick(
+                "Мы отправили письмо с кодом. Введите его, чтобы удалить аккаунт.",
+                "We emailed you a code. Enter it to delete your account.",
+            ),
+        ),
+    })
 }
 
 async fn devices(

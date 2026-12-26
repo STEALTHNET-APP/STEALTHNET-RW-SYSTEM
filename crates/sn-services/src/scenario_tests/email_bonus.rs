@@ -262,6 +262,69 @@ async fn тот_же_ящик_у_другого_клиента_бонуса_не
 }
 
 #[tokio::test]
+async fn после_удаления_аккаунта_бонус_за_ту_же_почту_не_повторяется() {
+    let Some((env, admin, letters)) = mail_env().await else {
+        return;
+    };
+    let services = &env.services;
+    remind(services, admin, Some(BONUS)).await;
+    let first = telegram_client(services, 5_090_000_021).await;
+    let got = link(
+        services,
+        &principal(first),
+        "ivan.petrov@gmail.com",
+        "203.0.113.73",
+        &letters,
+    )
+    .await
+    .unwrap();
+    assert_eq!(got, Some(cash(services, BONUS)));
+    services.clients().delete_own(first).await.unwrap();
+    let second = telegram_client(services, 5_090_000_021).await;
+    assert_ne!(second, first);
+    let again = link(
+        services,
+        &principal(second),
+        "ivanpetrov@gmail.com",
+        "203.0.113.74",
+        &letters,
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, None);
+    assert_eq!(balance(services, second).await, cash(services, 0));
+    let owners: Vec<Option<i64>> = {
+        let mut conn = services.store().conn().await.unwrap();
+        sqlx::query_scalar("SELECT client_id FROM email_bonuses")
+            .fetch_all(conn.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(owners, vec![None], "только отметка, без клиента");
+
+    services
+        .clients()
+        .delete(second, Actor::Admin(admin))
+        .await
+        .unwrap();
+    let third = telegram_client(services, 5_090_000_021).await;
+    let granted = link(
+        services,
+        &principal(third),
+        "ivan.petrov@gmail.com",
+        "203.0.113.75",
+        &letters,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        granted,
+        Some(cash(services, BONUS)),
+        "после удаления в админке бонус снова доступен"
+    );
+}
+
+#[tokio::test]
 async fn после_отвязки_и_новой_привязки_второго_бонуса_нет() {
     let Some((env, admin, letters)) = mail_env().await else {
         return;

@@ -1,3 +1,4 @@
+mod account_marks;
 mod admins;
 mod api_keys;
 mod app_devices;
@@ -55,6 +56,7 @@ mod tickets;
 mod trials;
 mod webhooks;
 
+pub use account_marks::*;
 pub use admins::*;
 pub use api_keys::*;
 pub use app_devices::*;

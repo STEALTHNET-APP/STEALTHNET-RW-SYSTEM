@@ -5,8 +5,8 @@ use sn_domain::alerts::{AlertKind, AlertsConfig};
 use sn_domain::format;
 use sn_domain::money::Currency;
 use sn_domain::payment::{
-    ADMIN_CANCELED_REASON, AUTORENEW_METHOD, CLIENT_CANCELED_REASON, RENEWAL_METHOD,
-    REPLACED_DISCOUNT_REASON, REPLACED_REASON,
+    ADMIN_CANCELED_REASON, AUTORENEW_METHOD, CLIENT_CANCELED_REASON, CLIENT_DELETED_REASON,
+    RENEWAL_METHOD, REPLACED_DISCOUNT_REASON, REPLACED_REASON,
 };
 use sn_domain::till::Shop;
 use sn_modules::context::CoreApi;
@@ -475,11 +475,12 @@ struct OpenRow {
     alerted_at: DateTime<Utc>,
 }
 
-const DROPPED: [&str; 4] = [
+const DROPPED: [&str; 5] = [
     REPLACED_REASON,
     REPLACED_DISCOUNT_REASON,
     ADMIN_CANCELED_REASON,
     CLIENT_CANCELED_REASON,
+    CLIENT_DELETED_REASON,
 ];
 
 fn dropped(reason: Option<&str>) -> bool {

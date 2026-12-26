@@ -561,9 +561,11 @@ pub(crate) async fn close(
         .cancel_source
         .clone()
         .or_else(|| source.map(|s| s.as_str().to_string()));
+    let gone = tx.clients().is_deleted(ClientId(link.client_id)).await?;
     sqlx::query(
         "UPDATE provider_subscriptions SET status = $2, cancel_source = $3, ended_at = $4, \
-         paid_until = COALESCE($5, paid_until), check_at = NULL, cancel_error = NULL, updated_at = now() \
+         paid_until = COALESCE($5, paid_until), check_at = NULL, cancel_error = NULL, \
+         email = CASE WHEN $6 THEN '' ELSE email END, updated_at = now() \
          WHERE id = $1",
     )
     .bind(link.id)
@@ -571,6 +573,7 @@ pub(crate) async fn close(
     .bind(source.as_deref())
     .bind(now)
     .bind(until)
+    .bind(gone)
     .execute(tx.conn())
     .await?;
     if link.status() == LinkStatus::Pending {
@@ -602,7 +605,7 @@ pub(crate) async fn close(
     ) && subscription_of(tx, link)
         .await
         .is_some_and(|s| s.ended_at.is_some());
-    if deleted {
+    if deleted || gone {
         return Ok(true);
     }
     if status == LinkStatus::Failed || past_due {
@@ -694,6 +697,26 @@ pub(crate) async fn release(
     };
     request_cancel(tx, &link, source, actor, now).await?;
     Ok(link.status().live().then_some(link.id))
+}
+
+pub(crate) async fn release_client(
+    tx: &mut Tx,
+    client: ClientId,
+    source: CancelSource,
+    actor: Actor,
+    now: DateTime<Utc>,
+) -> ServiceResult<Vec<i64>> {
+    let links: Vec<Link> = sqlx::query_as(&format!(
+        "SELECT {LINK_COLUMNS} FROM provider_subscriptions \
+         WHERE client_id = $1 AND status = 'active' ORDER BY id FOR UPDATE"
+    ))
+    .bind(client.0)
+    .fetch_all(tx.conn())
+    .await?;
+    for link in &links {
+        request_cancel(tx, link, source, actor, now).await?;
+    }
+    Ok(links.into_iter().map(|link| link.id).collect())
 }
 
 pub(crate) async fn note_invoice(
@@ -798,22 +821,24 @@ pub(crate) async fn activate(
     };
     let paid_at = paid.paid_at.unwrap_or(now);
     let target = link.subscription_id.or(order.subscription_id.map(|s| s.0));
+    let gone = tx.clients().is_deleted(ClientId(link.client_id)).await?;
     let taken = match target {
-        Some(id) => live_link(tx, SubscriptionId(id)).await?.is_some(),
-        None => false,
+        Some(id) if !gone => live_link(tx, SubscriptionId(id)).await?.is_some(),
+        _ => false,
     };
+    let unwanted = gone || taken;
     let next = link.cycle(services).after(paid_at.min(now));
     sqlx::query(
         "UPDATE provider_subscriptions SET status = $2, subscription_id = $3, next_charge_at = $4, \
          check_at = $5, cancel_source = $6, cancel_requested_at = $7, updated_at = now() WHERE id = $1",
     )
     .bind(link.id)
-    .bind(if taken { "cancelling" } else { "active" })
-    .bind(if taken { None } else { target })
+    .bind(if unwanted { "cancelling" } else { "active" })
+    .bind(if unwanted { None } else { target })
     .bind(next)
-    .bind(if taken { now } else { next_check(next, now) })
-    .bind(taken.then_some(CancelSource::Gone.as_str()))
-    .bind(taken.then_some(now))
+    .bind(if unwanted { now } else { next_check(next, now) })
+    .bind(unwanted.then_some(CancelSource::Gone.as_str()))
+    .bind(unwanted.then_some(now))
     .execute(tx.conn())
     .await?;
     let charge = paid
@@ -842,23 +867,30 @@ pub(crate) async fn activate(
     )
     .await?;
     let fresh = Link {
-        subscription_id: if taken { None } else { target },
+        subscription_id: if unwanted { None } else { target },
         ..link
     };
+    let mut details = serde_json::json!({
+        "amount": fresh.amount(),
+        "every": fresh.every_text,
+        "periodicity": fresh.periodicity,
+        "payment_id": paid.id,
+        "duplicate": taken,
+    });
+    if gone {
+        details["client_deleted"] = serde_json::Value::Bool(true);
+    }
     audit(
         tx,
         Actor::System,
         "subscription.renewal_started",
         &fresh,
-        serde_json::json!({
-            "amount": fresh.amount(),
-            "every": fresh.every_text,
-            "periodicity": fresh.periodicity,
-            "payment_id": paid.id,
-            "duplicate": taken,
-        }),
+        details,
     )
     .await?;
+    if gone {
+        return Ok(());
+    }
     if taken {
         notice(
             tx,
@@ -1823,6 +1855,7 @@ impl<'a> Renewals<'a> {
             return Ok(found);
         };
         let mut cancel = false;
+        let gone = tx.clients().is_deleted(ClientId(link.client_id)).await?;
         match state.status {
             RenewalStatus::Cancelled | RenewalStatus::Failed if current.status().live() => {
                 let status = if state.status == RenewalStatus::Failed {
@@ -1843,6 +1876,19 @@ impl<'a> Renewals<'a> {
                     },
                 )
                 .await?;
+            }
+            _ if gone && current.status() == LinkStatus::Active => {
+                if let Some(email) = state.buyer_email.as_deref() {
+                    sqlx::query(
+                        "UPDATE provider_subscriptions SET email = $2 WHERE id = $1 AND email = ''",
+                    )
+                    .bind(current.id)
+                    .bind(email)
+                    .execute(tx.conn())
+                    .await?;
+                }
+                cancel = request_cancel(&mut tx, &current, CancelSource::Gone, Actor::System, now)
+                    .await?;
             }
             RenewalStatus::PastDue if current.status() == LinkStatus::Active && found == 0 => {
                 mark_past_due(self.services, &mut tx, &current, now).await?;

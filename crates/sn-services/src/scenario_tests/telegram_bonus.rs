@@ -166,6 +166,43 @@ async fn бонус_приходит_один_раз_на_клиента_и_на
 }
 
 #[tokio::test]
+async fn после_удаления_аккаунта_бонус_за_тот_же_telegram_не_повторяется() {
+    let Some(env) = env().await else { return };
+    let services = &env.services;
+    let admin = owner(services).await;
+    reward(services, admin, Some(BONUS)).await;
+    let first = by_email(services, "alexey@mail.example").await;
+    assert_eq!(
+        link(services, first, TG).await.bonus,
+        Some(cash(services, BONUS))
+    );
+    services.clients().delete_own(first).await.unwrap();
+    assert!(granted(services).await.is_empty());
+    let second = by_email(services, "alexey@mail.example").await;
+    assert_ne!(second, first);
+    assert_eq!(link(services, second, TG).await.bonus, None);
+    assert_eq!(balance(services, second).await, cash(services, 0));
+    let third = by_email(services, "irina@mail.example").await;
+    assert_eq!(
+        link(services, third, TG + 1).await.bonus,
+        Some(cash(services, BONUS)),
+        "чужому Telegram отметка не мешает"
+    );
+    services
+        .clients()
+        .delete(second, Actor::Admin(admin))
+        .await
+        .unwrap();
+    let fourth = by_email(services, "oleg@mail.example").await;
+    assert_eq!(
+        link(services, fourth, TG).await.bonus,
+        Some(cash(services, BONUS)),
+        "администратор снял отметку"
+    );
+    env.db.cleanup().await;
+}
+
+#[tokio::test]
 async fn пустой_аккаунт_бота_присоединяется_и_бонус_приходит() {
     let Some(env) = env().await else { return };
     let services = &env.services;

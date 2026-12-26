@@ -320,6 +320,10 @@ pub trait Db: Send {
         TrialsRepo::new(self.conn())
     }
 
+    fn account_marks(&mut self) -> AccountMarksRepo<'_> {
+        AccountMarksRepo::new(self.conn())
+    }
+
     fn app_devices(&mut self) -> AppDevicesRepo<'_> {
         AppDevicesRepo::new(self.conn())
     }
