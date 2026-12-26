@@ -627,6 +627,7 @@ fn раздел_рассылки_соответствует_кнопке_гла�
             ("promo", Some("menu.btn.promo")),
             ("referral", Some("menu.btn.referral")),
             ("options", Some("menu.btn.options")),
+            ("gifts", Some("menu.btn.gifts")),
             ("contests", Some("menu.btn.contests")),
             ("documents", Some("menu.btn.documents")),
         ]
@@ -2115,6 +2116,7 @@ fn тема_письма_нужна_для_почты() {
     assert!(Channel::Email.has(Lane::Email) && !Channel::Email.has(Lane::Bot));
     assert_eq!(BotSection::Balance.web_path(), "/cabinet/topup");
     assert_eq!(BotSection::Buy.web_path(), "/cabinet/pay");
+    assert_eq!(BotSection::Gifts.web_path(), "/cabinet/gifts");
     assert_eq!(
         serde_json::from_value::<Draft>(serde_json::json!({ "audience": { "kind": "all" } }))
             .unwrap()

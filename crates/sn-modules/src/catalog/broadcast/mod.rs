@@ -60,7 +60,7 @@ mod tests;
 pub use routes::TEST_LETTERS;
 
 use crate::catalog::leaving::surveys;
-use crate::catalog::{contests, leaving, options, promo, referral};
+use crate::catalog::{contests, gifts, leaving, options, promo, referral};
 use crate::context::ModuleContext;
 use crate::error::ModuleError;
 use crate::module::{Module, ScheduledTask};
@@ -336,6 +336,7 @@ pub enum BotSection {
     Promo,
     Referral,
     Options,
+    Gifts,
     Contests,
     Documents,
     #[serde(untagged)]
@@ -351,7 +352,7 @@ impl BotSection {
         matches!(self, Self::External(_) | Self::Screen(_))
     }
 
-    pub const ALL: [BotSection; 11] = [
+    pub const ALL: [BotSection; 12] = [
         BotSection::Menu,
         BotSection::Subscriptions,
         BotSection::Buy,
@@ -361,6 +362,7 @@ impl BotSection {
         BotSection::Promo,
         BotSection::Referral,
         BotSection::Options,
+        BotSection::Gifts,
         BotSection::Contests,
         BotSection::Documents,
     ];
@@ -376,6 +378,7 @@ impl BotSection {
             BotSection::Promo => "promo",
             BotSection::Referral => "referral",
             BotSection::Options => "options",
+            BotSection::Gifts => "gifts",
             BotSection::Contests => "contests",
             BotSection::Documents => "documents",
             BotSection::External(section) => &section.0,
@@ -395,6 +398,7 @@ impl BotSection {
             BotSection::Promo => "Промокод",
             BotSection::Referral => "Пригласить друга",
             BotSection::Options => "Доп. опции",
+            BotSection::Gifts => "Подарить подписку",
             BotSection::Contests => "Конкурсы",
             BotSection::Documents => "Документы",
             BotSection::External(_) => "Модуль",
@@ -408,6 +412,7 @@ impl BotSection {
             BotSection::Promo => Some(ModuleId::Promo),
             BotSection::Referral => Some(ModuleId::Referral),
             BotSection::Options => Some(ModuleId::Options),
+            BotSection::Gifts => Some(ModuleId::Gifts),
             BotSection::Contests => Some(ModuleId::Contests),
             BotSection::Survey(_) => Some(ModuleId::Leaving),
             _ => None,
@@ -425,6 +430,7 @@ impl BotSection {
             BotSection::Promo => format!("x:{}", promo::BOT_ENTRY),
             BotSection::Referral => format!("x:{}", referral::BOT_ENTRY),
             BotSection::Options => format!("x:{}", options::BOT_ENTRY),
+            BotSection::Gifts => format!("x:{}", gifts::BOT_ENTRY),
             BotSection::Contests => format!("x:{}", contests::BOT_ENTRY),
             BotSection::Documents => "docs".into(),
             BotSection::External(section) => section.0.clone(),
@@ -458,6 +464,7 @@ impl BotSection {
             BotSection::Promo => Some("menu.btn.promo"),
             BotSection::Referral => Some("menu.btn.referral"),
             BotSection::Options => Some("menu.btn.options"),
+            BotSection::Gifts => Some("menu.btn.gifts"),
             BotSection::Contests => Some("menu.btn.contests"),
             BotSection::Documents => Some("menu.btn.documents"),
         }
@@ -467,6 +474,7 @@ impl BotSection {
         match self {
             BotSection::Buy | BotSection::Promo => "/cabinet/pay",
             BotSection::Balance => "/cabinet/topup",
+            BotSection::Gifts => "/cabinet/gifts",
             BotSection::Documents => "/",
             _ => "/cabinet",
         }

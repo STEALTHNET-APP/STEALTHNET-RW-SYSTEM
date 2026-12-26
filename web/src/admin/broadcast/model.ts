@@ -51,6 +51,7 @@ export type Section =
   | 'promo'
   | 'referral'
   | 'options'
+  | 'gifts'
   | 'contests'
   | 'documents'
   | `xm:${string}`

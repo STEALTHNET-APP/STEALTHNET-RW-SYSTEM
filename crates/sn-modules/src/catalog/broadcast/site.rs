@@ -668,6 +668,7 @@ fn cabinet_path(section: &BotSection) -> Option<String> {
         BotSection::Support => "/cabinet/help",
         BotSection::Referral => "/cabinet/friends",
         BotSection::Options => "/cabinet/addons",
+        BotSection::Gifts => "/cabinet/gifts",
         BotSection::Contests | BotSection::External(_) | BotSection::Screen(_) => return None,
     };
     Some(path.to_string())

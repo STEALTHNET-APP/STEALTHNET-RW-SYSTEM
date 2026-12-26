@@ -348,7 +348,12 @@ async fn каждый_раздел_рассылки_в_обоих_режимах
     };
     switch(
         &services,
-        &[ModuleId::Promo, ModuleId::Referral, ModuleId::Options],
+        &[
+            ModuleId::Promo,
+            ModuleId::Referral,
+            ModuleId::Options,
+            ModuleId::Gifts,
+        ],
         true,
     )
     .await;
@@ -372,6 +377,7 @@ async fn каждый_раздел_рассылки_в_обоих_режимах
             cb("n:x:promo"),
             cb("n:x:referral"),
             cb("n:x:options"),
+            cb("n:x:gifts"),
             cb("n:x:contests"),
             cb("n:docs"),
         ]
@@ -390,6 +396,7 @@ async fn каждый_раздел_рассылки_в_обоих_режимах
             app("/promo"),
             app("/friends"),
             app("/addons"),
+            app("/gifts"),
             cb("n:x:contests"),
             cb("n:docs"),
         ]
