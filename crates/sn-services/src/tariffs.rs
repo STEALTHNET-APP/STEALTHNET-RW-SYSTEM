@@ -4,7 +4,9 @@ use crate::services::Services;
 use serde::{Deserialize, Serialize};
 use sn_domain::DomainError;
 use sn_domain::format::{self, plural_ru};
-use sn_domain::ids::{AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, TariffId};
+use sn_domain::ids::{
+    AdminId, CategoryId, PeriodId, RemnaUserId, SquadId, SubscriptionId, TariffId,
+};
 use sn_domain::money::{Currency, Stars};
 use sn_domain::renewal::{RenewalRules, RenewalTraffic, TrafficAfterEnd};
 use sn_domain::tariff::{
@@ -13,9 +15,11 @@ use sn_domain::tariff::{
     clean_description, same_term_reason,
 };
 use sn_domain::tariff_texts::TariffTexts;
-use sn_domain::traffic::TrafficPolicy;
-use sn_remnawave::{BulkSquadsRequest, BulkUpdateRequest, BulkUserFields};
-use sn_store::{Db, NewCategory, NewPeriod, NewTariff, StoreError, TariffUsage};
+use sn_domain::traffic::{TrafficPolicy, with_extra};
+use sn_remnawave::{BulkSquadsRequest, BulkUpdateRequest, BulkUserFields, RemnawaveApi};
+use sn_store::{
+    Db, LockSpace, NewCategory, NewPeriod, NewTariff, StoreError, TariffUsage, TariffUser,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MENU_PREFIX: &str = "bot.category_menu.";
@@ -441,6 +445,43 @@ pub struct SquadBrief {
 }
 
 const APPLY_BATCH: usize = 500;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Limits {
+    devices: Option<u32>,
+    traffic: Option<u64>,
+}
+
+struct LimitsEdit<'t> {
+    before: &'t Tariff,
+    after: &'t Tariff,
+    traffic: bool,
+    devices: bool,
+    external: Option<Option<SquadId>>,
+}
+
+impl LimitsEdit<'_> {
+    fn changes_traffic(&self, user: &TariffUser) -> bool {
+        self.traffic
+            && self.before.traffic_for(user.period_id) != self.after.traffic_for(user.period_id)
+    }
+
+    fn limits(&self, user: &TariffUser) -> Limits {
+        let devices = self.devices.then(|| {
+            user.device_limit.unwrap_or_else(|| {
+                self.after
+                    .devices
+                    .included
+                    .saturating_add(user.extra_devices)
+            })
+        });
+        let traffic = (self.changes_traffic(user) && !user.own_traffic).then(|| {
+            let base = self.after.traffic_for(user.period_id).remna_limit_bytes();
+            with_extra(base, user.extra_traffic)
+        });
+        Limits { devices, traffic }
+    }
+}
 
 const fn enabled() -> bool {
     true
@@ -920,7 +961,9 @@ impl<'a> TariffAdmin<'a> {
         }
         let users = {
             let mut conn = self.services.store().conn().await?;
-            conn.subscriptions().linked_for_tariff(after.id).await?
+            conn.subscriptions()
+                .linked_for_tariff(after.id, None)
+                .await?
         };
         report.users = users.len();
         if users.is_empty() {
@@ -965,47 +1008,97 @@ impl<'a> TariffAdmin<'a> {
             }
         }
         if traffic || devices || external {
-            let mut groups: BTreeMap<(u32, Option<u64>), Vec<RemnaUserId>> = BTreeMap::new();
-            for user in &users {
-                let total = user
-                    .device_limit
-                    .unwrap_or_else(|| after.devices.included.saturating_add(user.extra_devices));
-                let now = after.traffic_for(user.period_id);
-                let changed = traffic && before.traffic_for(user.period_id) != now;
-                let kept = changed && user.own_traffic;
-                let limit = (changed && !kept).then(|| now.remna_limit_bytes());
+            let edit = LimitsEdit {
+                before,
+                after,
+                traffic,
+                devices,
+                external: external.then_some(new_external),
+            };
+            let mut groups: BTreeMap<Limits, Vec<TariffUser>> = BTreeMap::new();
+            for user in users {
+                let kept = user.own_traffic && edit.changes_traffic(&user);
                 report.own_traffic += usize::from(kept);
-                if limit.is_none() && !devices && !external {
+                let limits = edit.limits(&user);
+                if limits == Limits::default() && !external {
                     report.users -= usize::from(kept && !squads);
                     continue;
                 }
-                groups.entry((total, limit)).or_default().push(user.user_id);
+                groups.entry(limits).or_default().push(user);
             }
-            for ((total, limit), ids) in groups {
-                for chunk in ids.chunks(APPLY_BATCH) {
-                    let fields = BulkUserFields {
-                        status: None,
-                        traffic_limit_bytes: limit
-                            .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
-                        traffic_limit_strategy: limit.map(|_| after.traffic.reset.strategy()),
-                        expire_at: None,
-                        hwid_device_limit: devices.then(|| (total > 0).then_some(i64::from(total))),
-                        tag: None,
-                        external_squad_uuid: external.then(|| new_external.map(|s| s.0)),
-                    };
-                    let request = BulkUpdateRequest {
-                        user_ids: chunk.to_vec(),
-                        fields,
-                    };
-                    if let Err(err) = remna.bulk_update_users(&request).await {
+            for group in groups.into_values() {
+                for chunk in group.chunks(APPLY_BATCH) {
+                    if let Err(err) = self.send_limits(&*remna, &edit, chunk, &mut failed).await {
                         tracing::warn!(tariff = %after.id, error = %err, "лимиты подписчиков не обновились");
-                        failed.extend(chunk.iter().copied());
+                        failed.extend(chunk.iter().map(|user| user.user_id));
                     }
                 }
             }
         }
         report.failed = failed.len();
         Ok(report)
+    }
+
+    async fn send_limits(
+        &self,
+        remna: &dyn RemnawaveApi,
+        edit: &LimitsEdit<'_>,
+        users: &[TariffUser],
+        failed: &mut HashSet<RemnaUserId>,
+    ) -> ServiceResult<()> {
+        let ids: Vec<SubscriptionId> = users.iter().map(|user| user.id).collect();
+        let mut tx = self.services.store().begin().await?;
+        tx.lock_all(LockSpace::Subscription, ids.iter().map(|id| id.0))
+            .await?;
+        let current = tx
+            .subscriptions()
+            .linked_for_tariff(edit.after.id, Some(&ids))
+            .await?;
+        let mut groups: BTreeMap<Limits, Vec<TariffUser>> = BTreeMap::new();
+        for user in current {
+            groups.entry(edit.limits(&user)).or_default().push(user);
+        }
+        for (limits, users) in groups {
+            if limits == Limits::default() && edit.external.is_none() {
+                continue;
+            }
+            let ids: Vec<SubscriptionId> = users.iter().map(|user| user.id).collect();
+            if limits.traffic.is_some() && edit.before.traffic.reset != edit.after.traffic.reset {
+                tx.subscriptions()
+                    .remeasure_extra_traffic(&ids, self.services.now())
+                    .await?;
+            }
+            let request = BulkUpdateRequest {
+                user_ids: users.iter().map(|user| user.user_id).collect(),
+                fields: BulkUserFields {
+                    status: None,
+                    traffic_limit_bytes: limits
+                        .traffic
+                        .map(|bytes| i64::try_from(bytes).unwrap_or(i64::MAX)),
+                    traffic_limit_strategy: limits
+                        .traffic
+                        .map(|_| edit.after.traffic.reset.strategy()),
+                    expire_at: None,
+                    hwid_device_limit: limits
+                        .devices
+                        .map(|total| (total > 0).then_some(i64::from(total))),
+                    tag: None,
+                    external_squad_uuid: edit.external.map(|squad| squad.map(|s| s.0)),
+                },
+            };
+            match (remna.bulk_update_users(&request).await, limits.traffic) {
+                (Ok(()), Some(limit)) => {
+                    tx.subscriptions().tariff_traffic_sent(&ids, limit).await?;
+                }
+                (Ok(()), None) => {}
+                (Err(err), _) => {
+                    tracing::warn!(tariff = %edit.after.id, error = %err, "лимиты подписчиков не обновились");
+                    failed.extend(request.user_ids);
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn get(&self, id: TariffId) -> ServiceResult<Tariff> {

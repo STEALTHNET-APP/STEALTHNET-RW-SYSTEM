@@ -552,6 +552,11 @@ pub const ACTIONS: &[ActionLabel] = &[
         Area::Subscriptions,
     ),
     a(
+        "subscription.extra_traffic_returned",
+        "Возвращён докупленный трафик",
+        Area::Subscriptions,
+    ),
+    a(
         "subscription.traffic_restricted",
         "Подписка ограничена за превышение трафика",
         Area::Subscriptions,

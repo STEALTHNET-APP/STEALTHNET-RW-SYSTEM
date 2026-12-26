@@ -596,6 +596,7 @@ async fn обновление_узнаёт_свой_объём_прежних_п
                 window_started_at: None,
                 window_lifetime: None,
                 window_ends_at: None,
+                known_base: None,
             })
             .await
             .unwrap();

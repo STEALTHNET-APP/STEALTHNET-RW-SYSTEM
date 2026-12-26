@@ -1,4 +1,5 @@
 use crate::DomainError;
+use crate::ids::OrderId;
 use chrono::{DateTime, Datelike, Duration, FixedOffset, Months, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +182,76 @@ pub const fn unused_extra(limit: u64, used: u64, extra: u64) -> u64 {
     if left < extra { left } else { extra }
 }
 
+pub const fn with_extra(base: u64, extra: u64) -> u64 {
+    if base == 0 {
+        0
+    } else {
+        base.saturating_add(extra)
+    }
+}
+
+pub const fn without_extra(limit: u64, extra: u64) -> u64 {
+    if limit > extra { limit - extra } else { limit }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingPack {
+    pub order_id: OrderId,
+    pub bytes: u64,
+    pub limit_target: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PendingPacks {
+    landed: Vec<PendingPack>,
+    waiting: Vec<PendingPack>,
+}
+
+impl PendingPacks {
+    pub fn at(limit: u64, mut waiting: Vec<PendingPack>) -> PendingPacks {
+        let mut landed = Vec::new();
+        let mut left = limit;
+        while let Some(at) = waiting.iter().position(|pack| pack.limit_target == left) {
+            let pack = waiting.remove(at);
+            left = left.saturating_sub(pack.bytes);
+            landed.push(pack);
+        }
+        PendingPacks { landed, waiting }
+    }
+
+    pub fn has_landed(&self, order_id: OrderId) -> bool {
+        self.landed.iter().any(|pack| pack.order_id == order_id)
+    }
+
+    pub fn landed_bytes(&self) -> u64 {
+        self.landed.iter().map(|pack| pack.bytes).sum()
+    }
+
+    pub fn without(mut self, order_id: OrderId) -> PendingPacks {
+        self.landed.retain(|pack| pack.order_id != order_id);
+        self.waiting.retain(|pack| pack.order_id != order_id);
+        self
+    }
+
+    pub fn moved_to(self, limit: u64) -> Vec<PendingPack> {
+        let mut left = limit;
+        let landed = self.landed.into_iter().map(|pack| {
+            let limit_target = left;
+            left = left.saturating_sub(pack.bytes);
+            PendingPack {
+                limit_target,
+                ..pack
+            }
+        });
+        let mut moved: Vec<PendingPack> = landed.collect();
+        moved.extend(self.waiting.into_iter().map(|pack| PendingPack {
+            limit_target: limit.saturating_add(pack.bytes),
+            ..pack
+        }));
+        moved
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "at", rename_all = "snake_case")]
 pub enum NextReset {
@@ -305,6 +376,66 @@ mod tests {
         assert_eq!(unused_extra(110 * GIB, 104 * GIB, 10 * GIB), 6 * GIB);
         assert_eq!(unused_extra(110 * GIB, 120 * GIB, 10 * GIB), 0);
         assert_eq!(unused_extra(110 * GIB, 0, 0), 0);
+    }
+
+    #[test]
+    fn докупленное_прибавляется_и_вычитается_одинаково() {
+        for base in [0, 1, 10 * GIB, 100 * GIB, 200 * GIB] {
+            for extra in [0, 1, 7 * GIB, 10 * GIB, 500 * GIB] {
+                let limit = with_extra(base, extra);
+                assert_eq!(without_extra(limit, extra), base, "{base} + {extra}");
+                assert_eq!(limit == 0, base == 0, "{base} + {extra}");
+            }
+        }
+        assert_eq!(without_extra(10 * GIB, 10 * GIB), 10 * GIB);
+        assert_eq!(without_extra(4 * GIB, 10 * GIB), 4 * GIB);
+    }
+
+    fn pack(id: i64, gb: u64, target: u64) -> PendingPack {
+        PendingPack {
+            order_id: OrderId(id),
+            bytes: gb * GIB,
+            limit_target: target * GIB,
+        }
+    }
+
+    #[test]
+    fn недовыданные_докупки_узнаются_по_лимиту() {
+        for (limit, packs, landed) in [
+            (100, vec![], vec![]),
+            (100, vec![pack(1, 10, 110)], vec![]),
+            (110, vec![pack(1, 10, 110)], vec![1]),
+            (120, vec![pack(1, 10, 110), pack(2, 10, 120)], vec![1, 2]),
+            (120, vec![pack(1, 10, 110), pack(2, 20, 120)], vec![2]),
+            (130, vec![pack(1, 10, 130), pack(2, 20, 120)], vec![1, 2]),
+            (110, vec![pack(1, 10, 110), pack(2, 10, 110)], vec![1]),
+            (0, vec![pack(1, 10, 110)], vec![]),
+        ] {
+            let found = PendingPacks::at(limit * GIB, packs.clone());
+            for pack in &packs {
+                let id = pack.order_id;
+                assert_eq!(
+                    found.has_landed(id),
+                    landed.contains(&id.0),
+                    "{limit} {packs:?}"
+                );
+            }
+            for to in [200, 110] {
+                let moved = PendingPacks::at(to * GIB, found.clone().moved_to(to * GIB));
+                assert_eq!(moved.landed_bytes(), found.landed_bytes(), "{to} {packs:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn учтённая_докупка_не_мешает_узнать_остальные() {
+        let packs = vec![pack(1, 10, 110), pack(2, 20, 130), pack(3, 5, 135)];
+        let found = PendingPacks::at(135 * GIB, packs);
+        assert_eq!(found.landed_bytes(), 35 * GIB);
+        let rest = found.without(OrderId(2)).moved_to(135 * GIB);
+        let rest = PendingPacks::at(135 * GIB, rest);
+        assert!(rest.has_landed(OrderId(1)) && rest.has_landed(OrderId(3)));
+        assert_eq!(rest.landed_bytes(), 15 * GIB);
     }
 
     fn utc(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {

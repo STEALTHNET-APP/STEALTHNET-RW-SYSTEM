@@ -94,6 +94,7 @@ pub mod actions {
     pub const AUTORENEW_STOPPED: &str = "subscription.autorenew_stopped";
     pub const AUTORENEW_PERIOD: &str = "subscription.autorenew_period";
     pub const EXTRA_TRAFFIC_SETTLED: &str = "subscription.extra_traffic_settled";
+    pub const EXTRA_TRAFFIC_RETURNED: &str = "subscription.extra_traffic_returned";
 }
 
 pub const AUTORENEW_PERIOD_UNKNOWN: &str = "autorenew.period";

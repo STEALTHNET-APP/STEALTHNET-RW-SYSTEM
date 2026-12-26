@@ -22,7 +22,7 @@ use sn_remnawave::fake::sample_device;
 use sn_store::{NewPeriod, NewTariff};
 use std::sync::Arc;
 
-async fn options_kit() -> Option<Kit> {
+pub(super) async fn options_kit() -> Option<Kit> {
     kit_with(vec![Arc::new(OptionsModule) as Arc<dyn Module>]).await
 }
 
@@ -96,7 +96,7 @@ fn devices_item(subscription: &Subscription, count: u32) -> ItemRequest {
     }
 }
 
-fn traffic_item(subscription: &Subscription, gb: u32) -> ItemRequest {
+pub(super) fn traffic_item(subscription: &Subscription, gb: u32) -> ItemRequest {
     ItemRequest {
         module: ModuleId::Options,
         kind: ITEM_TRAFFIC.into(),
@@ -138,7 +138,7 @@ async fn buy_item(kit: &Kit, client_id: ClientId, item: ItemRequest) -> Order {
     self::order(&kit.services, order.id).await
 }
 
-async fn bought(kit: &Kit, subscription: &Subscription) -> Option<ExtraTraffic> {
+pub(super) async fn bought(kit: &Kit, subscription: &Subscription) -> Option<ExtraTraffic> {
     let mut conn = kit.services.store().conn().await.unwrap();
     conn.subscriptions()
         .extra_traffic(subscription.id)

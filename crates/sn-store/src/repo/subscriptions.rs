@@ -3,13 +3,13 @@ use super::{non_negative_u32, non_negative_u64, to_i32, to_i64};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Days, Duration, FixedOffset, NaiveDate, NaiveTime, Offset, Utc};
 use sn_domain::events::{DomainEvent, SubscriptionEndReason, SubscriptionField};
-use sn_domain::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
+use sn_domain::ids::{ClientId, OrderId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
 use sn_domain::money::{Currency, Money, Stars};
 use sn_domain::subscription::{
     AutoRenewState, EXPIRING_SOON_DAYS, ExtraTraffic, RemnaLink, RemnaMirror, Subscription,
     SubscriptionKind, SubscriptionStatus,
 };
-use sn_domain::traffic::TrafficStrategy;
+use sn_domain::traffic::{PendingPack, TrafficStrategy};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -33,11 +33,21 @@ pub struct PurchaseApplied {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TariffUser {
+    pub id: SubscriptionId,
     pub user_id: RemnaUserId,
     pub extra_devices: u32,
     pub device_limit: Option<u32>,
     pub period_id: Option<PeriodId>,
     pub own_traffic: bool,
+    pub extra_traffic: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrafficReturn {
+    pub bytes: u64,
+    pub limit_from: u64,
+    pub limit_to: u64,
+    pub renewed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
@@ -275,6 +285,11 @@ struct ExtraTrafficRow {
     window_started_at: Option<DateTime<Utc>>,
     window_lifetime: Option<i64>,
     window_ends_at: Option<DateTime<Utc>>,
+    known_base: Option<i64>,
+}
+
+fn raw_ids(ids: &[SubscriptionId]) -> Vec<i64> {
+    ids.iter().map(|id| id.0).collect()
 }
 
 pub struct SubscriptionsRepo<'c> {
@@ -394,27 +409,98 @@ impl<'c> SubscriptionsRepo<'c> {
         rows.into_iter().map(TryInto::try_into).collect()
     }
 
-    pub async fn linked_for_tariff(&mut self, tariff_id: TariffId) -> StoreResult<Vec<TariffUser>> {
-        type Row = (i64, i32, Option<i32>, Option<i64>, bool);
+    pub async fn linked_for_tariff(
+        &mut self,
+        tariff_id: TariffId,
+        only: Option<&[SubscriptionId]>,
+    ) -> StoreResult<Vec<TariffUser>> {
+        type Row = (i64, i64, i32, Option<i32>, Option<i64>, bool, i64);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT remna_user_id, extra_devices, device_limit, autorenew_period_id, own_traffic \
-             FROM subscriptions WHERE tariff_id = $1 \
-             AND ended_at IS NULL AND remna_user_id IS NOT NULL AND remna_missing_at IS NULL \
-             AND kind <> 'trial' ORDER BY id",
+            "SELECT s.id, s.remna_user_id, s.extra_devices, s.device_limit, s.autorenew_period_id, \
+             s.own_traffic, COALESCE(x.bytes, 0) \
+             FROM subscriptions s LEFT JOIN subscription_extra_traffic x ON x.subscription_id = s.id \
+             WHERE s.tariff_id = $1 AND ($2::bigint[] IS NULL OR s.id = ANY($2)) \
+             AND s.ended_at IS NULL AND s.remna_user_id IS NOT NULL AND s.remna_missing_at IS NULL \
+             AND s.kind <> 'trial' ORDER BY s.id",
         )
         .bind(tariff_id.0)
+        .bind(only.map(raw_ids))
         .fetch_all(&mut *self.conn)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(user, extra, manual, period, own_traffic)| TariffUser {
-                user_id: RemnaUserId(user),
-                extra_devices: u32::try_from(extra).unwrap_or(0),
-                device_limit: manual.and_then(|v| u32::try_from(v).ok()),
-                period_id: period.map(PeriodId),
-                own_traffic,
+        rows.into_iter()
+            .map(|(id, user, extra, manual, period, own_traffic, bytes)| {
+                Ok(TariffUser {
+                    id: SubscriptionId(id),
+                    user_id: RemnaUserId(user),
+                    extra_devices: u32::try_from(extra).unwrap_or(0),
+                    device_limit: manual.and_then(|v| u32::try_from(v).ok()),
+                    period_id: period.map(PeriodId),
+                    own_traffic,
+                    extra_traffic: non_negative_u64(bytes, "extra_traffic_bytes")?,
+                })
             })
-            .collect())
+            .collect()
+    }
+
+    pub async fn tariff_traffic_sent(
+        &mut self,
+        ids: &[SubscriptionId],
+        limit: u64,
+    ) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE extra_traffic_orders SET limit_target = $2 + bytes \
+             WHERE subscription_id = ANY($1) AND applied_at IS NULL",
+        )
+        .bind(raw_ids(ids))
+        .bind(to_i64(limit, "traffic_limit_bytes")?)
+        .execute(&mut *self.conn)
+        .await?;
+        sqlx::query(
+            "UPDATE subscription_extra_traffic SET known_base = NULL \
+             WHERE subscription_id = ANY($1) AND known_base IS NOT NULL",
+        )
+        .bind(raw_ids(ids))
+        .execute(&mut *self.conn)
+        .await?;
+        sqlx::query("DELETE FROM extra_traffic_returns WHERE subscription_id = ANY($1)")
+            .bind(raw_ids(ids))
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn pending_packs(&mut self, id: SubscriptionId) -> StoreResult<Vec<PendingPack>> {
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT e.order_id, e.bytes, e.limit_target FROM extra_traffic_orders e \
+             JOIN orders o ON o.id = e.order_id WHERE e.subscription_id = $1 \
+             AND e.applied_at IS NULL AND o.status IN ('paid', 'review') ORDER BY e.order_id",
+        )
+        .bind(id.0)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        rows.into_iter()
+            .map(|(order, bytes, target)| {
+                Ok(PendingPack {
+                    order_id: OrderId(order),
+                    bytes: non_negative_u64(bytes, "extra_traffic_bytes")?,
+                    limit_target: non_negative_u64(target, "limit_target")?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn save_pending_packs(&mut self, packs: &[PendingPack]) -> StoreResult<()> {
+        for pack in packs {
+            sqlx::query(
+                "UPDATE extra_traffic_orders SET limit_target = $2 \
+                 WHERE order_id = $1 AND applied_at IS NULL",
+            )
+            .bind(pack.order_id.0)
+            .bind(to_i64(pack.limit_target.max(1), "limit_target")?)
+            .execute(&mut *self.conn)
+            .await?;
+        }
+        Ok(())
     }
 
     pub async fn reserve_username(
@@ -681,7 +767,7 @@ impl<'c> SubscriptionsRepo<'c> {
 
     pub async fn extra_traffic(&mut self, id: SubscriptionId) -> StoreResult<Option<ExtraTraffic>> {
         let row: Option<ExtraTrafficRow> = sqlx::query_as(
-            "SELECT bytes, window_started_at, window_lifetime, window_ends_at \
+            "SELECT bytes, window_started_at, window_lifetime, window_ends_at, known_base \
              FROM subscription_extra_traffic WHERE subscription_id = $1",
         )
         .bind(id.0)
@@ -697,6 +783,10 @@ impl<'c> SubscriptionsRepo<'c> {
                     .map(|v| non_negative_u64(v, "window_lifetime"))
                     .transpose()?,
                 window_ends_at: row.window_ends_at,
+                known_base: row
+                    .known_base
+                    .map(|v| non_negative_u64(v, "known_base"))
+                    .transpose()?,
             })
         })
         .transpose()
@@ -708,11 +798,11 @@ impl<'c> SubscriptionsRepo<'c> {
         }
         sqlx::query(
             "INSERT INTO subscription_extra_traffic \
-             (subscription_id, bytes, window_started_at, window_lifetime, window_ends_at) \
-             VALUES ($1, $2, $3, $4, $5) \
+             (subscription_id, bytes, window_started_at, window_lifetime, window_ends_at, known_base) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
              ON CONFLICT (subscription_id) DO UPDATE SET bytes = EXCLUDED.bytes, \
              window_started_at = EXCLUDED.window_started_at, window_lifetime = EXCLUDED.window_lifetime, \
-             window_ends_at = EXCLUDED.window_ends_at, updated_at = now()",
+             window_ends_at = EXCLUDED.window_ends_at, known_base = EXCLUDED.known_base, updated_at = now()",
         )
         .bind(value.subscription_id.0)
         .bind(to_i64(value.bytes, "extra_traffic_bytes")?)
@@ -724,16 +814,42 @@ impl<'c> SubscriptionsRepo<'c> {
                 .transpose()?,
         )
         .bind(value.window_ends_at)
+        .bind(
+            value
+                .known_base
+                .map(|v| to_i64(v, "known_base"))
+                .transpose()?,
+        )
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remeasure_extra_traffic(
+        &mut self,
+        ids: &[SubscriptionId],
+        now: DateTime<Utc>,
+    ) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE subscription_extra_traffic SET window_started_at = NULL, window_lifetime = NULL, \
+             window_ends_at = $2, updated_at = now() \
+             WHERE subscription_id = ANY($1) AND (window_ends_at IS NULL OR window_ends_at > $2)",
+        )
+        .bind(raw_ids(ids))
+        .bind(now)
         .execute(&mut *self.conn)
         .await?;
         Ok(())
     }
 
     pub async fn clear_extra_traffic(&mut self, id: SubscriptionId) -> StoreResult<()> {
-        sqlx::query("DELETE FROM subscription_extra_traffic WHERE subscription_id = $1")
-            .bind(id.0)
-            .execute(&mut *self.conn)
-            .await?;
+        sqlx::query(
+            "WITH returned AS (DELETE FROM extra_traffic_returns WHERE subscription_id = $1) \
+             DELETE FROM subscription_extra_traffic WHERE subscription_id = $1",
+        )
+        .bind(id.0)
+        .execute(&mut *self.conn)
+        .await?;
         Ok(())
     }
 
@@ -743,8 +859,9 @@ impl<'c> SubscriptionsRepo<'c> {
         limit: i64,
     ) -> StoreResult<Vec<SubscriptionId>> {
         let ids: Vec<i64> = sqlx::query_scalar(
-            "SELECT subscription_id FROM subscription_extra_traffic \
-             WHERE window_ends_at IS NOT NULL AND window_ends_at <= $1 \
+            "SELECT subscription_id FROM subscription_extra_traffic x \
+             WHERE window_ends_at IS NOT NULL AND window_ends_at <= $1 AND NOT EXISTS \
+             (SELECT 1 FROM extra_traffic_returns r WHERE r.subscription_id = x.subscription_id) \
              ORDER BY window_ends_at, subscription_id LIMIT $2",
         )
         .bind(now)
@@ -752,6 +869,64 @@ impl<'c> SubscriptionsRepo<'c> {
         .fetch_all(&mut *self.conn)
         .await?;
         Ok(ids.into_iter().map(SubscriptionId).collect())
+    }
+
+    pub async fn traffic_returns(&mut self, limit: i64) -> StoreResult<Vec<SubscriptionId>> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT subscription_id FROM extra_traffic_returns ORDER BY subscription_id LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        Ok(ids.into_iter().map(SubscriptionId).collect())
+    }
+
+    pub async fn traffic_return(
+        &mut self,
+        id: SubscriptionId,
+    ) -> StoreResult<Option<TrafficReturn>> {
+        let row: Option<(i64, i64, i64, bool)> = sqlx::query_as(
+            "SELECT r.bytes, r.limit_from, r.limit_to, EXISTS (SELECT 1 FROM orders o \
+             WHERE o.subscription_id = r.subscription_id AND o.kind NOT IN ('topup', 'module') \
+             AND COALESCE(o.plan_applied_at, o.fulfilled_at) > r.created_at) \
+             FROM extra_traffic_returns r WHERE r.subscription_id = $1",
+        )
+        .bind(id.0)
+        .fetch_optional(&mut *self.conn)
+        .await?;
+        row.map(|(bytes, from, to, renewed)| {
+            Ok(TrafficReturn {
+                bytes: non_negative_u64(bytes, "extra_traffic_bytes")?,
+                limit_from: non_negative_u64(from, "limit_from")?,
+                limit_to: non_negative_u64(to, "limit_to")?,
+                renewed,
+            })
+        })
+        .transpose()
+    }
+
+    pub async fn shift_traffic_return(
+        &mut self,
+        id: SubscriptionId,
+        bytes: u64,
+    ) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE extra_traffic_returns SET bytes = bytes + $2, limit_from = limit_from + $2, \
+             limit_to = limit_to + $2 WHERE subscription_id = $1",
+        )
+        .bind(id.0)
+        .bind(to_i64(bytes, "extra_traffic_bytes")?)
+        .execute(&mut *self.conn)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn drop_traffic_return(&mut self, id: SubscriptionId) -> StoreResult<()> {
+        sqlx::query("DELETE FROM extra_traffic_returns WHERE subscription_id = $1")
+            .bind(id.0)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
     }
 
     pub async fn set_autorenew(

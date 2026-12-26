@@ -54,9 +54,15 @@ impl Default for StoreOptions {
 #[cfg(not(any(test, feature = "test-util")))]
 const LOCK: &str = "SELECT pg_advisory_xact_lock($1)";
 #[cfg(not(any(test, feature = "test-util")))]
+const LOCK_ALL: &str =
+    "SELECT pg_advisory_xact_lock(key) FROM unnest($1::bigint[]) AS wanted (key)";
+#[cfg(not(any(test, feature = "test-util")))]
 const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock($1)";
 #[cfg(any(test, feature = "test-util"))]
 const LOCK: &str = "SELECT pg_advisory_xact_lock($1 # hashtextextended(current_schema(), 0))";
+#[cfg(any(test, feature = "test-util"))]
+const LOCK_ALL: &str = "SELECT pg_advisory_xact_lock(key # hashtextextended(current_schema(), 0)) \
+     FROM unnest($1::bigint[]) AS wanted (key)";
 #[cfg(any(test, feature = "test-util"))]
 const TRY_LOCK: &str =
     "SELECT pg_try_advisory_xact_lock($1 # hashtextextended(current_schema(), 0))";
@@ -236,6 +242,21 @@ impl Tx {
 
     pub async fn lock(&mut self, space: LockSpace, id: i64) -> StoreResult<()> {
         self.lock_key(space.key(id)).await
+    }
+
+    pub async fn lock_all(
+        &mut self,
+        space: LockSpace,
+        ids: impl IntoIterator<Item = i64>,
+    ) -> StoreResult<()> {
+        let mut keys: Vec<i64> = ids.into_iter().map(|id| space.key(id)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        sqlx::query(LOCK_ALL)
+            .bind(&keys)
+            .execute(&mut *self.0)
+            .await?;
+        Ok(())
     }
 
     pub async fn try_lock(&mut self, space: LockSpace, id: i64) -> StoreResult<bool> {

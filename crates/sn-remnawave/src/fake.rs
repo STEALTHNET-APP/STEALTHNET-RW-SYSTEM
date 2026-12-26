@@ -59,6 +59,7 @@ pub struct FakeCall {
 pub type HookFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 type CreateHook = Arc<dyn Fn(RemnaUser) -> HookFuture + Send + Sync>;
 type DeleteHook = Arc<dyn Fn(RemnaUserId) -> HookFuture + Send + Sync>;
+type UpdateHook = Arc<dyn Fn(&'static str) -> HookFuture + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -98,6 +99,7 @@ struct State {
     calls: Vec<FakeCall>,
     create_hook: Option<CreateHook>,
     delete_hook: Option<DeleteHook>,
+    update_hook: Option<UpdateHook>,
 }
 
 impl State {
@@ -571,6 +573,20 @@ impl FakeRemnawave {
         self.lock().delete_hook = Some(Arc::new(hook));
     }
 
+    pub fn before_update<F>(&self, hook: F)
+    where
+        F: Fn(&'static str) -> HookFuture + Send + Sync + 'static,
+    {
+        self.lock().update_hook = Some(Arc::new(hook));
+    }
+
+    async fn updating(&self, method: &'static str) {
+        let hook = self.lock().update_hook.clone();
+        if let Some(hook) = hook {
+            hook(method).await;
+        }
+    }
+
     fn devices_of(state: &State, id: RemnaUserId) -> HwidDevices {
         let devices = state.devices.get(&id.0).cloned().unwrap_or_default();
         HwidDevices {
@@ -803,6 +819,7 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn update_user(&self, request: &UpdateUserRequest) -> RemnaResult<RemnaUser> {
+        self.updating("update_user").await;
         let strict = self.lock().past_expiry_refused;
         self.with_user("update_user", args(request), request.id, |user| {
             if strict && request.expire_at.is_some_and(|at| at <= Utc::now()) {
@@ -1110,6 +1127,7 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn bulk_update_users(&self, request: &BulkUpdateRequest) -> RemnaResult<()> {
+        self.updating("bulk_update_users").await;
         self.run("bulk_update_users", args(request), |state| {
             for id in &request.user_ids {
                 if let Some(user) = state.users.get_mut(&id.0) {

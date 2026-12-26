@@ -50,6 +50,10 @@ mod addon_tests;
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]
+mod extra_traffic_returns_tests;
+#[cfg(test)]
+mod extra_traffic_tests;
+#[cfg(test)]
 pub(crate) mod naming_tests;
 #[cfg(test)]
 mod own_traffic_tests;
@@ -2766,6 +2770,7 @@ impl<'a> Fulfillment<'a> {
                     window_started_at: None,
                     window_lifetime: None,
                     window_ends_at: None,
+                    known_base: None,
                 })
                 .await?;
         }

@@ -621,12 +621,20 @@ impl Worker {
                 .await
                 .and_then(|report| serde_json::to_value(report).map_err(json_error)),
         );
-        let (devices, traffic, deleted_remna, app_free) = if self.services.remna().is_ok() {
+        let (devices, returned, traffic, deleted_remna, app_free) = if self.services.remna().is_ok()
+        {
             let subscriptions = self.services.subscriptions();
             let devices = step(
                 "release_held_devices",
                 subscriptions
                     .release_held_devices(self.services.now())
+                    .await
+                    .map(serde_json::Value::from),
+            );
+            let returned = step(
+                "return_lost_traffic",
+                subscriptions
+                    .return_lost_traffic()
                     .await
                     .map(serde_json::Value::from),
             );
@@ -652,9 +660,10 @@ impl Worker {
                     .await
                     .and_then(|report| serde_json::to_value(report).map_err(json_error)),
             );
-            (devices, traffic, deleted_remna, app_free)
+            (devices, returned, traffic, deleted_remna, app_free)
         } else {
             (
+                serde_json::Value::Null,
                 serde_json::Value::Null,
                 serde_json::Value::Null,
                 serde_json::Value::Null,
@@ -671,6 +680,7 @@ impl Worker {
             "refunds": refunds,
             "auto_closed_tickets": tickets,
             "released_devices": devices,
+            "returned_traffic": returned,
             "settled_traffic": traffic,
             "purged_clients": deleted_clients,
             "forgotten_guests": forgotten_guests,

@@ -1,7 +1,7 @@
 use crate::DomainError;
 use crate::ids::{ClientId, PeriodId, RemnaUserId, SubscriptionId, TariffId};
 use crate::money::Money;
-use crate::traffic::TrafficStrategy;
+use crate::traffic::{TrafficStrategy, unused_extra, with_extra, without_extra};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -153,6 +153,26 @@ pub struct ExtraTraffic {
     pub window_started_at: Option<DateTime<Utc>>,
     pub window_lifetime: Option<u64>,
     pub window_ends_at: Option<DateTime<Utc>>,
+    pub known_base: Option<u64>,
+}
+
+impl ExtraTraffic {
+    pub fn after_window(&self, limit: u64, spent: u64, carries: bool) -> (u64, u64) {
+        let missing = self
+            .known_base
+            .filter(|base| (*base..with_extra(*base, self.bytes)).contains(&limit));
+        if let Some(base) = missing {
+            return (base, limit - base);
+        }
+        let base = without_extra(limit, self.bytes);
+        let kept = match limit {
+            _ if !carries => 0,
+            0 => self.bytes,
+            _ if base == limit => 0,
+            _ => unused_extra(limit, spent, self.bytes),
+        };
+        (base, kept)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,7 +407,45 @@ pub fn described_free(description: &str) -> Option<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::traffic::GIB;
     use chrono::TimeZone;
+
+    fn bought(gb: u64, known_base: Option<u64>) -> ExtraTraffic {
+        ExtraTraffic {
+            subscription_id: SubscriptionId(1),
+            bytes: gb * GIB,
+            window_started_at: None,
+            window_lifetime: None,
+            window_ends_at: None,
+            known_base: known_base.map(|gb| gb * GIB),
+        }
+    }
+
+    #[test]
+    fn в_конце_окна_остаётся_объём_без_докупленного() {
+        for (known, limit, spent, burned, carried) in [
+            (None, 110, 40, (100, 0), (100, 10)),
+            (None, 110, 104, (100, 0), (100, 6)),
+            (None, 110, 120, (100, 0), (100, 0)),
+            (None, 0, 40, (0, 0), (0, 10)),
+            (None, 10, 3, (10, 0), (10, 0)),
+            (None, 4, 3, (4, 0), (4, 0)),
+            (Some(100), 100, 40, (100, 0), (100, 0)),
+            (Some(100), 106, 200, (100, 6), (100, 6)),
+            (Some(100), 110, 104, (100, 0), (100, 6)),
+            (Some(100), 210, 40, (200, 0), (200, 10)),
+            (Some(100), 0, 40, (0, 0), (0, 10)),
+        ] {
+            let state = bought(10, known);
+            for (carries, (base, kept)) in [(false, burned), (true, carried)] {
+                assert_eq!(
+                    state.after_window(limit * GIB, spent * GIB, carries),
+                    (base * GIB, kept * GIB),
+                    "{known:?} {limit} {spent} {carries}"
+                );
+            }
+        }
+    }
 
     fn sub(
         status: Option<SubscriptionStatus>,
