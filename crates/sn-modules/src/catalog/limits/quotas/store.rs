@@ -1136,14 +1136,17 @@ pub async fn active_cuts(
 pub async fn active_cuts_of_tariff(
     db: &mut impl Db,
     tariff: TariffId,
+    subscriptions: &[SubscriptionId],
 ) -> StoreResult<Vec<ActiveCut>> {
+    let ids: Vec<i64> = subscriptions.iter().map(|id| id.0).collect();
     Ok(sqlx::query_as(
         "SELECT e.id, e.subscription_id, e.cut_squad, e.fallback_squad, e.gave_fallback FROM node_quota_events e \
          JOIN subscriptions s ON s.id = e.subscription_id \
-         WHERE s.tariff_id = $1 AND s.remna_user_id IS NOT NULL \
+         WHERE s.tariff_id = $1 AND s.id = ANY($2) AND s.remna_user_id IS NOT NULL \
            AND e.cut_started_at IS NOT NULL AND e.lifted_at IS NULL ORDER BY e.subscription_id, e.id",
     )
     .bind(tariff.0)
+    .bind(ids)
     .fetch_all(db.conn())
     .await?)
 }

@@ -229,15 +229,19 @@ pub(crate) async fn hand_over(
 pub(crate) async fn hold_for_tariff(
     db: &mut impl Db,
     tariff: TariffId,
+    subscriptions: &[SubscriptionId],
     squads: &[Uuid],
 ) -> ServiceResult<HashSet<RemnaUserId>> {
+    let ids: Vec<i64> = subscriptions.iter().map(|id| id.0).collect();
     let users: Vec<i64> = sqlx::query_scalar(
-        "UPDATE subscription_grace g SET held_squads = $2 FROM subscriptions s \
-         WHERE s.id = g.subscription_id AND s.tariff_id = $1 AND s.remna_user_id IS NOT NULL \
+        "UPDATE subscription_grace g SET held_squads = $3 FROM subscriptions s \
+         WHERE s.id = g.subscription_id AND s.tariff_id = $1 AND s.id = ANY($2) \
+           AND s.remna_user_id IS NOT NULL \
            AND g.squad IS NOT NULL AND g.restored_at IS NULL AND g.status IN ('pending', 'granted') \
          RETURNING s.remna_user_id",
     )
     .bind(tariff.0)
+    .bind(ids)
     .bind(squads)
     .fetch_all(db.conn())
     .await?;

@@ -22,7 +22,9 @@ use sn_remnawave::{
     DateRange, DropConnectionsRequest, HwidDevice, HwidDevices, RemnaError, RemnaUser,
     RemnawaveApi, RevokeRequest, UpdateUserRequest, UserStatus,
 };
-use sn_store::{ActorKind, AuditEntry, Db, LockSpace, PurchaseApplied, StoreError, Tx};
+use sn_store::{
+    ActorKind, AuditEntry, Db, LockSpace, PurchaseApplied, StoreError, TariffParts, Tx,
+};
 use std::collections::BTreeSet;
 use std::future::Future;
 use uuid::Uuid;
@@ -2515,6 +2517,17 @@ impl<'a> SubscriptionOps<'a> {
                 let mut conn = self.services.store().conn().await?;
                 conn.subscriptions().clear_extra_traffic(id).await?;
                 conn.subscriptions().set_own_traffic(id, own).await?;
+            }
+            {
+                let settled = TariffParts {
+                    devices: manual_target.is_some(),
+                    traffic: own_traffic.is_some(),
+                    ..TariffParts::NONE
+                };
+                let mut conn = self.services.store().conn().await?;
+                conn.subscriptions()
+                    .forget_tariff_parts(id, settled)
+                    .await?;
             }
             self.record(Change {
                 subscription: &subscription,

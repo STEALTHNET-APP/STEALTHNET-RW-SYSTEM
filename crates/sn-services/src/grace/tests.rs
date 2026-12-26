@@ -1,9 +1,10 @@
 use super::*;
 use crate::checkout::testkit::*;
 use crate::fulfillment::FulfillmentOutcome;
+use crate::tariffs::ApplyReport;
 use chrono::Duration as Days;
 use serde_json::json;
-use sn_domain::ids::ClientId;
+use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::ledger::{LedgerKind, Wallet};
 use sn_domain::money::{Currency, Money};
 use sn_domain::order::Order;
@@ -804,6 +805,19 @@ struct Swap {
     restored: bool,
 }
 
+async fn move_squads(kit: &Kit, tariff: &Tariff, numbers: &[u128]) -> (Tariff, ApplyReport) {
+    let mut form = tariff.clone();
+    form.squads = numbers.iter().map(|n| squad(*n)).collect();
+    let input = serde_json::from_value(serde_json::to_value(&form).unwrap()).unwrap();
+    let (saved, report) = kit
+        .services
+        .tariffs()
+        .update_and_apply(tariff.id, &input, AdminId(1), true)
+        .await
+        .unwrap();
+    (saved, report.unwrap())
+}
+
 async fn swap(kit: &Kit, id: SubscriptionId) -> Swap {
     let (squad, held, restored): (Option<Uuid>, Option<Vec<Uuid>>, bool) = sqlx::query_as(
         "SELECT squad, held_squads, restored_at IS NOT NULL FROM subscription_grace \
@@ -1097,14 +1111,7 @@ async fn смена_сквадов_тарифа_и_лимит_трафика_в_
     );
     assert_eq!(swap(&kit, subscription.id).await.held, set_of(&[1, 2]));
 
-    let mut moved = tariff.clone();
-    moved.squads = vec![squad(1), squad(EXTRA)];
-    let report = kit
-        .services
-        .tariffs()
-        .apply_to_subscribers(&tariff, &moved)
-        .await
-        .unwrap();
+    let (_, report) = move_squads(&kit, &tariff, &[1, EXTRA]).await;
     assert_eq!((report.users, report.failed), (2, 0));
     for graced in [&subscription, &slowed] {
         assert_eq!(user_squads(&kit, graced).await, set_of(&[GRACE_SQUAD]));
@@ -1115,6 +1122,56 @@ async fn смена_сквадов_тарифа_и_лимит_трафика_в_
     assert_eq!(autorenew.grant_grace(later).await.unwrap(), 0);
     assert_eq!(user_squads(&kit, &subscription).await, set_of(&[1, EXTRA]));
     assert_eq!(user_squads(&kit, &slowed).await, set_of(&[1, EXTRA]));
+    kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn досылка_сквадов_тарифа_учитывает_начатую_отсрочку() {
+    let Some(kit) = kit().await else { return };
+    limited_setup(&kit, 2).await;
+    let tariff = standard(&kit.services).await;
+    let (_, swapped) = lapsed(&kit, &tariff, 9_578).await;
+    let autorenew = kit.services.autorenew();
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    let mut live = Vec::new();
+    for number in [9_579, 9_580] {
+        let client_id = client(&kit.services, number).await;
+        live.push(provision(&kit, client_id, &tariff, 90).await);
+    }
+    kit.remna.fail_on("bulk_update_squads", Fault::Unavailable);
+    let (moved, report) = move_squads(&kit, &tariff, &[1, EXTRA]).await;
+    assert_eq!((report.users, report.failed), (3, 2));
+    assert_eq!(swap(&kit, swapped.id).await.held, set_of(&[1, EXTRA]));
+    sqlx::query("UPDATE subscription_grace SET held_squads = $2 WHERE subscription_id = $1")
+        .bind(swapped.id.0)
+        .bind(uuids(&[SLOW]))
+        .execute(kit.services.store().pool())
+        .await
+        .unwrap();
+    let late = expire_in(
+        &kit,
+        &live[0],
+        moment(Days::minutes(-5)),
+        SubscriptionStatus::Expired,
+    )
+    .await;
+    assert_eq!(autorenew.grant_grace(kit.services.now()).await.unwrap(), 1);
+    assert_eq!(swap(&kit, late.id).await.held, set_of(&[1, 2]));
+
+    let (_, report) = move_squads(&kit, &moved, &[1, EXTRA]).await;
+
+    assert_eq!((report.users, report.failed, report.resent), (2, 0, 2));
+    let sent = kit.remna.calls_of("bulk_update_squads").pop().unwrap();
+    let asked = live[1].remna.as_ref().unwrap().user_id;
+    assert_eq!(sent["userIds"], json!([asked]));
+    assert_eq!(user_squads(&kit, &live[1]).await, set_of(&[1, EXTRA]));
+    assert_eq!(user_squads(&kit, &late).await, set_of(&[GRACE_SQUAD]));
+    assert_eq!(swap(&kit, late.id).await.held, set_of(&[1, EXTRA]));
+    assert_eq!(
+        swap(&kit, swapped.id).await.held,
+        set_of(&[SLOW]),
+        "принятое раньше повтор не переписывает"
+    );
     kit.db.cleanup().await;
 }
 

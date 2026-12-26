@@ -47,7 +47,7 @@ export type Stats = { tariff_id: number; sales_30d: number; channels: Channels }
 export type BoundTerm = { provider: string; title: string; tariff_id: number; period_id: number; amount: { minor: number; currency: Currency }; every: string };
 export type View = { currency: Currency; categories: Category[]; bot_menus?: Record<number, CategoryMenu>; tariffs: Tariff[]; texts?: Record<number, SavedTexts>; english?: boolean; stats: Stats[]; renewals?: BoundTerm[] };
 export type Squad = { uuid: string; name: string; nodes: number | null };
-export type Applied = { users: number; failed: number; squads: boolean; traffic: boolean; devices: boolean; external?: boolean; own_traffic?: number } | null;
+export type Applied = { users: number; failed: number; squads: boolean; traffic: boolean; devices: boolean; external?: boolean; own_traffic?: number; resent?: number } | null;
 export type ExternalSquads = { squads: Array<{ uuid: string; name: string; members: number }>; panel: string | null };
 
 export const GIB = 1024 ** 3;
@@ -55,18 +55,21 @@ export const GIB = 1024 ** 3;
 const subscriptions = (n: number) => count(n, 'подписка', 'подписки', 'подписок');
 
 export function appliedText(applied: Applied): string {
-  if (!applied || !(applied.squads || applied.traffic || applied.devices || applied.external)) {
+  const resent = applied?.resent ?? 0;
+  const edited = applied && (applied.squads || applied.traffic || applied.devices || applied.external);
+  if (!applied || !(edited || resent > 0 || applied.failed > 0)) {
     return 'Сохранено.';
   }
   const own = applied.own_traffic ?? 0;
+  const late = resent > 0 ? `. Дослано то, что не дошло раньше: ${subscriptions(resent)}` : '';
   const kept = own > 0 ? `. Свой объём трафика не изменился: ${subscriptions(own)}` : '';
   if (applied.failed > 0) {
-    return `Сохранено, но у ${groupDigits(applied.failed)} из ${groupDigits(applied.users)} подписок Remnawave не принял изменения. Повторите сохранение позже${kept}`;
+    return `Сохранено, но у ${groupDigits(applied.failed)} из ${groupDigits(applied.users)} подписок Remnawave не принял изменения. Повторите сохранение позже${late}${kept}`;
   }
-  if (applied.users > 0) {
-    return `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: ${subscriptions(applied.users)}${kept}`;
+  if (edited && applied.users > 0) {
+    return `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: ${subscriptions(applied.users)}${late}${kept}`;
   }
-  return `Сохранено${kept || '. Текущих подписчиков на тарифе нет'}`;
+  return `Сохранено${late || kept || '. Текущих подписчиков на тарифе нет'}`;
 }
 
 export const TEXT_KEYS: readonly TextKey[] = ['bot', 'site', 'locations'];

@@ -282,15 +282,33 @@ pub(crate) async fn top_up(
     Ok(store::top_up(db, id, None, bytes, now).await?)
 }
 
+pub(crate) async fn substituted(
+    db: &mut impl Db,
+    tariff: TariffId,
+) -> ServiceResult<Vec<SubscriptionId>> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT s.id FROM subscriptions s WHERE s.tariff_id = $1 AND s.remna_user_id IS NOT NULL \
+         AND (EXISTS (SELECT 1 FROM subscription_grace g WHERE g.subscription_id = s.id \
+                 AND g.squad IS NOT NULL AND g.restored_at IS NULL AND g.status IN ('pending', 'granted')) \
+              OR EXISTS (SELECT 1 FROM node_quota_events e WHERE e.subscription_id = s.id \
+                 AND e.cut_started_at IS NOT NULL AND e.lifted_at IS NULL)) ORDER BY s.id",
+    )
+    .bind(tariff.0)
+    .fetch_all(db.conn())
+    .await?;
+    Ok(ids.into_iter().map(SubscriptionId).collect())
+}
+
 pub(crate) async fn show_for_tariff(
     db: &mut impl Db,
     tariff: TariffId,
+    subscriptions: &[SubscriptionId],
     target: &[Uuid],
     held: &HashSet<RemnaUserId>,
     now: DateTime<Utc>,
 ) -> ServiceResult<BTreeMap<Vec<Uuid>, Vec<RemnaUserId>>> {
     let mut by_sub: BTreeMap<i64, Vec<ActiveCut>> = BTreeMap::new();
-    for cut in store::active_cuts_of_tariff(db, tariff).await? {
+    for cut in store::active_cuts_of_tariff(db, tariff, subscriptions).await? {
         by_sub.entry(cut.subscription_id).or_default().push(cut);
     }
     let mut out: BTreeMap<Vec<Uuid>, Vec<RemnaUserId>> = BTreeMap::new();

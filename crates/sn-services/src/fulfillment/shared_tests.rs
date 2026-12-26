@@ -7,7 +7,7 @@ use sn_domain::traffic::TrafficPolicy;
 use sn_remnawave::{ExternalSquad, ExternalSquadInfo};
 use uuid::Uuid;
 
-fn external(n: u128, name: &str) -> ExternalSquad {
+pub(super) fn external(n: u128, name: &str) -> ExternalSquad {
     ExternalSquad {
         uuid: Uuid::from_u128(0xe000_0000_0000_4000_8000_0000_0000_0000 + n),
         name: name.into(),
@@ -20,7 +20,7 @@ fn external(n: u128, name: &str) -> ExternalSquad {
     }
 }
 
-async fn share(kit: &Kit, squad: Option<&ExternalSquad>) {
+pub(super) async fn share(kit: &Kit, squad: Option<&ExternalSquad>) {
     {
         let mut conn = kit.services.store().conn().await.unwrap();
         conn.settings()

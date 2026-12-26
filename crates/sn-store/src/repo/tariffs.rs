@@ -614,6 +614,14 @@ impl<'c> TariffsRepo<'c> {
         tariff_from(row.tariff, periods, squads)
     }
 
+    pub async fn lock(&mut self, id: TariffId) -> StoreResult<()> {
+        sqlx::query("SELECT 1 FROM tariffs WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(id.0)
+            .execute(&mut *self.conn)
+            .await?;
+        Ok(())
+    }
+
     pub async fn period_tariff(&mut self, id: PeriodId) -> StoreResult<Option<TariffId>> {
         let tariff: Option<i64> =
             sqlx::query_scalar("SELECT tariff_id FROM tariff_periods WHERE id = $1")

@@ -1,4 +1,5 @@
 use super::events::EventsRepo;
+use super::tariff_lags::{TariffLag, TariffParts};
 use super::{non_negative_u32, non_negative_u64, to_i32, to_i64};
 use crate::error::{StoreError, StoreResult};
 use chrono::{DateTime, Days, Duration, FixedOffset, NaiveDate, NaiveTime, Offset, Utc};
@@ -40,6 +41,50 @@ pub struct TariffUser {
     pub period_id: Option<PeriodId>,
     pub own_traffic: bool,
     pub extra_traffic: u64,
+    pub lag: Option<TariffLag>,
+}
+
+#[derive(sqlx::FromRow)]
+struct TariffUserRow {
+    id: i64,
+    remna_user_id: i64,
+    extra_devices: i32,
+    device_limit: Option<i32>,
+    autorenew_period_id: Option<i64>,
+    own_traffic: bool,
+    extra_bytes: i64,
+    marked_at: Option<DateTime<Utc>>,
+    squads: bool,
+    traffic: bool,
+    reset: bool,
+    devices: bool,
+    external: bool,
+}
+
+impl TryFrom<TariffUserRow> for TariffUser {
+    type Error = StoreError;
+
+    fn try_from(row: TariffUserRow) -> StoreResult<TariffUser> {
+        let parts = TariffParts {
+            squads: row.squads,
+            traffic: row.traffic,
+            reset: row.reset,
+            devices: row.devices,
+            external: row.external,
+        };
+        Ok(TariffUser {
+            id: SubscriptionId(row.id),
+            user_id: RemnaUserId(row.remna_user_id),
+            extra_devices: u32::try_from(row.extra_devices).unwrap_or(0),
+            device_limit: row.device_limit.and_then(|v| u32::try_from(v).ok()),
+            period_id: row.autorenew_period_id.map(PeriodId),
+            own_traffic: row.own_traffic,
+            extra_traffic: non_negative_u64(row.extra_bytes, "extra_traffic_bytes")?,
+            lag: row
+                .marked_at
+                .map(|marked_at| TariffLag { parts, marked_at }),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,11 +459,14 @@ impl<'c> SubscriptionsRepo<'c> {
         tariff_id: TariffId,
         only: Option<&[SubscriptionId]>,
     ) -> StoreResult<Vec<TariffUser>> {
-        type Row = (i64, i64, i32, Option<i32>, Option<i64>, bool, i64);
-        let rows: Vec<Row> = sqlx::query_as(
+        let rows: Vec<TariffUserRow> = sqlx::query_as(
             "SELECT s.id, s.remna_user_id, s.extra_devices, s.device_limit, s.autorenew_period_id, \
-             s.own_traffic, COALESCE(x.bytes, 0) \
+             s.own_traffic, COALESCE(x.bytes, 0) AS extra_bytes, l.marked_at, \
+             COALESCE(l.squads, false) AS squads, COALESCE(l.traffic, false) AS traffic, \
+             COALESCE(l.reset, false) AS reset, COALESCE(l.devices, false) AS devices, \
+             COALESCE(l.external, false) AS external \
              FROM subscriptions s LEFT JOIN subscription_extra_traffic x ON x.subscription_id = s.id \
+             LEFT JOIN tariff_lags l ON l.subscription_id = s.id AND l.tariff_id = s.tariff_id \
              WHERE s.tariff_id = $1 AND ($2::bigint[] IS NULL OR s.id = ANY($2)) \
              AND s.ended_at IS NULL AND s.remna_user_id IS NOT NULL AND s.remna_missing_at IS NULL \
              AND s.kind <> 'trial' ORDER BY s.id",
@@ -427,19 +475,7 @@ impl<'c> SubscriptionsRepo<'c> {
         .bind(only.map(raw_ids))
         .fetch_all(&mut *self.conn)
         .await?;
-        rows.into_iter()
-            .map(|(id, user, extra, manual, period, own_traffic, bytes)| {
-                Ok(TariffUser {
-                    id: SubscriptionId(id),
-                    user_id: RemnaUserId(user),
-                    extra_devices: u32::try_from(extra).unwrap_or(0),
-                    device_limit: manual.and_then(|v| u32::try_from(v).ok()),
-                    period_id: period.map(PeriodId),
-                    own_traffic,
-                    extra_traffic: non_negative_u64(bytes, "extra_traffic_bytes")?,
-                })
-            })
-            .collect()
+        rows.into_iter().map(TryInto::try_into).collect()
     }
 
     pub async fn tariff_traffic_sent(

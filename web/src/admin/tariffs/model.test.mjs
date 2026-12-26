@@ -244,3 +244,26 @@ test('после сохранения видно, сколько подписо�
     `Сохранено, но у 2 из 12 подписок Remnawave не принял изменения. Повторите сохранение позже. Свой объём трафика не изменился: 5${nbsp}подписок`,
   );
 });
+
+test('повторное сохранение говорит, скольким дослано и сколько ещё ждут', () => {
+  const nbsp = '\u00a0';
+  const same = { users: 0, failed: 0, squads: false, traffic: false, devices: false, external: false, own_traffic: 0 };
+  assert.equal(appliedText(same), 'Сохранено.');
+  assert.equal(appliedText({ ...same, users: 3, resent: 3 }), `Сохранено. Дослано то, что не дошло раньше: 3${nbsp}подписки`);
+  assert.equal(
+    appliedText({ ...same, users: 5, failed: 2, resent: 3 }),
+    `Сохранено, но у 2 из 5 подписок Remnawave не принял изменения. Повторите сохранение позже. Дослано то, что не дошло раньше: 3${nbsp}подписки`,
+  );
+  assert.equal(
+    appliedText({ ...same, users: 5, failed: 5 }),
+    'Сохранено, но у 5 из 5 подписок Remnawave не принял изменения. Повторите сохранение позже',
+  );
+  assert.equal(
+    appliedText({ ...same, devices: true, users: 12, resent: 1 }),
+    `Сохранено. Изменения для текущих подписчиков отправлены в Remnawave: 12${nbsp}подписок. Дослано то, что не дошло раньше: 1${nbsp}подписка`,
+  );
+  assert.equal(
+    appliedText({ ...same, traffic: true, users: 12, failed: 4, resent: 2, own_traffic: 5 }),
+    `Сохранено, но у 4 из 12 подписок Remnawave не принял изменения. Повторите сохранение позже. Дослано то, что не дошло раньше: 2${nbsp}подписки. Свой объём трафика не изменился: 5${nbsp}подписок`,
+  );
+});

@@ -297,7 +297,7 @@ impl Shop {
         assert_eq!(self.settle(ends + Days::minutes(2)).await, 1);
     }
 
-    fn hold(&self, method: &'static str) -> Held {
+    pub(super) fn hold(&self, method: &'static str) -> Held {
         let held = Held::default();
         let (reached, go) = (held.reached.clone(), held.go.clone());
         let first = Arc::new(AtomicBool::new(true));
@@ -320,13 +320,13 @@ impl Shop {
 }
 
 #[derive(Default)]
-struct Held {
-    reached: Arc<Notify>,
+pub(super) struct Held {
+    pub(super) reached: Arc<Notify>,
     go: Arc<Notify>,
 }
 
 impl Held {
-    async fn meanwhile<T>(&self, other: impl Future<Output = T>) -> T {
+    pub(super) async fn meanwhile<T>(&self, other: impl Future<Output = T>) -> T {
         self.reached.notified().await;
         tokio::pin!(other);
         let early = tokio::time::timeout(Duration::from_millis(400), &mut other).await;

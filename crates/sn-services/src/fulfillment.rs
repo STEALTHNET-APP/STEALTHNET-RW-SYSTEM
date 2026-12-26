@@ -39,7 +39,7 @@ use sn_remnawave::{
 };
 use sn_store::{
     Db, LockSpace, NewSubscription, PlanStage, PurchaseApplied, ReviewJob, ReviewOrder, StoreError,
-    Tx, audit_entity,
+    TariffParts, Tx, audit_entity,
 };
 use sqlx::types::Json;
 use std::collections::HashSet;
@@ -63,6 +63,8 @@ mod recreate_tests;
 mod review_tests;
 #[cfg(test)]
 mod shared_tests;
+#[cfg(test)]
+mod tariff_retry_tests;
 #[cfg(test)]
 mod tests;
 
@@ -1327,6 +1329,11 @@ impl<'a> Fulfillment<'a> {
         tx.subscriptions()
             .set_own_traffic(subscription.id, order.intent.own_traffic())
             .await?;
+        if !tx.orders().plan_state(order.id).await?.applied() {
+            tx.subscriptions()
+                .forget_tariff_parts(subscription.id, TariffParts::ALL)
+                .await?;
+        }
         if let PurchaseIntent::Subscription { period_id, .. } = &order.intent {
             let current = tx.subscriptions().lock(subscription.id).await?;
             let enabled = if subscription.kind == SubscriptionKind::Trial {
@@ -1661,7 +1668,7 @@ impl<'a> Fulfillment<'a> {
             }
             self.ensure_no_refund(context.order.id).await?;
             let user = self.apply(remna, &context, &plan).await?;
-            self.mark_applied(context.order.id).await?;
+            self.mark_applied(&context).await?;
             user
         };
         let reset_done = plan.counter_reset(user.last_traffic_reset_at);
@@ -1692,11 +1699,15 @@ impl<'a> Fulfillment<'a> {
         Ok(())
     }
 
-    async fn mark_applied(&self, order_id: OrderId) -> Result<(), Halt> {
-        let mut conn = self.services.store().conn().await?;
-        conn.orders()
-            .mark_plan_applied(order_id, self.services.now())
+    async fn mark_applied(&self, context: &Context) -> Result<(), Halt> {
+        let mut tx = self.services.store().begin().await?;
+        tx.orders()
+            .mark_plan_applied(context.order.id, self.services.now())
             .await?;
+        tx.subscriptions()
+            .forget_tariff_parts(context.subscription.id, TariffParts::ALL)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 

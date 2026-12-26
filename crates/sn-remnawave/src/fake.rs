@@ -1159,6 +1159,7 @@ impl RemnawaveApi for FakeRemnawave {
     }
 
     async fn bulk_update_squads(&self, request: &BulkSquadsRequest) -> RemnaResult<()> {
+        self.updating("bulk_update_squads").await;
         self.run("bulk_update_squads", args(request), |state| {
             for id in &request.user_ids {
                 if let Some(user) = state.users.get_mut(&id.0) {

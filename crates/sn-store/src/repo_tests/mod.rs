@@ -18,5 +18,6 @@ mod races;
 mod sessions;
 mod subscription_events;
 mod subscription_traffic;
+mod tariff_lags;
 mod tariffs;
 mod tickets;

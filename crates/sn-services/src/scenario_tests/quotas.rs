@@ -2,9 +2,10 @@ use crate::FixedClock;
 use crate::checkout::testkit::*;
 use crate::checkout::{Channel, CheckoutResult, ItemCheckoutRequest, ItemRequest};
 use crate::fulfillment::FulfillmentOutcome;
+use crate::tariffs::ApplyReport;
 use chrono::{DateTime, Duration, Utc};
 use sn_domain::alerts::AlertKind;
-use sn_domain::ids::ClientId;
+use sn_domain::ids::{AdminId, ClientId};
 use sn_domain::module::ModuleId;
 use sn_domain::order::{Order, OrderStatus};
 use sn_domain::payment::{RefundMethod, RefundSubscriptionAction, providers};
@@ -250,18 +251,24 @@ impl Stand {
         conn.tariffs().get(stored.tariff_id.unwrap()).await.unwrap()
     }
 
-    async fn apply(&self, before: &Tariff, squads: &[u128]) -> Tariff {
-        let mut after = before.clone();
-        after.squads = squads.iter().map(|n| squad(*n)).collect();
-        let report = self
+    async fn press(&self, tariff: &Tariff, squads: &[u128]) -> (Tariff, ApplyReport) {
+        let mut form = tariff.clone();
+        form.squads = squads.iter().map(|n| squad(*n)).collect();
+        let input = serde_json::from_value(serde_json::to_value(&form).unwrap()).unwrap();
+        let (saved, report) = self
             .kit
             .services
             .tariffs()
-            .apply_to_subscribers(before, &after)
+            .update_and_apply(tariff.id, &input, AdminId(1), true)
             .await
             .unwrap();
+        (saved, report.unwrap())
+    }
+
+    async fn apply(&self, before: &Tariff, squads: &[u128]) -> Tariff {
+        let (saved, report) = self.press(before, squads).await;
         assert_eq!(report.failed, 0);
-        after
+        saved
     }
 }
 
@@ -655,6 +662,63 @@ async fn массовая_смена_сквадов_тарифа_не_возвр
     );
     assert_eq!(s.lift(60 * 24).await, 0);
     assert_eq!(s.squads(&sub).await, [1, 9]);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn досылка_сквадов_не_возвращает_снятое_квотой() {
+    let Some(s) = stand().await else { return };
+    let (_, cut) = s.cut_one(8_070, &quota(10.0)).await;
+    let tariff = s.tariff_of(&cut).await;
+    let (_, free) = s.buyer(&tariff, 8_071).await;
+    let (_, late) = s.buyer(&tariff, 8_072).await;
+    s.scan().await;
+    for _ in 0..2 {
+        s.kit
+            .remna
+            .fail_on("bulk_update_squads", Fault::Unavailable);
+    }
+    let (tariff, report) = s.press(&tariff, &[1, 2, 3]).await;
+    assert_eq!((report.users, report.failed), (3, 3));
+    assert_eq!(s.squads(&cut).await, [1]);
+    s.spend(&late, GAMES, gib(12));
+    assert_eq!(s.scan().await.cut, 1);
+    assert_eq!(s.squads(&late).await, [1]);
+
+    let (tariff, report) = s.press(&tariff, &[1, 2, 3]).await;
+
+    assert_eq!((report.users, report.failed), (3, 0));
+    assert_eq!(s.squads(&cut).await, [1, 3]);
+    assert_eq!(s.squads(&late).await, [1, 3]);
+    assert_eq!(s.squads(&free).await, [1, 2, 3]);
+    assert_eq!(s.lift(60 * 24).await, 2);
+    for sub in [&cut, &late, &free] {
+        assert_eq!(s.squads(sub).await, [1, 2, 3]);
+    }
+
+    let calls = s.kit.remna.calls_of("bulk_update_squads").len();
+    let (_, report) = s.press(&tariff, &[1, 2, 3]).await;
+    assert_eq!((report.users, report.failed), (0, 0));
+    assert_eq!(s.kit.remna.calls_of("bulk_update_squads").len(), calls);
+    s.kit.db.cleanup().await;
+}
+
+#[tokio::test]
+async fn снятая_до_повтора_квота_не_мешает_досылке_сквадов() {
+    let Some(s) = stand().await else { return };
+    let (_, cut) = s.cut_one(8_075, &quota(10.0)).await;
+    let tariff = s.tariff_of(&cut).await;
+    s.kit
+        .remna
+        .fail_on("bulk_update_squads", Fault::ServerError);
+    let (tariff, report) = s.press(&tariff, &[1, 2, 3]).await;
+    assert_eq!((report.users, report.failed), (1, 1));
+    assert_eq!(s.lift(60 * 24).await, 1);
+
+    let (_, report) = s.press(&tariff, &[1, 2, 3]).await;
+
+    assert_eq!((report.users, report.failed), (1, 0));
+    assert_eq!(s.squads(&cut).await, [1, 2, 3]);
     s.kit.db.cleanup().await;
 }
 
