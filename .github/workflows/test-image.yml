@@ -1,0 +1,39 @@
+name: Test database image
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 3 1 * *'
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/test-image.yml
+      - .github/copy_test_image.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-image
+
+jobs:
+  copy:
+    if: github.repository == 'STEALTHNET-APP/STEALTHNET-RW-SYSTEM'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: copy the database image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash .github/copy_test_image.sh ghcr.io/stealthnet-app/stealthnet-rw-system:test-postgres-16 \
+            mirror.gcr.io/library/postgres:16-alpine \
+            public.ecr.aws/docker/library/postgres:16-alpine \
+            docker.io/library/postgres:16-alpine

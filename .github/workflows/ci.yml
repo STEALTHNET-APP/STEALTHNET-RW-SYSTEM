@@ -25,6 +25,7 @@ jobs:
       - run: python3 tests/ci/release_telegram_test.py
       - run: bash tests/ci/publish_image_test.sh
       - run: bash tests/ci/test_part_test.sh
+      - run: bash tests/ci/test_database_test.sh
 
   clippy:
     runs-on: ubuntu-24.04
@@ -43,21 +44,6 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: sn_test
-          POSTGRES_INITDB_ARGS: -c max_locks_per_transaction=256 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d sn_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
       SN_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/sn_test
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -65,6 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash tests/ci/test_database.sh
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
