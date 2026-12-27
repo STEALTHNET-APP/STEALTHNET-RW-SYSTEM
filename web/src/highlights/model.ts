@@ -12,6 +12,7 @@ export type Highlight = {
 };
 
 export type Place = 'miniapp' | 'cabinet';
+export type Loaded = { banner: HighlightBanner; ok: boolean };
 export type Spot = { item: number; banner: number };
 export type Gesture = 'next' | 'back' | 'close' | null;
 export type HighlightTarget = { to?: string; url?: string };
@@ -56,6 +57,10 @@ export function stepFrom(list: Highlight[], at: Spot, way: 'next' | 'back'): Spo
 export function imageAhead(list: Highlight[], at: Spot): string | null {
   const next = stepFrom(list, at, 'next');
   return next ? (list[next.item]?.banners[next.banner]?.image ?? null) : null;
+}
+
+export function shownWhile(next: HighlightBanner, ready: Loaded | null): HighlightBanner {
+  return ready?.ok && ready.banner.image !== next.image ? ready.banner : next;
 }
 
 export function gestureOf(move: { dx: number; dy: number; ms: number; x: number; width: number }): Gesture {

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { t, useLang } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { wordsOf } from './Highlights';
-import { gestureOf, imageAhead, stepFrom, type Highlight, type HighlightTarget, type Spot } from './model';
+import { gestureOf, imageAhead, shownWhile, stepFrom, type Gesture, type Highlight, type HighlightTarget, type Loaded, type Spot } from './model';
 import { holdHighlights } from './openState';
 
 type Props = {
@@ -47,9 +47,12 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
   const card = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const touch = useRef<Touch | null>(null);
+  const lifted = useRef<Gesture>(null);
+  const act = useRef<(gesture: Gesture) => void>(() => undefined);
+  const wanted = useRef('');
   const [at, setAt] = useState<Spot>({ item: start, banner: 0 });
   const [round, setRound] = useState(0);
-  const [ready, setReady] = useState<{ image: string; ok: boolean } | null>(null);
+  const [ready, setReady] = useState<Loaded | null>(null);
   const [stopped, setStopped] = useState(false);
   const [held, setHeld] = useState(false);
   const calm = useCalm();
@@ -60,10 +63,12 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
   const banner = item.banners[spot]!;
   const title = wordsOf(item.title, lang);
   const total = item.banners.length;
-  const loaded = ready?.image === banner.image;
+  const loaded = ready?.banner.image === banner.image;
+  const shown = shownWhile(banner, ready);
+  const pictures = shown.image === banner.image ? [banner.image] : [shown.image, banner.image];
   const ahead = loaded ? imageAhead(list, { item: at.item, banner: spot }) : null;
   const running = loaded && !stopped && !held && !away && !calm;
-  const button = banner.button;
+  const button = shown.button;
   const label = button ? wordsOf(button.label, lang) : '';
   const goal = button && label ? target(button.to) : null;
 
@@ -81,12 +86,19 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
     const still = (event: Event) => event.preventDefault();
     box.addEventListener('wheel', still, { passive: false });
     box.addEventListener('touchmove', still, { passive: false });
-    const surface = stage.current;
-    surface?.addEventListener('touchend', still, { passive: false });
+    stage.current?.addEventListener(
+      'touchend',
+      (event) => {
+        event.preventDefault();
+        const gesture = lifted.current;
+        lifted.current = null;
+        act.current(gesture);
+      },
+      { passive: false },
+    );
     return () => {
       box.removeEventListener('wheel', still);
       box.removeEventListener('touchmove', still);
-      surface?.removeEventListener('touchend', still);
       release();
       box.close();
       if (back instanceof HTMLElement && back.isConnected) {
@@ -101,6 +113,21 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
       image.src = ahead;
     }
   }, [ahead]);
+
+  useLayoutEffect(() => {
+    wanted.current = banner.image;
+  }, [banner.image]);
+
+  const settle = (image: string, ok: boolean) => {
+    if (wanted.current === image) {
+      setReady({ banner, ok });
+    }
+  };
+
+  const onLoad = (image: string, picture: HTMLImageElement) => {
+    const done = () => settle(image, true);
+    picture.decode().then(done, done);
+  };
 
   const go = (way: 'next' | 'back') => {
     const next = stepFrom(list, { item: at.item, banner: spot }, way);
@@ -150,10 +177,23 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
     shift(0);
   };
 
+  const perform = (gesture: Gesture) => {
+    if (gesture === 'close') {
+      onClose();
+    } else if (gesture) {
+      go(gesture);
+    }
+  };
+
+  useLayoutEffect(() => {
+    act.current = perform;
+  });
+
   const onDown = (event: PointerEvent<HTMLDivElement>) => {
     if (touch.current || event.button !== 0) {
       return;
     }
+    lifted.current = null;
     touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp };
     event.currentTarget.setPointerCapture(event.pointerId);
     setHeld(true);
@@ -175,17 +215,17 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
     const box = event.currentTarget.getBoundingClientRect();
     const gesture = gestureOf({ dx: event.clientX - from.x, dy: event.clientY - from.y, ms: event.timeStamp - from.at, x: from.x - box.left, width: box.width });
     letGo();
-    if (gesture === 'close') {
-      onClose();
-    } else if (gesture) {
-      go(gesture);
+    if (event.pointerType === 'touch') {
+      lifted.current = gesture;
+    } else {
+      perform(gesture);
     }
   };
 
   return (
     <dialog
       ref={dialog}
-      className={banner.lit ? 'hv lit' : 'hv'}
+      className={shown.lit ? 'hv lit' : 'hv'}
       aria-label={title}
       tabIndex={-1}
       onKeyDown={onKey}
@@ -204,16 +244,18 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
       </button>
       <div className="hv-card" ref={card}>
         <div className="hv-stage" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={letGo} onContextMenu={(event) => event.preventDefault()}>
-          {loaded && ready.ok ? <div className="hv-fill" style={{ backgroundImage: `url("${banner.image}")` }} /> : null}
-          <img
-            key={banner.image}
-            src={banner.image}
-            alt={t('Баннер {n} из {total}', { n: spot + 1, total })}
-            draggable={false}
-            data-ready={loaded ? '' : undefined}
-            onLoad={() => setReady({ image: banner.image, ok: true })}
-            onError={() => setReady({ image: banner.image, ok: false })}
-          />
+          {ready?.ok ? <div className="hv-fill" style={{ backgroundImage: `url("${shown.image}")` }} /> : null}
+          {pictures.map((image) => (
+            <img
+              key={image}
+              src={image}
+              alt={image === banner.image ? t('Баннер {n} из {total}', { n: spot + 1, total }) : ''}
+              draggable={false}
+              data-ready={ready?.ok && image === shown.image ? '' : undefined}
+              onLoad={(event) => onLoad(image, event.currentTarget)}
+              onError={() => settle(image, false)}
+            />
+          ))}
           {loaded && !ready.ok ? <p className="hv-fail">{t('Картинка не загрузилась')}</p> : null}
         </div>
         <div className="hv-top">
@@ -254,7 +296,7 @@ export function HighlightsViewer({ list, start, target, onUrl, onClose, frame }:
       <button type="button" className="hv-side" aria-label={t('Дальше')} onClick={() => go('next')}>
         <Icon name="chevron-right" size={24} />
       </button>
-      {frame?.(onClose, banner.lit === true)}
+      {frame?.(onClose, shown.lit === true)}
     </dialog>
   );
 }

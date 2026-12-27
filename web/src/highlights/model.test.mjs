@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { cabinetTarget, gestureOf, highlightsIn, imageAhead, inTheme, leadsTo, stepFrom } = await import('./model.ts');
+const { cabinetTarget, gestureOf, highlightsIn, imageAhead, inTheme, leadsTo, shownWhile, stepFrom } = await import('./model.ts');
 const { highlightsOpen, holdHighlights, onHighlightsOpen } = await import('./openState.ts');
 
 const item = (name, banners, more = {}) => ({
@@ -36,6 +36,16 @@ test('заранее грузится только следующий банне
   assert.equal(imageAhead(list, { item: 0, banner: 0 }), '/a-1.jpg');
   assert.equal(imageAhead(list, { item: 0, banner: 1 }), '/b-0.jpg');
   assert.equal(imageAhead(list, { item: 1, banner: 0 }), null);
+});
+
+test('пока новый баннер грузится, на экране остаётся прежний', () => {
+  const [a, b] = item('a', 2).banners;
+  assert.equal(shownWhile(a, null), a);
+  assert.equal(shownWhile(b, { banner: a, ok: true }), a);
+  assert.equal(shownWhile(b, { banner: a, ok: false }), b);
+  assert.equal(shownWhile(b, { banner: b, ok: true }), b);
+  const same = { ...a, button: { label: { ru: 'Купить' }, to: 'plans' } };
+  assert.equal(shownWhile(same, { banner: a, ok: true }), same);
 });
 
 test('в светлой теме берётся светлая картинка, а без неё — основная', () => {
