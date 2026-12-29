@@ -1,4 +1,5 @@
 use crate::Actor;
+use crate::audit_journal::labels::label;
 use crate::autorenew::AUTORENEW_METHOD;
 use crate::checkout::cancel_at_providers;
 use crate::error::{ServiceError, ServiceResult};
@@ -25,7 +26,7 @@ use sn_domain::paging::{Page, PageRequest};
 use sn_domain::payment::{CLIENT_DELETED_REASON, Payment, PaymentStatus, ProviderId};
 use sn_domain::plan::{CurrentTariff, PlanKind, classify};
 use sn_domain::pricing::{AdjustmentSource, Quote, QuoteLine, QuoteLineKind};
-use sn_domain::subscription::Subscription;
+use sn_domain::subscription::{Subscription, SubscriptionKind};
 use sn_domain::support::{TicketFilter, TicketStatus};
 use sn_domain::tariff::{DevicePolicy, Tariff, TariffSnapshot, months_for_days};
 use sn_domain::till::Till;
@@ -33,8 +34,8 @@ use sn_domain::traffic::{GIB, TrafficPolicy};
 use sn_modules::catalog::antibot::signups::{self, Via};
 use sn_modules::catalog::start_param;
 use sn_store::{
-    AppFree, AppFreeStatus, ClientFilter, ClientHistoryEntry, ClientListItem, ClientPerson, Db,
-    LockSpace, NewClient, StoreError, Tx,
+    AppFree, AppFreeStatus, AuditRecord, ClientFilter, ClientHistoryEntry, ClientListItem,
+    ClientPerson, Db, LockSpace, NewClient, StoreError, Tx, audit_entity,
 };
 use std::collections::HashMap;
 use tracing::Instrument;
@@ -160,6 +161,8 @@ pub enum HistoryRecord {
     },
     Audit {
         action: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<&'static str>,
         actor_kind: String,
         actor_id: Option<i64>,
         actor_email: Option<String>,
@@ -187,9 +190,78 @@ pub(crate) fn admin_event(event: DomainEvent) -> DomainEvent {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistorySubscription {
+    pub id: SubscriptionId,
+    pub kind: SubscriptionKind,
+    pub tariff_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<usize>,
+    pub closed: bool,
+}
+
+fn history_subscriptions(
+    list: Vec<Subscription>,
+    tariffs: &HashMap<TariffId, String>,
+) -> HashMap<SubscriptionId, HistorySubscription> {
+    let several = list.len() > 1;
+    let mut live: Vec<SubscriptionId> = list
+        .iter()
+        .filter(|subscription| subscription.ended_at.is_none())
+        .map(|subscription| subscription.id)
+        .collect();
+    live.sort_by_key(|id| id.0);
+    list.into_iter()
+        .map(|subscription| {
+            let number = (live.len() > 1)
+                .then(|| live.iter().position(|id| *id == subscription.id))
+                .flatten()
+                .map(|index| index + 1);
+            let brief = HistorySubscription {
+                id: subscription.id,
+                kind: subscription.kind,
+                tariff_name: subscription
+                    .tariff_id
+                    .and_then(|id| tariffs.get(&id).cloned()),
+                client_name: subscription.client_name,
+                username: subscription.remna.map(|link| link.username),
+                number,
+                closed: several && subscription.ended_at.is_some(),
+            };
+            (brief.id, brief)
+        })
+        .collect()
+}
+
+fn event_subscription(event: &DomainEvent) -> Option<SubscriptionId> {
+    match event {
+        DomainEvent::SubscriptionStatusChanged {
+            subscription_id, ..
+        } => Some(*subscription_id),
+        _ => None,
+    }
+}
+
+fn audit_subscription(record: &AuditRecord) -> Option<SubscriptionId> {
+    match (record.entity_kind.as_deref(), record.entity_id) {
+        (Some(audit_entity::SUBSCRIPTION), Some(id)) => Some(SubscriptionId(id)),
+        _ => record
+            .details
+            .get("subscription_id")
+            .and_then(serde_json::Value::as_i64)
+            .map(SubscriptionId),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HistoryItem {
     pub at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<HistorySubscription>,
     #[serde(flatten)]
     pub record: HistoryRecord,
 }
@@ -1537,6 +1609,8 @@ impl<'a> ClientOps<'a> {
             .into_iter()
             .map(|t| (t.id, t.name))
             .collect();
+        let subscriptions =
+            history_subscriptions(conn.subscriptions().by_client(id).await?, &tariffs);
         let credits: Vec<EventId> = feed
             .items
             .iter()
@@ -1666,6 +1740,15 @@ impl<'a> ClientOps<'a> {
             .items
             .into_iter()
             .map(|item| {
+                let subscription = match &item.entry {
+                    ClientHistoryEntry::Payment(payment) => orders
+                        .get(&payment.order_id)
+                        .and_then(|order| order.subscription_id),
+                    ClientHistoryEntry::Order(order) => order.subscription_id,
+                    ClientHistoryEntry::Event(stored) => event_subscription(&stored.event),
+                    ClientHistoryEntry::Audit(record) => audit_subscription(record),
+                }
+                .and_then(|id| subscriptions.get(&id).cloned());
                 let record = match item.entry {
                     ClientHistoryEntry::Payment(payment) => HistoryRecord::Payment {
                         order: orders
@@ -1714,6 +1797,7 @@ impl<'a> ClientOps<'a> {
                             .ext_module
                             .as_ref()
                             .map(|id| modules.get(id).cloned().unwrap_or_else(|| id.clone())),
+                        title: label(&record.action).map(|label| label.title),
                         action: record.action,
                         actor_kind: record.actor_kind,
                         actor_id: record.actor_id,
@@ -1724,6 +1808,7 @@ impl<'a> ClientOps<'a> {
                 };
                 HistoryItem {
                     at: item.at,
+                    subscription,
                     record,
                 }
             })

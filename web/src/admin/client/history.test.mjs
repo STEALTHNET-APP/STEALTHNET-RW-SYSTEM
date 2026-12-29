@@ -209,3 +209,62 @@ test('выдача администратором показывает объё�
   assert.equal(flat(grantLine({}).what), 'Выдана «Базовый» на 7 дней');
   assert.equal(grantLine({}).note, 'Без оплаты, администратор');
 });
+
+const about = (subscription, action = 'subscription.add_days', details = { days: 2 }, title) =>
+  historyLine(
+    { type: 'audit', at: '2026-12-26T10:00:00Z', action, title, actor_kind: 'system', actor_id: null, actor_email: null, module: null, entity_kind: 'subscription', entity_id: 3, details, subscription },
+    0,
+    who,
+  );
+const plan = (over = {}) => ({ id: 3, kind: 'paid', tariff_name: 'Стандарт', closed: false, ...over });
+
+test('действие с подпиской называет её тариф и номер', () => {
+  assert.equal(about(plan()).sub, 'Подписка «Стандарт»');
+  assert.equal(about(plan({ number: 2 })).sub, 'Подписка 2 «Стандарт»');
+  assert.equal(about(plan({ closed: true })).sub, 'Подписка «Стандарт», завершена');
+  assert.equal(about(plan({ number: 1, client_name: 'Дом' })).sub, 'Подписка 1 «Стандарт», у клиента «Дом»');
+  assert.equal(about(plan({ kind: 'trial' })).sub, 'Пробная подписка «Стандарт»');
+  assert.equal(about(plan({ kind: 'trial', tariff_name: 'Пробный период' })).sub, 'Пробная подписка');
+});
+
+test('подписка без тарифа названа именем в Remnawave, а без него строки нет', () => {
+  assert.equal(about(plan({ tariff_name: null, username: 'user_7' })).sub, 'Подписка user_7');
+  assert.equal(about(plan({ tariff_name: null, username: 'user_7', number: 2 })).sub, 'Подписка 2');
+  assert.equal(about(plan({ tariff_name: null })).sub, '');
+  assert.equal(about(undefined).sub, '');
+});
+
+test('окончание срока говорит, какая подписка истекла', () => {
+  const line = historyLine(
+    { type: 'event', at: '2026-12-28T17:00:00Z', kind: 'subscription_status_changed', event: { type: 'subscription_status_changed', to: 'expired' }, ticket: null, subscription: plan() },
+    0,
+    who,
+  );
+  assert.equal(line.what, 'Подписка истекла');
+  assert.equal(line.sub, 'Подписка «Стандарт»');
+});
+
+test('завершение подписки написано словами', () => {
+  const line = about(plan({ closed: true }), 'subscription.ended', { ended_after_days: 90 });
+  assert.equal(line.what.replaceAll('\u00a0', ' '), 'Подписка завершена: 90 дней без продления');
+  assert.equal(line.sub, 'Подписка «Стандарт»');
+  assert.equal(about(plan(), 'subscription.ended', {}).what, 'Подписка завершена');
+});
+
+test('действие без своей строки берёт подпись из журнала', () => {
+  assert.equal(about(plan(), 'subscription.module_grant', {}, 'Подписка выдана модулем').what, 'Подписка выдана модулем');
+  assert.equal(about(plan(), 'subscription.unknown', {}).what, 'Действие: subscription.unknown');
+});
+
+test('оплата не повторяет тариф, но говорит номер подписки', () => {
+  const paid = (order, subscription) =>
+    historyLine(
+      { type: 'payment', at: '2026-12-25T10:00:00Z', payment: { id: 'x', number: 5, status: 'paid', amount: { minor: 30000, currency: 'RUB' }, provider: 'yookassa', method: null }, order: { kind: 'renewal', tariff_name: 'Стандарт', days: 30, ...order }, subscription },
+      0,
+      who,
+    ).sub;
+  assert.equal(paid({}, plan()), '');
+  assert.equal(paid({}, plan({ number: 2 })), 'Подписка 2');
+  assert.equal(paid({ tariff_name: null }, plan()), 'Подписка «Стандарт»');
+  assert.equal(paid({}, undefined), '');
+});

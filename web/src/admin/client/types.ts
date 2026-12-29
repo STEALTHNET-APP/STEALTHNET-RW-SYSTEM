@@ -151,7 +151,17 @@ export type ReferralCredit = {
   order: OrderBrief | null;
 };
 
-export type HistoryItem = { at: string } & (
+export type HistorySubscription = {
+  id: number;
+  kind: string;
+  tariff_name: string | null;
+  client_name?: string;
+  username?: string;
+  number?: number;
+  closed: boolean;
+};
+
+export type HistoryItem = { at: string; subscription?: HistorySubscription } & (
   | {
       type: 'payment';
       payment: {
@@ -178,6 +188,7 @@ export type HistoryItem = { at: string } & (
   | {
       type: 'audit';
       action: string;
+      title?: string;
       actor_kind: string;
       actor_id: number | null;
       actor_email: string | null;

@@ -470,6 +470,7 @@ function ClientDesktop() {
                 <span className="cc-small muted">{line.when}</span>
                 <span className="cc-col" style={{ minWidth: 0 }}>
                   <span style={{ fontWeight: 600 }}>{line.what}</span>
+                  {line.sub ? <span className="cc-small">{line.sub}</span> : null}
                   {line.from ? <CreditFrom from={line.from} className="cc-small cc-his-from" /> : null}
                   {line.note ? <span className="cc-small muted">{line.note}</span> : null}
                   {refundsOk && line.refund ? (

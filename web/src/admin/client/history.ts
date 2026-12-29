@@ -1,9 +1,9 @@
 import { count, dateLong, days, money, moneyExact, periodLabel, timeHM, traffic, type Money } from '../../lib/format';
 import { START_VIA_TEXT, startMark, startVia } from '../../lib/utmTags';
 import { personTitle, referralCode, referralHistory } from './referralModel';
-import type { Amount, HistoryItem, OrderBrief, Person, ReferralCredit } from './types';
+import type { Amount, HistoryItem, HistorySubscription, OrderBrief, Person, ReferralCredit } from './types';
 
-export type HistoryLine = { key: string; when: string; what: string; note: string; sum: string; refund?: number; from?: HistoryFrom };
+export type HistoryLine = { key: string; when: string; what: string; sub: string; note: string; sum: string; refund?: number; from?: HistoryFrom };
 
 export type HistoryFrom = { clientId: number; name: string; payment: number; date: string };
 
@@ -276,7 +276,34 @@ const BULK_BALANCE: Record<string, string> = {
   'client.balance_debit_undone': 'Списание с баланса отменено',
 };
 
+function subscriptionText(sub: HistorySubscription): string {
+  const trial = sub.kind === 'trial';
+  const named = sub.tariff_name && !(trial && sub.tariff_name === 'Пробный период') ? `«${sub.tariff_name}»` : null;
+  const known = named ?? (trial || sub.number ? null : (sub.username ?? null));
+  if (!known && !trial && !sub.number) {
+    return '';
+  }
+  const head = [trial ? 'Пробная подписка' : 'Подписка', sub.number ? String(sub.number) : null, known].filter(Boolean).join(' ');
+  return [head, sub.client_name ? `у клиента «${sub.client_name}»` : null, sub.closed ? 'завершена' : null].filter(Boolean).join(', ');
+}
+
+function lineSubscription(item: HistoryItem): string {
+  const sub = item.subscription;
+  if (!sub) {
+    return '';
+  }
+  if ((item.type === 'payment' || item.type === 'order') && (item.order?.tariff_name || item.order?.kind === 'trial')) {
+    return sub.number ? `Подписка ${sub.number}` : '';
+  }
+  const ended = item.type === 'audit' && item.action === 'subscription.ended';
+  return subscriptionText(ended ? { ...sub, closed: false } : sub);
+}
+
 export function historyLine(item: HistoryItem, index: number, who: HistoryWho): HistoryLine {
+  return { ...describe(item, index, who), sub: lineSubscription(item) };
+}
+
+function describe(item: HistoryItem, index: number, who: HistoryWho): Omit<HistoryLine, 'sub'> {
   const base = { key: `${item.type}-${item.at}-${index}`, when: historyWhen(item.at) };
   switch (item.type) {
     case 'payment': {
@@ -468,6 +495,10 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
             pinned !== (details.was_pinned === true) ? (pinned ? 'срок закреплён' : 'закрепление снято') : null,
           ];
           return { ...base, what: switched ? (enabled ? 'Автопродление включено' : 'Автопродление выключено') : 'Автопродление изменено', note: notes.filter(Boolean).join(', '), sum: '' };
+        }
+        case 'subscription.ended': {
+          const n = num(details.ended_after_days);
+          return { ...base, what: n ? `Подписка завершена: ${days(n)} без продления` : 'Подписка завершена', note: actor, sum: '' };
         }
         case 'subscription.remove_days': {
           const n = num(details.days);
@@ -667,7 +698,7 @@ export function historyLine(item: HistoryItem, index: number, who: HistoryWho): 
           return { ...base, what: 'Повторена выдача подарка за друга', note: friend ? `${actor}, за клиента №${friend}` : actor, sum: '' };
         }
         default:
-          return { ...base, what: AUDIT_TEXT[item.action] ?? `Действие: ${item.action}`, note: actor, sum: '' };
+          return { ...base, what: AUDIT_TEXT[item.action] ?? item.title ?? `Действие: ${item.action}`, note: actor, sum: '' };
       }
     }
   }

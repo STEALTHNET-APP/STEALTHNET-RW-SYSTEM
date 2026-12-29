@@ -244,7 +244,7 @@ Authorization: Bearer snk_…
 | `GET /api/admin/clients?limit=50` | `clients_read` | Список клиентов; условия — те же параметры, что в адресе страницы «Клиенты»: `tariff`, `category` (номера через запятую), `extra_from`, `extra_to` (доп. устройства, 0–1000), `status`, `ends`, `ended`, `autorenew`, `connected` (`never`/`online`), `connected_days`, `idle_days`, `source`, `lang`, `from`, `to` (RFC 3339), `paid`, `paid_from`, `paid_to`, `balance`, `telegram`, `email`, `bot_stopped`, `tariff_blocked`, `invited`, `invites` (`yes`/`no`), `utm`, `q`; условия про деньги — с правом `money` |
 | `GET /api/admin/clients/segments` | `clients_read` | Сколько клиентов в каждом состоянии; с теми же условиями — внутри отбора |
 | `GET /api/admin/clients/{id}` | `clients_read` | Карточка клиента; балансы и сумма оплат — с правом `clients_finance` или `money` |
-| `GET /api/admin/clients/{id}/history?limit=50` | `clients_read` | История клиента; платежи и начисления — с правом `clients_finance` или `money` |
+| `GET /api/admin/clients/{id}/history?limit=50` | `clients_read` | История клиента; платежи и начисления — с правом `clients_finance` или `money`. У события о подписке есть `subscription`: `id`, `kind`, `tariff_name` (нынешний тариф), `number` (если действующих несколько), `closed`; у действия из журнала — подпись `title` |
 | `GET /api/admin/subscriptions/{id}` | `clients_read` | Подписка |
 | `POST /api/admin/clients/{id}/message` с `{"text": "…"}` | `clients_write` | Сообщение клиенту в бот |
 | `POST /api/admin/ext-modules/me/alerts` | `clients_read` | [Сообщить менеджерам о призе](#приз-который-выдаёт-администратор) |

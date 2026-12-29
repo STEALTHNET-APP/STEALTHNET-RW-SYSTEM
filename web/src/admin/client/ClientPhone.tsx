@@ -972,6 +972,7 @@ export function ClientPhone() {
               <div key={l.key} className="pc-hist">
                 <span className="pc-hist-text">
                   <b>{l.what}</b>
+                  {l.sub ? <span className="pc-small">{l.sub}</span> : null}
                   {l.from ? <CreditFrom from={l.from} className="pc-small pc-his-from" /> : null}
                   {l.note && (l.from || history?.items[index]?.type === 'payment') ? <span className="pc-small pc-muted">{l.note}</span> : null}
                   <span className="pc-small pc-muted">{l.when}</span>

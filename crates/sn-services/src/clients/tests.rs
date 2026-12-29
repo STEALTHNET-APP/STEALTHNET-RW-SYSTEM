@@ -597,3 +597,133 @@ async fn списание_на_ручной_проверке_видно_в_ис�
     );
     kit.db.cleanup().await;
 }
+
+#[tokio::test]
+async fn история_называет_подписку_каждого_события() {
+    let Some(kit) = kit().await else { return };
+    let services = &kit.services;
+    let buyer = client(services, 409).await;
+    let stranger = client(services, 410).await;
+    let shelf = category(services, "Личные").await;
+    let first = tariff(services, shelf, "Первый", TrafficPolicy::UNLIMITED, vec![]).await;
+    let second = tariff(services, shelf, "Второй", TrafficPolicy::UNLIMITED, vec![]).await;
+    let mut tx = services.store().begin().await.unwrap();
+    let mut ids = Vec::new();
+    for (owner, tariff_id) in [
+        (buyer, first.id),
+        (buyer, first.id),
+        (buyer, second.id),
+        (stranger, second.id),
+    ] {
+        let subscription = tx
+            .subscriptions()
+            .create(&sn_store::NewSubscription {
+                client_id: owner,
+                tariff_id: Some(tariff_id),
+                kind: SubscriptionKind::Paid,
+                extra_devices: 0,
+                autorenew: sn_domain::subscription::AutoRenewState::default(),
+            })
+            .await
+            .unwrap();
+        ids.push(subscription.id);
+    }
+    tx.subscriptions()
+        .end(ids[0], services.now())
+        .await
+        .unwrap();
+    for (action, kind, entity, details) in [
+        (
+            "subscription.ended",
+            audit_entity::SUBSCRIPTION,
+            ids[0].0,
+            serde_json::json!({ "ended_after_days": 90 }),
+        ),
+        (
+            "subscription.add_days",
+            audit_entity::SUBSCRIPTION,
+            ids[2].0,
+            serde_json::json!({ "days": 2 }),
+        ),
+        (
+            "client.grant",
+            audit_entity::CLIENT,
+            buyer.0,
+            serde_json::json!({ "subscription_id": ids[1] }),
+        ),
+        (
+            "client.note",
+            audit_entity::CLIENT,
+            buyer.0,
+            serde_json::json!({ "subscription_id": ids[3] }),
+        ),
+    ] {
+        tx.audit()
+            .record(&Actor::System.audit(action, kind, Some(entity), details))
+            .await
+            .unwrap();
+    }
+    tx.events()
+        .push(&DomainEvent::SubscriptionStatusChanged {
+            subscription_id: ids[1],
+            client_id: buyer,
+            from: None,
+            to: sn_domain::subscription::SubscriptionStatus::Expired,
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let page = services
+        .clients()
+        .history(buyer, PageRequest::default(), false)
+        .await
+        .unwrap();
+    let named = |wanted: &str| {
+        page.items
+            .iter()
+            .find(|item| match &item.record {
+                HistoryRecord::Audit { action, .. } => action == wanted,
+                HistoryRecord::Event { kind, .. } => kind == wanted,
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("нет записи {wanted}"))
+            .subscription
+            .as_ref()
+            .map(|s| (s.id, s.tariff_name.as_deref(), s.number, s.closed))
+    };
+    assert_eq!(
+        named("subscription.ended"),
+        Some((ids[0], Some("Первый"), None, true))
+    );
+    assert_eq!(
+        named("subscription.add_days"),
+        Some((ids[2], Some("Второй"), Some(2), false))
+    );
+    assert_eq!(
+        named("client.grant"),
+        Some((ids[1], Some("Первый"), Some(1), false))
+    );
+    assert_eq!(
+        named("subscription_status_changed"),
+        Some((ids[1], Some("Первый"), Some(1), false))
+    );
+    assert_eq!(
+        named("client.note"),
+        None,
+        "чужая подписка в истории не называется"
+    );
+    let title = page.items.iter().find_map(|item| match &item.record {
+        HistoryRecord::Audit { action, title, .. } if action == "subscription.ended" => *title,
+        _ => None,
+    });
+    assert_eq!(title, Some("Подписка закончилась"));
+
+    let single = services
+        .clients()
+        .history(stranger, PageRequest::default(), false)
+        .await
+        .unwrap();
+    assert!(single.items.iter().all(|item| item.subscription.is_none()));
+    kit.db.cleanup().await;
+}
