@@ -114,7 +114,7 @@ function trialName(order: OrderBrief): string {
   return `Пробный период${variant}`;
 }
 
-function bought(order: OrderBrief | null): string {
+export function bought(order: OrderBrief | null): string {
   if (!order) {
     return 'Оплата заказа';
   }

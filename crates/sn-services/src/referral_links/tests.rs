@@ -891,3 +891,97 @@ async fn раздел_рефералов_отдаёт_процент_тольк�
     assert_eq!(seen(true).await, 1);
     assert_eq!(seen(false).await, 0);
 }
+
+#[tokio::test]
+async fn начисления_по_приглашённому_сходятся_с_суммой_в_карточке() {
+    let Some(kit) = kit_with(vec![Arc::new(ReferralModule)]).await else {
+        return;
+    };
+    let actor = owner(&kit).await;
+    let ops = kit.services.referral_links();
+    let alice = person(&kit, 7_920_001, "Алиса", None).await;
+    let boris = person(&kit, 7_920_002, "Борис", None).await;
+    let vera = person(&kit, 7_920_003, "Вера", None).await;
+    ops.set_referrer(boris, alice, actor).await.unwrap();
+    ops.set_referrer(vera, alice, actor).await.unwrap();
+    let first = pay(&kit, boris, 10_000).await;
+    let second = pay(&kit, boris, 5_000).await;
+    pay(&kit, vera, 20_000).await;
+    let pool = kit.services.store().pool();
+    sqlx::query(
+        "UPDATE referral_credits SET reversal_target_minor = 1000, reversed_minor = 1000 \
+         WHERE payment_id = $1",
+    )
+    .bind(first.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    let currency = kit.services.settings().currency;
+    let other = match currency {
+        sn_domain::money::Currency::Rub => "USD",
+        sn_domain::money::Currency::Usd => "RUB",
+    };
+    for (id, referral, minor, code, at) in [
+        ("1", boris, 700, currency.code(), "2025-07-07T10:00:00Z"),
+        ("2", boris, 900, currency.code(), "2025-08-09T10:00:00Z"),
+        ("3", vera, 800, currency.code(), "2025-08-10T10:00:00Z"),
+        ("4", boris, 600, other, "2025-08-11T10:00:00Z"),
+    ] {
+        sqlx::query(
+            "INSERT INTO legacy_referral_credits \
+             (source, old_id, referrer_id, referral_id, amount_minor, currency, earned_at) \
+             VALUES ('test', $1, $2, $3, $4, $5, $6::timestamptz)",
+        )
+        .bind(id)
+        .bind(alice.0)
+        .bind(referral.0)
+        .bind(i64::from(minor))
+        .bind(code)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let mut found = Vec::new();
+    let mut after = None;
+    loop {
+        let page = ops
+            .bonuses(alice, boris, PageRequest::new(Some(3), after))
+            .await
+            .unwrap();
+        found.extend(page.items);
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    let amounts: Vec<i64> = found.iter().map(|bonus| bonus.amount.minor).collect();
+    assert_eq!(amounts, [1_500, 2_000, 900, 700]);
+    assert!(found.is_sorted_by(|a, b| a.at >= b.at));
+    let fresh = found[0].source.as_ref().unwrap();
+    assert_eq!((fresh.payment.number, fresh.percent), (second, 30));
+    assert_eq!(fresh.payment.amount.minor, 5_000);
+    assert_eq!(fresh.order.as_ref().and_then(|order| order.days), Some(30));
+    assert_eq!(
+        (found[1].granted.minor, found[1].reversed.minor),
+        (3_000, 1_000)
+    );
+    assert!(found[2].source.is_none() && found[3].source.is_none());
+    assert_eq!(found[3].at.to_rfc3339(), "2025-07-07T10:00:00+00:00");
+
+    let section = ops.section(alice, SectionSees::ALL, None).await.unwrap();
+    let row = section
+        .invited
+        .items
+        .iter()
+        .find(|row| row.client.client_id == boris)
+        .unwrap();
+    assert_eq!(row.bonus.unwrap().minor, amounts.iter().sum::<i64>());
+
+    let none = ops
+        .bonuses(boris, vera, PageRequest::new(None, None))
+        .await
+        .unwrap();
+    assert!(none.items.is_empty() && none.next.is_none());
+}

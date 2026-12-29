@@ -1,7 +1,7 @@
 use super::subscriptions::PAID_LIKE;
 use crate::error::StoreResult;
 use chrono::{DateTime, Utc};
-use sn_domain::ids::{AdminId, ClientId};
+use sn_domain::ids::{AdminId, ClientId, PaymentId};
 use sn_domain::money::{Currency, Money};
 use sn_domain::paging::{Page, PageRequest};
 use sqlx::PgConnection;
@@ -67,6 +67,31 @@ struct InvitedRow {
     deleted: bool,
     paid: bool,
     bonus_minor: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvitedBonus {
+    pub at: DateTime<Utc>,
+    pub level: i32,
+    pub granted: Money,
+    pub reversed: Money,
+    pub source: Option<BonusSource>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BonusSource {
+    pub payment_id: PaymentId,
+    pub percent: i32,
+}
+
+#[derive(sqlx::FromRow)]
+struct BonusRow {
+    at: DateTime<Utc>,
+    level: i32,
+    granted: i64,
+    reversed: i64,
+    payment_id: Option<i64>,
+    percent: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +223,57 @@ impl<'c> ReferralsRepo<'c> {
                 deleted: row.deleted,
                 paid: row.paid,
                 bonus: Money::new(row.bonus_minor, currency),
+            })
+            .take(page.limit as usize)
+            .collect();
+        Ok(Page {
+            items,
+            next: more.then(|| offset + i64::from(page.limit)),
+        })
+    }
+
+    pub async fn bonuses(
+        &mut self,
+        referrer: ClientId,
+        referral: ClientId,
+        currency: Currency,
+        page: PageRequest,
+    ) -> StoreResult<Page<InvitedBonus>> {
+        let offset = page.after.unwrap_or(0).max(0);
+        let rows: Vec<BonusRow> = sqlx::query_as(
+            "SELECT at, level, granted, reversed, payment_id, percent FROM ( \
+                 SELECT r.credited_at AS at, r.level, r.amount_minor AS granted, \
+                     r.reversed_minor AS reversed, r.payment_id, r.percent, r.id \
+                 FROM referral_credits r WHERE r.referrer_id = $1 AND r.referral_id = $2 \
+                     AND r.currency = $3 AND r.credited_at IS NOT NULL \
+                 UNION ALL \
+                 SELECT g.earned_at, g.level, g.amount_minor, 0, NULL, NULL, g.id \
+                 FROM legacy_referral_credits g WHERE g.referrer_id = $1 AND g.referral_id = $2 \
+                     AND g.currency = $3 \
+             ) b ORDER BY at DESC, payment_id IS NULL, id DESC OFFSET $4 LIMIT $5",
+        )
+        .bind(referrer.0)
+        .bind(referral.0)
+        .bind(currency.code())
+        .bind(offset)
+        .bind(page.fetch_limit())
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let more = rows.len() > page.limit as usize;
+        let items = rows
+            .into_iter()
+            .map(|row| InvitedBonus {
+                at: row.at,
+                level: row.level,
+                granted: Money::new(row.granted, currency),
+                reversed: Money::new(row.reversed, currency),
+                source: row
+                    .payment_id
+                    .zip(row.percent)
+                    .map(|(payment, percent)| BonusSource {
+                        payment_id: PaymentId(payment),
+                        percent,
+                    }),
             })
             .take(page.limit as usize)
             .collect();

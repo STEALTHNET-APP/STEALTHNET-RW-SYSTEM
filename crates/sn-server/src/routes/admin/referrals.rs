@@ -10,8 +10,8 @@ use sn_domain::access::Permission;
 use sn_domain::ids::ClientId;
 use sn_domain::paging::Page;
 use sn_services::referral_links::{
-    BalanceAdjust, BalanceAdjusted, Candidate, FromMain, FromMainDone, Invited, ReferralLinks,
-    ReferralSection, ReferrerChange, SectionSees,
+    BalanceAdjust, BalanceAdjusted, Bonus, Candidate, FromMain, FromMainDone, Invited,
+    ReferralLinks, ReferralSection, ReferrerChange, SectionSees,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -22,6 +22,10 @@ pub fn routes() -> Router<AppState> {
         .route("/clients/{id}/referrals/balance", post(adjust_balance))
         .route("/clients/{id}/referrals/from-main", post(from_main))
         .route("/clients/{id}/referrals/invited/{invitee}", delete(unlink))
+        .route(
+            "/clients/{id}/referrals/invited/{invitee}/bonuses",
+            get(bonuses),
+        )
         .route(
             "/clients/{id}/referrer",
             put(set_referrer).delete(remove_referrer),
@@ -117,6 +121,25 @@ async fn invited(
                 paging.request(),
                 super::clients::sees_card_finances(&admin),
             )
+            .await?,
+    ))
+}
+
+async fn bonuses(
+    admin: CurrentAdmin,
+    State(state): State<AppState>,
+    Path((id, invitee)): Path<(i64, i64)>,
+    ApiQuery(paging): ApiQuery<Paging>,
+) -> ApiResult<Json<Page<Bonus>>> {
+    admin.require(Permission::ClientsRead)?;
+    if !super::clients::sees_card_finances(&admin) {
+        admin.require(Permission::ClientsFinance)?;
+    }
+    Ok(Json(
+        state
+            .services
+            .referral_links()
+            .bonuses(ClientId(id), ClientId(invitee), paging.request())
             .await?,
     ))
 }

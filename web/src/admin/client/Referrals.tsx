@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../lib/api';
 import { dateLong, money, type Money } from '../../lib/format';
+import { Icon } from '../../lib/icons';
 import { Avatar } from '../Avatar';
 import { FromMainDialog } from './FromMain';
+import { InvitedBonuses } from './InvitedBonuses';
 import { ReferralBalanceDialog } from './ReferralBalance';
 import { ReferralQrDialog } from './ReferralQr';
 import { friendGift } from '../referral/giftModel';
@@ -63,6 +65,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const [found, setFound] = useState<Candidate[] | null>(null);
   const [chosen, setChosen] = useState<Candidate | null>(null);
   const [asking, setAsking] = useState<'remove' | number | null>(null);
+  const [opened, setOpened] = useState<number | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -85,6 +88,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
     setFound(null);
     setChosen(null);
     setAsking(null);
+    setOpened(null);
     setError(null);
     setQrOpen(false);
     setAdjusting(false);
@@ -205,7 +209,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const ask = chosen ? askSetText(chosen, !!inviter) : null;
   const purse = section.module_enabled && can('balance') ? (section.wallet ?? null) : null;
 
-  const who = (person: ReferralPerson, line: string, small: string) => {
+  const who = (person: ReferralPerson, line: string, small: string, below: ReactNode = null) => {
     const contact = personContact(person);
     return (
       <span className={phone ? 'pc-rf-who' : 'cc-rf-who'}>
@@ -216,6 +220,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
           {contact && !phone ? <span className="muted"> {contact}</span> : null}
         </span>
         <span className={small}>{line}</span>
+        {below}
       </span>
     );
   };
@@ -363,12 +368,28 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
   const row = (item: InvitedRow) => {
     const id = item.client.client_id;
     const bonus = bonuses ? item.bonus : undefined;
+    const open = opened === id;
+    const listId = `rf-bonus-${id}`;
+    const toggle =
+      bonus && bonus.minor > 0 ? (
+        <button
+          type="button"
+          className={phone ? 'pc-rf-bonus press' : 'cc-rf-sum cc-rf-bonus num hov'}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-label={`${open ? 'Скрыть' : 'Показать'} начисления: ${personTitle(item.client)}, ${FMT.money(bonus)}`}
+          onClick={() => setOpened(open ? null : id)}
+        >
+          {phone ? `Бонусы ${FMT.money(bonus)}` : FMT.money(bonus)}
+          <Icon name="chevron-down" size={16} />
+        </button>
+      ) : null;
     return (
       <div key={id}>
         <div className={phone ? 'pc-rf-row' : 'cc-rf-row'}>
           <Avatar id={id} name={personTitle(item.client)} className={ava} />
-          {who(item.client, phone && bonus ? `${invitedLine(item, FMT)} · бонусы ${FMT.money(bonus)}` : invitedLine(item, FMT), small)}
-          {!phone && bonus ? <span className={bonus.minor > 0 ? 'cc-rf-sum num' : 'cc-rf-sum num zero'}>{FMT.money(bonus)}</span> : null}
+          {who(item.client, phone && bonus && !toggle ? `${invitedLine(item, FMT)} · бонусы ${FMT.money(bonus)}` : invitedLine(item, FMT), small, phone ? toggle : null)}
+          {!phone && bonus ? (toggle ?? <span className="cc-rf-sum num zero">{FMT.money(bonus)}</span>) : null}
           {writable && asking !== id ? (
             <button type="button" className={phone ? 'pc-text press' : 'b34 hov'} aria-label={`Отвязать: ${personTitle(item.client)}`} onClick={() => setAsking(id)}>
               Отвязать
@@ -384,6 +405,7 @@ export function ClientReferrals({ clientId, phone = false, botNote = null, onCha
               () => setAsking(null),
             )
           : null}
+        {open && toggle ? <InvitedBonuses clientId={clientId} invitee={id} phone={phone} id={listId} /> : null}
       </div>
     );
   };

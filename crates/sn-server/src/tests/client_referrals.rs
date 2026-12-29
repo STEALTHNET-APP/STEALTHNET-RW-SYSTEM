@@ -277,3 +277,48 @@ async fn ссылки_для_qr_в_карточке_по_праву_просмо
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn начисления_по_приглашённому_видны_только_с_правом_на_финансы() {
+    let Some(h) = http().await else { return };
+    let owner = h.owner().await;
+    let support = h.admin("support@example.com", AdminRole::Support).await;
+    let alice = named(&h, 8_100_401, "Алиса").await;
+    let vera = named(&h, 8_100_402, "Вера").await;
+    let (status, body) = set(&h, vera, alice.0, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let currency = h.services().settings().currency.code();
+    sqlx::query(
+        "INSERT INTO legacy_referral_credits \
+         (source, old_id, referrer_id, referral_id, amount_minor, currency, earned_at) \
+         VALUES ('test', '1', $1, $2, 700, $3, '2025-07-07T10:00:00Z')",
+    )
+    .bind(alice.0)
+    .bind(vera.0)
+    .bind(currency)
+    .execute(h.services().store().pool())
+    .await
+    .unwrap();
+
+    let path = format!(
+        "/api/admin/clients/{}/referrals/invited/{}/bonuses?limit=20",
+        alice.0, vera.0
+    );
+    let (status, body) = h.get(&path, &support).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = h.get(&path, &owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["items"][0]["amount"]["minor"], 700, "{body}");
+    assert_eq!(body["items"][0]["at"], "2025-07-07T10:00:00Z", "{body}");
+    assert!(body["items"][0]["source"].is_null(), "{body}");
+    assert!(body["next"].is_null());
+    let (status, _) = h
+        .get(
+            "/api/admin/clients/999999/referrals/invited/1/bonuses",
+            &owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    h.db.cleanup().await;
+}

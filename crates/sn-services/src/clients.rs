@@ -383,7 +383,7 @@ impl GrantRequest {
     }
 }
 
-fn payment_brief(payment: Payment) -> PaymentBrief {
+pub(crate) fn payment_brief(payment: Payment) -> PaymentBrief {
     PaymentBrief {
         id: payment.public_id,
         number: payment.id,

@@ -1,11 +1,12 @@
 use crate::Actor;
+use crate::clients::{OrderBrief, PaymentBrief, order_brief, payment_brief};
 use crate::error::{ServiceError, ServiceResult};
 use crate::services::Services;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sn_domain::events::DomainEvent;
 use sn_domain::format;
-use sn_domain::ids::{AdminId, ClientId};
+use sn_domain::ids::{AdminId, ClientId, OrderId, PaymentId, TariffId};
 use sn_domain::jobs::JobPayload;
 use sn_domain::ledger::{LedgerKind, NewLedgerEntry, Wallet};
 use sn_domain::module::ModuleId;
@@ -40,6 +41,23 @@ pub const FIRST_PAGE: u32 = 5;
 pub const CANDIDATES: u32 = 8;
 pub const ADJUST_MAX_MINOR: i64 = 100_000_000;
 pub const REASON_MAX: usize = 300;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Bonus {
+    pub at: DateTime<Utc>,
+    pub level: i32,
+    pub amount: Money,
+    pub granted: Money,
+    pub reversed: Money,
+    pub source: Option<BonusPayment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BonusPayment {
+    pub percent: i32,
+    pub payment: PaymentBrief,
+    pub order: Option<OrderBrief>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ManualLink {
@@ -380,6 +398,70 @@ impl<'a> ReferralLinkOps<'a> {
         conn.clients().get(client).await?;
         let found = conn.referrals().invited(client, currency, page).await?;
         invited_page(&mut conn, client, found, money).await
+    }
+
+    pub async fn bonuses(
+        &self,
+        client: ClientId,
+        invitee: ClientId,
+        page: PageRequest,
+    ) -> ServiceResult<Page<Bonus>> {
+        let currency = self.services.settings().currency;
+        let mut conn = self.services.store().conn().await?;
+        conn.clients().get(client).await?;
+        let found = conn
+            .referrals()
+            .bonuses(client, invitee, currency, page)
+            .await?;
+        let ids: Vec<PaymentId> = found
+            .items
+            .iter()
+            .filter_map(|bonus| bonus.source.map(|source| source.payment_id))
+            .collect();
+        let payments = conn.payments().by_ids(&ids).await?;
+        let ids: Vec<OrderId> = payments.iter().map(|payment| payment.order_id).collect();
+        let orders = conn.orders().by_ids(&ids).await?;
+        let tariffs: HashMap<TariffId, String> = if orders.is_empty() {
+            HashMap::new()
+        } else {
+            conn.tariffs()
+                .list(true)
+                .await?
+                .into_iter()
+                .map(|tariff| (tariff.id, tariff.name))
+                .collect()
+        };
+        let orders: HashMap<OrderId, OrderBrief> = orders
+            .iter()
+            .map(|order| (order.id, order_brief(order, &tariffs)))
+            .collect();
+        let payments: HashMap<PaymentId, _> = payments
+            .into_iter()
+            .map(|payment| (payment.id, payment))
+            .collect();
+        let items = found
+            .items
+            .into_iter()
+            .map(|bonus| Bonus {
+                at: bonus.at,
+                level: bonus.level,
+                amount: Money::new(bonus.granted.minor - bonus.reversed.minor, currency),
+                granted: bonus.granted,
+                reversed: bonus.reversed,
+                source: bonus.source.and_then(|source| {
+                    let payment = payments.get(&source.payment_id)?;
+                    Some(BonusPayment {
+                        percent: source.percent,
+                        order: orders.get(&payment.order_id).cloned(),
+                        payment: payment_brief(payment.clone()),
+                    })
+                }),
+            })
+            .collect();
+        Ok(Page {
+            items,
+            next: found.next,
+        })
     }
 
     pub async fn candidates(&self, client: ClientId, query: &str) -> ServiceResult<Vec<Candidate>> {
