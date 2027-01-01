@@ -20,7 +20,7 @@ const TAGS: i64 = 1_000;
 const MICRO_PER_UNIT: u128 = 1_000_000;
 const MICRO_PER_MINOR: u128 = 10_000;
 const RATES_TTL: Duration = Duration::from_secs(300);
-pub const NODE: &str = "https://node.somenano.com/proxy";
+pub const NODE: &str = "https://rainstorm.city/api";
 const COINGECKO: &str = "https://api.coingecko.com";
 const PREFIX: &str = "XNO";
 const HISTORY_COUNT: usize = 500;
@@ -753,7 +753,7 @@ impl PaymentProvider for Nano {
             SettingField::url(
                 "node_url",
                 "Адрес узла Nano (RPC)",
-                "Необязательно: пусто — публичный узел https://node.somenano.com/proxy без ключа. Узел решает, пришёл ли перевод, поэтому для заметных сумм укажите свой. Нужны команды receivable, account_history и blocks_info",
+                "Необязательно: пусто — публичный узел https://rainstorm.city/api без ключа. Узел решает, пришёл ли перевод, поэтому для заметных сумм укажите свой. Нужны команды receivable, account_history и blocks_info",
             )
             .optional(),
             SettingField::secret(
